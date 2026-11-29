@@ -214,12 +214,13 @@ impl Storage {
     }
     pub fn publication() -> Result<Self> {
         let backend = env::var("CHARTS_STORAGE_BACKEND").unwrap_or_default();
-        if matches!(backend.as_str(), "cloudflare" | "neon") {
+        let postgres = super::cloud::postgres_backend(&backend);
+        if backend == "cloudflare" || postgres {
             let root = env::var("CHARTS_RUNTIME_ROOT")
                 .map_err(|_| Error::new("INVALID_CONFIG", "Configure CHARTS_RUNTIME_ROOT"))?;
             Self::private(
                 PathBuf::from(root).join("private-shares"),
-                if backend == "neon" {
+                if postgres {
                     "server-timer"
                 } else {
                     "cloudflare-cron"
@@ -230,7 +231,8 @@ impl Storage {
         }
     }
     pub fn assets() -> Result<Self> {
-        if env::var("CHARTS_STORAGE_BACKEND").as_deref() == Ok("neon") {
+        let backend = env::var("CHARTS_STORAGE_BACKEND").unwrap_or_default();
+        if super::cloud::postgres_backend(&backend) {
             let root = env::var("CHARTS_RUNTIME_ROOT")
                 .map_err(|_| Error::new("INVALID_CONFIG", "Configure CHARTS_RUNTIME_ROOT"))?;
             return Self::private(PathBuf::from(root).join("private-assets"), "server-timer");

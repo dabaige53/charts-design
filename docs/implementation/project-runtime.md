@@ -4,6 +4,8 @@
 
 默认 `CHARTS_STORAGE_BACKEND=local`，保留下面的 SQLite 和本地文件行为。
 
+`CHARTS_STORAGE_BACKEND=postgres` 使用 `DATABASE_URL` 中的 PostgreSQL，工作区数据保存在数据库，私有数据包和查询缓存保存在作者服务器的持久卷。自有服务器的生产数据库通过容器内部网络访问。
+
 `CHARTS_STORAGE_BACKEND=cloudbase` 使用 原生云端 Store，以服务端 `CLOUDBASE_ENV_ID` 和 `CLOUDBASE_API_KEY` 调用 PostgreSQL HTTP RPC；适用于没有 TCP 直连入口的共享 PostgreSQL。先通过 CLI 应用 `cloudbase/migrations/` 中的迁移。RPC 在函数内部检查 `service_role`，不能只依赖函数执行授权；客户端和网页仍使用 MCP 自己的访问令牌。
 
 云端存储按项目记录 `storageFormat`。尚未迁移的项目继续将完整配置和业务行分块保存在 PostgreSQL；`cos-v1` 项目把业务行、配置快照、首页计算结果和统计图产物保存在私有 COS。PostgreSQL 保留草稿与版本指针、数据元信息、批注、编辑批次、权限与分享状态、对象登记及删除任务。变更继续在项目级事务中检查修订号和批注状态。

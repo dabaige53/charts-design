@@ -41,6 +41,8 @@ fn create_sales(service: &Service) -> i64 {
 fn postgres_workspaces_survive_asset_migration_and_cache_restarts() {
     let _environment = ENVIRONMENT.lock().unwrap_or_else(|e| e.into_inner());
     let fixture = Database::new();
+    env::set_var("CHARTS_STORAGE_BACKEND", "postgres");
+    env::remove_var("CHARTS_DATABASE_BACKEND");
     assert!(cloud::cloud_enabled().unwrap());
     fixture.legacy_project("sales-project");
     let service = fixture.service("sales-project", "legacy-cache");
@@ -57,6 +59,7 @@ fn postgres_workspaces_survive_asset_migration_and_cache_restarts() {
     assert_eq!(service.store.revision("sales").unwrap(), first);
     assert!(service.store.connect().is_err());
     let database = CloudDatabase::new().unwrap();
+    assert_eq!(database.backend, "postgres");
     assert!(database
         .call("generations_match", "sales-project", &json!({"pages":{}}))
         .unwrap()
@@ -483,6 +486,7 @@ fn postgres_chunks_preserve_order_and_database_roles_are_restricted() {
         ("local", false),
         ("cloudflare", false),
         ("cloudbase", true),
+        ("postgres", true),
         ("neon", true),
     ] {
         env::set_var("CHARTS_STORAGE_BACKEND", backend);

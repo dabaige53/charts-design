@@ -59,7 +59,7 @@ charts-design-runtime server --workspace /data/projects --host 127.0.0.1 --port 
 
 | 参数 | 环境变量 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| — | `CHARTS_SERVER_ROLE` | 本机存储与 Neon 为 `workspace`，CloudBase 与 Cloudflare 为 `sharing` | 运行角色 |
+| — | `CHARTS_SERVER_ROLE` | 本机存储与 PostgreSQL 为 `workspace`，CloudBase 与 Cloudflare 为 `sharing` | 运行角色 |
 | `--workspace` | `CHARTS_WORKSPACE` | 必填 | 项目根目录；每个项目一个子目录 |
 | `--runtime-root` | `CHARTS_RUNTIME_ROOT` | `<workspace>/.runtime` | 缓存、诊断、签名密钥与链接状态 |
 | `--host` / `--port` | `CHARTS_HOST` / `CHARTS_PORT` | `127.0.0.1` / `8000` | 容器内使用 `0.0.0.0` |
@@ -190,7 +190,7 @@ CloudBase 启用可批注分享或本机发布桥前，需要由部署人员应�
 
 新部署使用 `deploy/docker-compose.yml` 和服务器磁盘上的 SQLite。作者服务的 `/health` 返回 `storage: "sqlite"`。通过服务器发布流程构建的镜像在 `release.commit` 返回构建提交号。启用前检查目标版本和存储类型。
 
-已有 Neon 工作区继续使用当前数据库和持久卷。维护该部署时，`deploy/neon/compose.yml` 只向主机回环地址发布 `18160`，数据库、工作区卷和应用独立维护。以数据库所有者的直连 `DATABASE_URL` 和 `CHARTS_NEON_RUNTIME_ROLE` 运行 `charts-design-runtime migrate-neon`，应用容器使用权限限定的数据库账号。备份覆盖数据库与持久卷。
+使用同机 PostgreSQL 时，作者服务设置 `CHARTS_STORAGE_BACKEND=postgres`，`DATABASE_URL` 指向容器内部网络上的数据库，`/health` 返回 `storage: "postgres"`。应用容器和数据库各自使用持久卷，并分别更新。以迁移所有者的直连 `DATABASE_URL` 和 `CHARTS_NEON_RUNTIME_ROLE` 执行 `charts-design-runtime migrate-neon` 初始化当前 PostgreSQL 结构。应用使用独立的受限运行账号，备份覆盖 PostgreSQL 和工作区持久卷。现有 Neon 配置仍可使用 `CHARTS_STORAGE_BACKEND=neon`。
 
 需要发布时，在作者服务器设置 `CHARTS_SHARE_SERVICE_URL` 和该分享服务的凭据。作者域名直接提供页面、资源、编辑和预览 API。
 

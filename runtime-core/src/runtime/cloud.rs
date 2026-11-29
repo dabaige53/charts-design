@@ -8,17 +8,21 @@ use postgres_native_tls::MakeTlsConnector;
 use serde_json::{json, Value};
 use std::{env, time::Duration};
 
+pub fn postgres_backend(backend: &str) -> bool {
+    matches!(backend, "postgres" | "neon")
+}
+
 pub fn cloud_enabled() -> Result<bool> {
     let backend = env::var("CHARTS_STORAGE_BACKEND").unwrap_or_else(|_| "local".into());
     require(
         matches!(
             backend.as_str(),
-            "local" | "cloudbase" | "cloudflare" | "neon"
+            "local" | "cloudbase" | "cloudflare" | "postgres" | "neon"
         ),
         "Unknown CHARTS_STORAGE_BACKEND",
         "INVALID_CONFIG",
     )?;
-    Ok(matches!(backend.as_str(), "cloudbase" | "neon"))
+    Ok(backend == "cloudbase" || postgres_backend(&backend))
 }
 
 #[derive(Clone)]
@@ -66,14 +70,15 @@ fn database_error(code: &str) -> Option<Error> {
 impl CloudDatabase {
     pub fn new() -> Result<Self> {
         let backend = env::var("CHARTS_DATABASE_BACKEND").unwrap_or_else(|_| {
-            if env::var("CHARTS_STORAGE_BACKEND").as_deref() == Ok("neon") {
-                "neon".into()
+            let storage = env::var("CHARTS_STORAGE_BACKEND").unwrap_or_default();
+            if postgres_backend(&storage) {
+                storage
             } else {
                 "cloudbase".into()
             }
         });
         require(
-            matches!(backend.as_str(), "cloudbase" | "neon"),
+            backend == "cloudbase" || postgres_backend(&backend),
             "Unknown CHARTS_DATABASE_BACKEND",
             "INVALID_CONFIG",
         )?;
@@ -84,7 +89,7 @@ impl CloudDatabase {
             key: String::new(),
             database_url: String::new(),
         };
-        if db.backend == "neon" {
+        if db.uses_postgres() {
             db.database_url = env::var("DATABASE_URL").unwrap_or_default();
             require(
                 !db.database_url.is_empty(),
@@ -112,6 +117,10 @@ impl CloudDatabase {
         Ok(db)
     }
 
+    pub fn uses_postgres(&self) -> bool {
+        postgres_backend(&self.backend)
+    }
+
     pub fn with_function(&self, function: &str) -> Result<Self> {
         require(
             matches!(
@@ -137,8 +146,8 @@ impl CloudDatabase {
             "RPC payload must be an object",
             "INVALID_ARGUMENT",
         )?;
-        if self.backend == "neon" {
-            return self.neon(action, project, payload);
+        if self.uses_postgres() {
+            return self.postgres(action, project, payload);
         }
         let client = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(60))
@@ -185,7 +194,7 @@ impl CloudDatabase {
         Ok(result)
     }
 
-    fn neon(&self, action: &str, project: &str, payload: &Value) -> Result<Value> {
+    fn postgres(&self, action: &str, project: &str, payload: &Value) -> Result<Value> {
         let connector = native_tls::TlsConnector::new().map_err(|_| {
             Error::new(
                 "CLOUD_DATABASE_UNAVAILABLE",

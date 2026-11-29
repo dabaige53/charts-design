@@ -609,7 +609,7 @@ impl Store {
     pub fn display_revision(&self, board: &str) -> Result<Option<i64>> {
         model::check_identifier(board)?;
         if let Some(db) = &self.database {
-            let r = if db.backend == "neon" {
+            let r = if db.uses_postgres() {
                 db.call("display_revision", &self.project, &json!({"board":board}))?
             } else {
                 db.call("readable", &self.project, &json!({"board":board}))?["revision"].clone()
@@ -736,7 +736,7 @@ impl Store {
     pub fn annotation_state(&self, board: &str, include_targets: bool) -> Result<Value> {
         model::check_identifier(board)?;
         if let Some(db) = &self.database {
-            if db.backend == "neon" {
+            if db.uses_postgres() {
                 return db.call(
                     "annotation_read",
                     &self.project,
@@ -772,7 +772,7 @@ impl Store {
             }
             let mut args =
                 json!({"board":board,"expected":expected,"previousNotes":previous,"at":utcnow()});
-            if db.backend == "neon" {
+            if db.uses_postgres() {
                 args["notes"] = notes;
                 return db.call("annotation_write", &self.project, &args);
             }
@@ -829,7 +829,7 @@ impl Store {
             model::validate_annotations(&json!([note]), context["manifest"].get("components"))?;
         }
         if let Some(db) = &self.database {
-            if db.backend == "neon" && context_document.is_none() {
+            if db.uses_postgres() && context_document.is_none() {
                 let mut result = db.call(
                     "annotation_append",
                     &self.project,
