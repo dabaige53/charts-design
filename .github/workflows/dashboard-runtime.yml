@@ -309,3 +309,44 @@ jobs:
             ${{ runner.temp }}/charts-performance/report.json
           if-no-files-found: warn
           retention-days: 14
+
+  deploy:
+    name: Deploy to the self-hosted production server
+    needs: [checks, build, coverage, container, acceptance]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    concurrency:
+      group: charts-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: server-image-${{ github.sha }}
+      - name: Verify and deploy the checked image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_TARGET: ${{ vars.CHARTS_DEPLOY_TARGET }}
+          DEPLOY_KNOWN_HOST: ${{ vars.CHARTS_DEPLOY_KNOWN_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.CHARTS_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ $head != "$GITHUB_SHA" ]]; then
+            echo "Deployment skipped. A newer commit is on main."
+            exit 0
+          fi
+          : "${DEPLOY_TARGET:?}" "${DEPLOY_KNOWN_HOST:?}" "${DEPLOY_SSH_KEY:?}"
+          sha256sum --strict --check SHA256SUMS
+          read -r checksum _ < SHA256SUMS
+          umask 077
+          credentials=$(mktemp -d)
+          trap 'rm -rf -- "$credentials"' EXIT
+          printf '%s\n' "$DEPLOY_KNOWN_HOST" > "$credentials/known_hosts"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$credentials/key"
+          unset DEPLOY_SSH_KEY
+          { printf '%s %s\n' "$GITHUB_SHA" "$checksum"; cat server-image.tar.gz; } |
+            ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+              -o UserKnownHostsFile="$credentials/known_hosts" -i "$credentials/key" -- "$DEPLOY_TARGET"

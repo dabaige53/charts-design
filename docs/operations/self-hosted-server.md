@@ -244,7 +244,11 @@ CHARTS_AUTHOR_IMAGE=charts-design-api:server-v1.2.43 \
 
 镜像标签使用刚导入的版本。启动后对照 `/health` 返回的 `release.commit` 和 `release.version`。更新已有部署时沿用该部署的数据卷与运行配置。
 
-`main` 的容器冒烟检查通过后，还会提供 `server-image-<提交号>` Actions 产物。该产物包含同一次检查的镜像和校验文件，导入后的镜像标签为 `charts-design-api:main-<提交号>`。
+`main` 的运行时代码和部署配置变更通过 CI 后，`Deploy to the self-hosted production server` 自动部署同一次容器冒烟检查使用的镜像。镜像和校验文件随 `server-image-<提交号>` 产物保留。部署作业串行运行，发送前检查待部署提交仍是 `main` 最新版本。纯文档提交和版本标签沿用各自的检查与打包流程。
+
+GitHub 的 `production` 环境使用 `CHARTS_DEPLOY_TARGET` 和 `CHARTS_DEPLOY_KNOWN_HOST` 变量以及 `CHARTS_DEPLOY_SSH_KEY` 密钥。服务器上的部署账号只允许通过 SSH 执行 `production-rollout.sh`。服务器管理员维护 `/opt/charts-design/production.conf` 和 `production.compose.yml`，后者复用当前运行配置与数据卷，并使用 `CHARTS_PRODUCTION_IMAGE` 和 `CHARTS_PRODUCTION_PORT` 指定镜像与回环端口。
+
+部署脚本先校验镜像摘要，在空闲的 `18164` 或 `18165` 启动新实例。它检查健康状态、提交号、MCP 鉴权和网页资源后切换 Caddy。公网检查通过后停止原实例。切换后检查失败会恢复原路由。公网 `/health` 返回的提交号和 Actions 的部署记录用于确认更新已经生效。
 
 ## 已有 Cloudflare Worker 分享
 
