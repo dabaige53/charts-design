@@ -131,6 +131,7 @@ impl CloudDatabase {
                     | "charts_delete_checkpoint"
                     | "charts_data_inventory"
                     | "charts_share_annotations"
+                    | "charts_saved_queries"
             ),
             "Unknown PostgreSQL function",
             "INVALID_CONFIG",

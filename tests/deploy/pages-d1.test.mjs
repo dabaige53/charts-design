@@ -57,6 +57,35 @@ function bundle() {
   return Buffer.concat([...body, central, end]);
 }
 
+// @wu-test type=integration | scope=Pages 分享查询 | protects=只读访客找不到其他会话的查询、同名覆盖或其他看板可读写
+test("shares named queries across authorized read-only sessions", async () => {
+  const { db } = d1();
+  const env = { SHARE_DB: db, CHARTS_SHARE_SERVICE_TOKEN: token,
+    CHARTS_SHARE_SIGNING_SECRET: "test-cookie-signing-secret-at-least-32-characters" };
+  const send = (path, args) => worker.fetch(new Request(origin + path, args), env);
+  const created = await send("/api/v1/publications", { method: "POST", body: bundle(), headers: {
+    Authorization: "Bearer " + token, "Content-Type": "application/zip", "X-Charts-Source": owner,
+    "X-Charts-Project": "project", "X-Charts-Request": requestId,
+  } });
+  assert.equal(created.status, 200, await created.clone().text());
+  const share = await created.json();
+  const page = "/s/" + share.shareId + "/";
+  async function reader() {
+    const login = await send(page, { method: "POST", headers: { Origin: origin }, body: new URLSearchParams({ accessKey: share.accessKey }) });
+    return { Cookie: login.headers.get("set-cookie").split(";")[0], "Content-Type": "application/json" };
+  }
+  const endpoint = page + "api/queries";
+  const payload = { dashboardId: "sample", name: "华东", conditions: { region: ["华东"] } };
+  const headers = await reader();
+  const save = args => send(endpoint, { method: "POST", headers, body: JSON.stringify(args) });
+  assert.equal((await save(payload)).status, 200);
+  assert.equal((await save({ ...payload, conditions: {} })).status, 409);
+  assert.equal((await save({ ...payload, dashboardId: "other" })).status, 403);
+  assert.equal((await send(endpoint + "?dashboardId=sample")).status, 401);
+  const history = await send(endpoint + "?dashboardId=sample", { headers: await reader() });
+  assert.deepEqual(await history.json(), { queries: [{ name: "华东", conditions: payload.conditions }] });
+});
+
 // @wu-test type=integration | scope=Cloudflare Pages + D1 固定分享 | protects=重复发布、公开缓存分享数据、引用错误的应用版本或越权批注
 test("publishes a fixed copy, serves trusted assets, and persists authorized annotations", async () => {
   const { sqlite, db } = d1();

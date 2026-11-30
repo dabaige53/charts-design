@@ -4,6 +4,8 @@
 
 默认 `CHARTS_STORAGE_BACKEND=local`，保留下面的 SQLite 和本地文件行为。
 
+命名查询随看板共享，具有该看板查看权限的读者可以新增和列出查询。项目 SQLite 使用 `saved_queries` 表，PostgreSQL 项目需要应用 [共享查询迁移](../../cloudbase/migrations/20261130010000_saved_queries.sql)。独立分享按副本和页面保存，Cloudflare Pages 使用更新后的 [D1 表结构](../../deploy/pages/schema.sql)。旧版独立分享缺少持久存储时需要重新发布。
+
 `CHARTS_STORAGE_BACKEND=postgres` 使用 `DATABASE_URL` 中的 PostgreSQL，工作区数据保存在数据库，私有数据包和查询缓存保存在作者服务器的持久卷。自有服务器的生产数据库通过容器内部网络访问。
 
 `CHARTS_STORAGE_BACKEND=cloudbase` 使用 原生云端 Store，以服务端 `CLOUDBASE_ENV_ID` 和 `CLOUDBASE_API_KEY` 调用 PostgreSQL HTTP RPC；适用于没有 TCP 直连入口的共享 PostgreSQL。先通过 CLI 应用 `cloudbase/migrations/` 中的迁移。RPC 在函数内部检查 `service_role`，不能只依赖函数执行授权；客户端和网页仍使用 MCP 自己的访问令牌。

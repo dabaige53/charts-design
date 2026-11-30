@@ -7,9 +7,10 @@ import { nativeVersion } from './install-native.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const native = path.join(root, 'runtime-core');
-const target = path.join(native, 'target');
+const target = process.env.CARGO_TARGET_DIR || path.join(native, 'target');
 const messages = execFileSync('cargo', ['build', '--release', '--locked', '--target-dir', target, '--message-format=json'],
   { cwd: native, env: {...process.env, CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS || '2',
+    ...(process.platform === 'darwin' ? {DEVELOPER_DIR: '/Library/Developer/CommandLineTools'} : {}),
     ...(process.platform !== 'win32' ? {CXXFLAGS: process.env.CXXFLAGS || '-g0'} : {})},
     encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, stdio: ['inherit', 'pipe', 'inherit'] });
 const artifact = messages.trim().split('\n').map(line => JSON.parse(line)).findLast(message =>

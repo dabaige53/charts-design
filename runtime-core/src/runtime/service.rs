@@ -1044,6 +1044,19 @@ impl Service {
                     json!({"document":self.store.create(board,args["title"].as_str().unwrap_or("Dashboard"),document.as_ref())?}),
                 )
             }
+            "dashboard_saved_queries" | "dashboard_save_query" => {
+                contract::validate_args(tool, args)?;
+                self.document(board, pinned)?;
+                let save = tool == "dashboard_save_query";
+                if save {
+                    require(
+                        !string(args, "name")?.trim().is_empty(),
+                        "请输入查询名称。",
+                        "INVALID_ARGUMENT",
+                    )?;
+                }
+                self.store.saved_queries(board, args, save)
+            }
             "dashboard_annotations" => self.annotations(board, args),
             "dashboard_preview" => {
                 assets::require_preview()?;

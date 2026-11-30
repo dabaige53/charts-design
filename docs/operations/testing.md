@@ -9,6 +9,8 @@ bun run setup
 bun run native:build
 ```
 
+macOS 的 `native:build` 使用独立的 Apple Command Line Tools，仅对本次构建设置 `DEVELOPER_DIR`。默认复用 `runtime-core/target` 下的 Cargo 产物；跨工作树复用时可将 `CARGO_TARGET_DIR` 设为固定的绝对路径。发布构建与开发测试分别使用 `release` 和 `debug` 子目录。
+
 Rust 工具链由 `runtime-core/rust-toolchain.toml` 固定，依赖由 `runtime-core/Cargo.lock` 锁定；前端依赖使用各包的 `package.json` 和 Bun 锁文件。修改依赖时同时提交声明与锁文件。普通安装使用锁定模式，不依赖系统 Python。
 
 发布用户可以安装预编译原生程序，无需本地 Rust 工具链。源码开发用 Cargo 构建。各工作树保留自己的依赖和产物，缓存可按环境指定可写路径。Docker 在 GitHub 或部署平台构建，运行镜像只保留原生程序、共享 UI 和必要系统库。

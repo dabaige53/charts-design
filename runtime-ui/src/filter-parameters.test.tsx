@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, mock } from "bun:test";
 import { FilterParameters } from "./filter-parameters";
-import type { Document, Filter } from "./types";
+import type { Document, Filter, ToolCall } from "./types";
 
 Object.defineProperty(globalThis, "CustomEvent", { configurable: true, value: window.CustomEvent });
 Object.defineProperty(globalThis, "NodeFilter", { configurable: true, value: window.NodeFilter });
@@ -21,74 +21,68 @@ const doc: Document = {
   },
   snapshot: { datasets: {} },
 };
-const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 afterEach(() => {
   cleanup();
-  if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
-  else Reflect.deleteProperty(navigator, "clipboard");
+  window.localStorage.clear();
 });
 
-// @wu-test type=behavior | scope=FilterParameters 复制和应用 | protects=复制结果无法恢复条件、保留了未列出的旧条件或提示的条件数错误
-it("copies active conditions and applies them to replace the current selection", async () => {
-  const writeText = mock(async (_text: string) => {});
-  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  const onApply = mock();
-  const { rerender } = render(<FilterParameters document={doc} filters={filters} onApply={onApply} />);
-  fireEvent.click(screen.getByRole("button", { name: "复制筛选条件" }));
-  await screen.findByText("已复制，稍后可粘贴恢复。");
-  const text = writeText.mock.calls[0][0];
-  expect(JSON.parse(text)).toEqual({ region: ["华东"], amount: [0, 200] });
+const shared = new Map<string, { name: string; conditions: unknown }[]>();
+afterEach(() => shared.clear());
+const call: ToolCall = async (name, args = {}) => {
+  const scope = JSON.stringify([args.dashboardId, args.tableId]);
+  if (name === "dashboard_saved_queries") return { queries: shared.get(scope) ?? [] };
+  if (name !== "dashboard_save_query") throw Error(name);
+  shared.set(scope, [...(shared.get(scope) ?? []), { name: args.name, conditions: args.conditions }]);
+  return { saved: true };
+};
 
-  rerender(<FilterParameters document={doc} filters={filters.map((filter) =>
-    filter.id === "keyword" ? { ...filter, values: ["旧条件"] } : filter
-  )} onApply={onApply} />);
-  fireEvent.click(screen.getByRole("button", { name: "粘贴筛选条件" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "已复制的筛选条件" }), { target: { value: text } });
-  fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
+async function save(name: string) {
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  fireEvent.change(screen.getByLabelText("查询名称"), { target: { value: name } });
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await screen.findByText(`已保存「${name}」。`);
+}
+
+async function search() {
+  fireEvent.click(screen.getByRole("button", { name: "历史" }));
+  await waitFor(() => expect(screen.queryByText("正在读取…")).toBeNull());
+}
+
+// @wu-test type=behavior | scope=FilterParameters 保存与搜索 | protects=重新打开后找不到命名查询，或恢复时残留旧条件
+it("finds a saved query by partial name after remount and restores its selection", async () => {
+  const onApply = mock();
+  const view = render(<FilterParameters call={call} document={doc} filters={filters} onApply={onApply} />);
+  await save("季度 Sales");
+  await save("年度汇总");
+  view.unmount();
+  window.localStorage.clear();
+  render(<FilterParameters call={call} document={doc} filters={filters.map(f => ({ ...f, values: f.id === "keyword" ? ["旧条件"] : [] }))} onApply={onApply} />);
+  await search();
+  fireEvent.change(screen.getByLabelText("搜索查询名称"), { target: { value: "sal" } });
+  expect(screen.queryByRole("button", { name: "年度汇总" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "季度 Sales" }));
   expect(onApply).toHaveBeenCalledWith(new Map<string, (number | string)[]>([
     ["region", ["华东"]], ["amount", [0, 200]], ["keyword", []],
   ]));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(screen.getByRole("status").textContent).toBe("已应用 2 项筛选条件。");
 });
 
-// @wu-test type=behavior | scope=FilterParameters 空筛选反馈 | protects=粘贴空筛选时把无变化误报为清除成功，或不说明已清除旧条件
-it.each([
-  [true, "已清除此栏的筛选条件。"],
-  [false, "此栏没有需要清除的条件。"],
-] as const)("reports the outcome of an empty selection when existing conditions were present: %s", (hadSelection, message) => {
-  render(<FilterParameters document={doc} filters={hadSelection ? filters : filters.map((filter) => ({ ...filter, values: [] }))} onApply={mock()} />);
-  fireEvent.click(screen.getByRole("button", { name: "粘贴筛选条件" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "已复制的筛选条件" }), { target: { value: "{}" } });
-  fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
-  expect(screen.getByRole("status").textContent).toBe(message);
+// @wu-test type=boundary | scope=FilterParameters 查询范围 | protects=另一张表显示本表保存的查询
+it("keeps saved queries separate for each table", async () => {
+  const view = render(<FilterParameters call={call} tableId="sales" document={doc} filters={filters} onApply={mock()} />);
+  await save("销售");
+  view.rerender(<FilterParameters call={call} tableId="cost" document={doc} filters={filters} onApply={mock()} />);
+  await search();
+  expect(screen.getByText("还没有保存的查询")).toBeTruthy();
 });
 
-// @wu-test type=boundary | scope=FilterParameters 输入校验 | protects=无效 JSON、非本栏条件或错误类型部分覆盖当前筛选
-it("rejects malformed JSON and incompatible filters without applying any condition", () => {
+// @wu-test type=boundary | scope=FilterParameters 条件校验 | protects=筛选项删除后仍部分应用过期查询
+it("rejects an incompatible saved query without changing the selection", async () => {
   const onApply = mock();
-  render(<FilterParameters document={doc} filters={filters} onApply={onApply} />);
-  fireEvent.click(screen.getByRole("button", { name: "粘贴筛选条件" }));
-  for (const [value, error] of [
-    ['{"region":', "请重新复制筛选条件，再完整粘贴"],
-    ['{"region":["华南"],"other":[1]}', "请从同一个筛选栏复制条件"],
-    ['{"region":["华南"],"amount":["0",200]}', "「金额」的值格式不对"],
-  ]) {
-    fireEvent.change(screen.getByRole("textbox", { name: "已复制的筛选条件" }), { target: { value } });
-    fireEvent.click(screen.getByRole("button", { name: "应用筛选" }));
-    expect(screen.getByRole("alert").textContent).toContain(error);
-    expect(onApply).not.toHaveBeenCalled();
-  }
-});
-
-// @wu-test type=behavior | scope=FilterParameters 手动复制 | protects=宿主拒绝剪贴板写入时无法获得筛选 JSON
-it("offers selectable JSON when the clipboard rejects writes", async () => {
-  Object.defineProperty(navigator, "clipboard", {
-    configurable: true, value: { writeText: mock(async () => { throw Error("denied"); }) },
-  });
-  render(<FilterParameters document={doc} filters={filters} onApply={mock()} />);
-  fireEvent.click(screen.getByRole("button", { name: "复制筛选条件" }));
-  const input = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "要复制的内容" });
-  expect(input.readOnly).toBe(true);
-  expect(JSON.parse(input.value)).toEqual({ region: ["华东"], amount: [0, 200] });
+  const view = render(<FilterParameters call={call} document={doc} filters={filters} onApply={onApply} />);
+  await save("历史查询");
+  view.rerender(<FilterParameters call={call} document={doc} filters={filters.slice(1)} onApply={onApply} />);
+  await search();
+  fireEvent.click(screen.getByRole("button", { name: "历史查询" }));
+  expect(screen.getByRole("alert").textContent).toContain("region");
+  expect(onApply).not.toHaveBeenCalled();
 });

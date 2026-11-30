@@ -37,7 +37,18 @@ fn checked<F: FnOnce() -> Result<()>>(
 ) {
     let start = Instant::now();
     let result = work();
-    checks.push(match result{Ok(())=>json!({"check":name,"componentId":component,"status":"passed"}),Err(error)=>json!({"check":name,"componentId":component,"status":"failed","code":error.code,"message":error.message,"action":"检查该组件绑定和项目数据文件"})});
+    checks.push(match result {
+        Ok(()) => json!({"check": name, "componentId": component, "status": "passed"}),
+        Err(error) => {
+            let action = if error.code == "FILTER_TITLE_CONTAINS_NUMBER" {
+                "将筛选器标题改为不含数字的业务名称"
+            } else {
+                "检查该组件绑定和项目数据文件"
+            };
+            json!({"check": name, "componentId": component, "status": "failed",
+                "code": error.code, "message": error.message, "action": action})
+        }
+    });
     events.push(json!({"requestId":id,"tool":"dashboard_doctor","stage":name,"code":"","bytes":0,"dashboardId":board,"durationMs":start.elapsed().as_secs_f64()*1000.0,"revision":revision}));
 }
 pub fn diagnose(
@@ -77,6 +88,36 @@ pub fn diagnose(
             || model::validate(doc),
         );
     }
+    checked(
+        &mut checks,
+        &mut events,
+        &id,
+        board,
+        &doc["revision"],
+        "filter_titles",
+        None,
+        || {
+            let invalid: Vec<_> = doc["manifest"]["filters"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|filter| {
+                    let label = filter["label"].as_str()?;
+                    label.contains(char::is_numeric).then(|| {
+                        format!("{}「{label}」", filter["id"].as_str().unwrap_or_default())
+                    })
+                })
+                .collect();
+            if invalid.is_empty() {
+                Ok(())
+            } else {
+                Err(Error::new(
+                    "FILTER_TITLE_CONTAINS_NUMBER",
+                    format!("筛选器标题禁止包含数字，请修改：{}", invalid.join("、")),
+                ))
+            }
+        },
+    );
     for (collection, prefix) in [
         ("datasetRefs", "dataset:"),
         ("componentDataRefs", "component-data:"),

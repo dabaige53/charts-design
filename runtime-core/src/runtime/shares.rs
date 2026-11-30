@@ -253,10 +253,7 @@ impl CloudShares {
             "CLOUD_CLEANER_UNAVAILABLE",
         )
     }
-    fn configure_annotations(&self, control: &mut Value, force: bool) -> Result<()> {
-        if control["annotationMode"] != "annotate" && !force {
-            return Ok(());
-        }
+    fn configure_annotations(&self, control: &mut Value) -> Result<()> {
         let db = self.annotation_store()?;
         let share = string(control, "shareId")?.to_owned();
         db.call("ready", &json!({"shareId":share}))?;
@@ -524,7 +521,7 @@ impl CloudShares {
         }
         let time = now();
         let mut job=self.stage(&share,&json!({"shareId":share,"state":"uploading","cleanupAfter":time+3600,"stagingUntil":time+3600,"expiresAt":duration.map(|seconds|time+seconds),"owner":owner(&service.store)?,"dashboardId":board,"revision":documents[0].1["revision"],"pages":documents.iter().map(|(id,d)|json!({"id":id,"revision":d["revision"]})).collect::<Vec<_>>(),"annotationMode":mode}))?;
-        self.configure_annotations(&mut job, false)?;
+        self.configure_annotations(&mut job)?;
         put_json(&self.storage, &format!("jobs/{share}.json"), &job)?;
         let registry = store_assets(&service.store)?;
         if let Some(registry) = &registry {
@@ -679,7 +676,7 @@ impl CloudShares {
         let pages=documents.iter().enumerate().map(|(index,(board,doc))|json!({"id":board,"title":doc["manifest"]["title"],"revision":doc["revision"],"path":if index==0{"document.json".to_owned()}else{format!("pages/{board}/document.json")}})).collect::<Vec<_>>();
         let registry = service.store.cloud_assets()?;
         let mut job=self.stage(share,&json!({"shareId":share,"state":"uploading","cleanupAfter":time+3600,"stagingUntil":time+3600,"expiresAt":duration.map(|seconds|time+seconds),"owner":owner(&service.store)?,"dashboardId":pages[0]["id"],"revision":pages[0]["revision"],"pages":pages,"annotationMode":mode}))?;
-        self.configure_annotations(&mut job, false)?;
+        self.configure_annotations(&mut job)?;
         put_json(&self.storage, &format!("jobs/{share}.json"), &job)?;
         registry.call("share_register",&json!({"id":share,"pages":pages,"state":"uploading","expiresAt":job["expiresAt"],"stagingUntil":job["stagingUntil"]}))?;
         let mut files = vec![];
@@ -1073,7 +1070,7 @@ impl CloudShares {
         self.storage.check_private()?;
         let time = now();
         let mut job = json!({"shareId":share,"state":"uploading","owner":source_key,"dashboardId":board,"revision":revision,"pages":pages,"annotationMode":mode,"sourceDigest":digest,"expiresAt":duration.map(|seconds|time+seconds),"cleanupAfter":time+3600,"stagingUntil":time+3600});
-        self.configure_annotations(&mut job, true)?;
+        self.configure_annotations(&mut job)?;
         job = self.stage(&share, &job)?;
         put_json(&self.storage, &format!("jobs/{share}.json"), &job)?;
         let mut uploaded = vec![];
@@ -1164,6 +1161,31 @@ impl CloudShares {
             .find(|p| p["id"] == board)
             .cloned()
             .ok_or_else(|| Error::new("FORBIDDEN", "此分享不包含该页面"))
+    }
+    pub fn saved_queries(&self, share: &str, mut args: Value, save: bool) -> Result<Value> {
+        let tool = if save {
+            "dashboard_save_query"
+        } else {
+            "dashboard_saved_queries"
+        };
+        super::contract::validate_args(tool, &args)?;
+        let control = self.control(share)?;
+        self.publication_page(share, args["dashboardId"].as_str(), Some(&control))?;
+        require(
+            truthy(&control["annotationsStorage"]),
+            "此旧分享缺少共享存储，请重新发布。",
+            "SHARE_UNAVAILABLE",
+        )?;
+        if save {
+            require(
+                !string(&args, "name")?.trim().is_empty(),
+                "请输入查询名称。",
+                "INVALID_ARGUMENT",
+            )?;
+        }
+        args["shareId"] = json!(share);
+        self.annotation_store()?
+            .call(if save { "query_save" } else { "query_list" }, &args)
     }
     pub fn annotations(&self, share: &str, board: Option<&str>) -> Result<Value> {
         let control = self.control(share)?;

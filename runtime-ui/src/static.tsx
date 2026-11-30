@@ -77,6 +77,27 @@ export function StaticSite() {
             return { dashboards: pages };
           if (name === "dashboard_get" || name === "dashboard_preview")
             return { document: await load(args.dashboardId || doc.id) };
+          if (name === "dashboard_save_query" || name === "dashboard_saved_queries") {
+            const current = await load(args.dashboardId || doc.id);
+            const save = name === "dashboard_save_query";
+            if (!current.publication) {
+              // Standalone exports have no server. The history component reads this browser's entries.
+              if (!save) return { queries: [] };
+              const key = `charts-design:query:${JSON.stringify([current.id, null, args.tableId])}:${args.name}`;
+              if (localStorage.getItem(key) !== null) throw Error("已有同名查询，请换一个名称。");
+              localStorage.setItem(key, JSON.stringify(args.conditions));
+              return { saved: true };
+            }
+            const url = new URL("api/queries", location.href);
+            if (!save) url.search = new URLSearchParams(args).toString();
+            const response = await fetch(url, save ? {
+              method: "POST", credentials: "same-origin", cache: "no-store",
+              headers: { "Content-Type": "application/json" }, body: JSON.stringify(args),
+            } : { credentials: "same-origin", cache: "no-store" });
+            const value = await response.json();
+            if (!response.ok) throw Error(value.error?.message ?? "无法访问共享查询");
+            return value;
+          }
           const { current, query } = await queryFor(args.dashboardId || doc.id);
           if (name === "runtime_info")
             return { dashboardRevision: current.revision };

@@ -13,6 +13,47 @@ fn service(temp: &TempDir) -> Service {
     .unwrap()
 }
 
+// @wu-test type=boundary | scope=doctor 筛选器标题 | protects=含数字的标题通过检查或数字选项被误报
+#[test]
+fn doctor_rejects_digits_only_in_filter_titles() {
+    let temp = TempDir::new().unwrap();
+    let service = service(&temp);
+    let saved = service
+        .call("dashboard_submit", &json!({
+            "dashboardId":"board", "createTitle":"销售", "operations":[
+                {"op":"put_source","id":"fixture","value":{"kind":"fixture","name":"销售"}},
+                {"op":"put_dataset","id":"sales","meta":{"sourceId":"fixture","fields":{
+                    "year2":{"type":"string"}
+                }},"rows":[{"year2":"2026"}]},
+                {"op":"put_component","id":"detail","value":{"kind":"table","title":"销售","datasetId":"sales"}},
+                {"op":"set_filters","value":[{"id":"year1","label":"付款年份","field":"year2","op":"in","values":["2026"],"componentIds":["detail"]}]}
+            ]
+        }))
+        .unwrap();
+    assert_eq!(saved["ok"], true);
+    let mut doc = service.store.get("board", false).unwrap();
+    for (mode, label, status) in [
+        ("quick", "付款年份", "passed"),
+        ("quick", "付款2026年", "failed"),
+        ("full", "渠道２", "failed"),
+    ] {
+        doc["manifest"]["filters"][0]["label"] = json!(label);
+        let report = service.doctor(&doc, mode, false).unwrap();
+        let check = report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| check["check"] == "filter_titles")
+            .unwrap();
+        assert_eq!(check["status"], status);
+        assert_eq!(report["passed"], status == "passed");
+        if status == "failed" {
+            assert_eq!(check["code"], "FILTER_TITLE_CONTAINS_NUMBER");
+            assert!(check["message"].as_str().unwrap().contains(label));
+        }
+    }
+}
+
 // @wu-test type=boundary | scope=CSV initialization | protects=missing values, identifiers and invalid structure are silently reinterpreted
 #[test]
 fn csv_initialization_preserves_types_and_rejects_lossy_input() {

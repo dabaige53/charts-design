@@ -1,30 +1,26 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { isValid, parseISO } from "date-fns";
-import { Check, Copy, ClipboardPaste } from "lucide-react";
+import { Save, Search } from "lucide-react";
 import { Button } from "./ui";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./components/ui/dialog";
 import { Field, FieldLabel } from "./components/ui/field";
-import { Textarea } from "./components/ui/textarea";
-import type { Document, Filter } from "./types";
+import { Input } from "./components/ui/input";
+import type { Document, Filter, ToolCall } from "./types";
 
 type FilterValue = string | number | boolean | null;
 
-function parseParameters(text: string, filters: Filter[], doc: Document) {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw Error("内容格式不对。请重新复制筛选条件，再完整粘贴。");
-  }
+type SavedQuery = { name: string; conditions: unknown; local?: boolean };
+
+function parseParameters(parsed: unknown, filters: Filter[], doc: Document) {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-    throw Error("这不是复制出的筛选条件。请使用「复用筛选」里的「复制」。");
+    throw Error("已保存的筛选条件格式无效。");
 
   const definitions = new Map(filters.map((filter) => [filter.id, filter]));
   const updates = new Map<string, FilterValue[]>(filters.map((filter) => [filter.id, []]));
   for (const [id, values] of Object.entries(parsed)) {
     const filter = definitions.get(id);
-    if (!filter) throw Error(`此栏没有「${id}」这一项。请从同一个筛选栏复制条件。`);
-    if (!Array.isArray(values)) throw Error(`「${filter.label}」的格式不对。请保留复制内容中的方括号。`);
+    if (!filter) throw Error(`此栏没有「${id}」这一项。请重新保存查询。`);
+    if (!Array.isArray(values)) throw Error(`「${filter.label}」的格式不对。请重新保存查询。`);
 
     const types = filter.componentIds.map((componentId) => {
       const component = doc.manifest.components[componentId];
@@ -36,7 +32,7 @@ function parseParameters(text: string, filters: Filter[], doc: Document) {
       (["string", "number", "boolean"].includes(typeof value) &&
         (typeof value !== "number" || Number.isFinite(value)) &&
         types.every((type) => !type || (type === "date" ? typeof value === "string" : type === typeof value))),
-    )) throw Error(`「${filter.label}」的值格式不对。请重新复制筛选条件。`);
+    )) throw Error(`「${filter.label}」的值格式不对。请重新保存查询。`);
 
     if (filter.selectionMode === "single" && values.length > 1)
       throw Error(`「${filter.label}」最多选择一项。`);
@@ -60,107 +56,141 @@ export function FilterParameters({
   document: doc,
   filters,
   onApply,
+  tableId,
+  call,
 }: {
+  call: ToolCall;
+  tableId?: string;
   document: Document;
   filters: Filter[];
   onApply: (updates: ReadonlyMap<string, FilterValue[]>) => void;
 }) {
-  const [mode, setMode] = useState<"copy" | "apply" | null>(null);
+  const prefix = `charts-design:query:${JSON.stringify([doc.id, doc.publication?.shareId, tableId])}:`;
+  const [mode, setMode] = useState<"save" | "search" | null>(null);
   const [text, setText] = useState("");
+  const [queries, setQueries] = useState<SavedQuery[]>([]);
+  const [busy, setBusy] = useState(false);
+  const request = useRef(0);
+  const scope = { dashboardId: doc.id, ...(tableId ? { tableId } : {}) };
   const [error, setError] = useState("");
-  const [status, setStatus] = useState<{ message: string } | null>(null);
+  const [status, setStatus] = useState("");
   const opener = useRef<HTMLButtonElement>(null);
   const id = useId();
+
   useEffect(() => {
     if (!status) return;
-    const timeout = window.setTimeout(() => setStatus(null), 5000);
+    const timeout = window.setTimeout(() => setStatus(""), 5000);
     return () => window.clearTimeout(timeout);
   }, [status]);
-  const copy = async (button: HTMLButtonElement) => {
-    const selected = filters.filter((filter) => filter.values.length);
-    const json = JSON.stringify(Object.fromEntries(selected.map((filter) => [filter.id, filter.values])), null, 2);
-    setStatus(null);
-    try {
-      await navigator.clipboard.writeText(json);
-      setStatus({ message: selected.length ? "已复制，稍后可粘贴恢复。" : "已复制。粘贴后会清除此栏条件。" });
-    } catch {
-      opener.current = button;
-      setText(json);
-      setMode("copy");
+
+  async function open(mode: "save" | "search", button: HTMLButtonElement) {
+    const current = ++request.current;
+    opener.current = button;
+    setMode(mode);
+    setText("");
+    setStatus("");
+    setError("");
+    setBusy(mode === "search");
+    if (mode === "search") {
+      setQueries([]);
+      try {
+        const { queries: shared } = await call("dashboard_saved_queries", scope);
+        if (!Array.isArray(shared)) throw Error("服务端未返回查询历史。");
+        if (current !== request.current) return;
+        setQueries(shared);
+        // Older versions saved private queries in this browser.
+        // Storage restrictions must not prevent reading server results.
+        try {
+          const known = new Set(shared.map((query: SavedQuery) => query.name));
+          const legacy: SavedQuery[] = [];
+          for (const key of Object.keys(window.localStorage)) {
+            if (!key.startsWith(prefix)) continue;
+            const name = key.slice(prefix.length);
+            if (!known.has(name)) legacy.push({ name, conditions: JSON.parse(window.localStorage.getItem(key)!), local: true });
+          }
+          setQueries([...shared, ...legacy]);
+        } catch {
+          setError("已读取共享查询，无法读取此浏览器的旧记录。");
+        }
+      } catch (error) {
+        if (current === request.current) setError((error as Error).message);
+      } finally {
+        if (current === request.current) setBusy(false);
+      }
     }
-  };
+  }
+
+  async function save() {
+    const name = text.trim();
+    if (!name || busy) return;
+    const current = ++request.current;
+    setBusy(true);
+    setError("");
+    const conditions = Object.fromEntries(filters.filter(f => f.values.length).map(f => [f.id, f.values]));
+    try {
+      const result = await call("dashboard_save_query", { ...scope, name, conditions });
+      if (result.saved !== true) throw Error("服务端未确认保存，请查看历史后重试。");
+      if (current !== request.current) return;
+      setStatus(`已保存「${name}」。`);
+      setMode(null);
+    } catch (error) {
+      if (current === request.current) setError((error as Error).message);
+    } finally {
+      if (current === request.current) setBusy(false);
+    }
+  }
+
+  function apply({ name, conditions }: SavedQuery) {
+    let updates;
+    try {
+      updates = parseParameters(conditions, filters, doc);
+    } catch (error) {
+      setError((error as Error).message);
+      return;
+    }
+    onApply(updates);
+    setStatus(`已应用「${name}」。`);
+    setMode(null);
+  }
+
+  const matches = queries.filter(query => query.name.toLowerCase().includes(text.trim().toLowerCase()))
+    .sort((a, b) => a.name.localeCompare(b.name, "zh"));
   return (
     <>
-      <div role="group" aria-label="复用筛选" className="relative max-w-full border border-border bg-muted/60 px-1 py-px sm:ml-auto">
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="px-1.5 text-xs font-medium text-muted-foreground">复用筛选</span>
-          <Button type="button" variant="ghost" size="sm" aria-label="复制筛选条件" onClick={(event) => void copy(event.currentTarget)}>
-            <Copy data-icon="inline-start" />复制
-          </Button>
-          <Button type="button" variant="ghost" size="sm" aria-label="粘贴筛选条件" onClick={(event) => {
-            opener.current = event.currentTarget;
-            setText("");
-            setError("");
-            setStatus(null);
-            setMode("apply");
-          }}>
-            <ClipboardPaste data-icon="inline-start" />粘贴
-          </Button>
-        </div>
-        <div role="status" className="pointer-events-none absolute top-full left-0 z-10 mt-1.5 flex w-max max-w-[calc(100vw-4rem)] items-start gap-1.5 bg-popover px-2.5 py-2 text-xs leading-4 text-popover-foreground shadow-sm empty:sr-only sm:right-0 sm:left-auto">
-          {status && <><Check aria-hidden="true" className="size-4 shrink-0" />{status.message}</>}
-        </div>
+      <div role="group" aria-label="查询" className="relative flex items-center gap-2 sm:ml-auto">
+        <Button variant="outline" onClick={event => open("save", event.currentTarget)}>
+          <Save data-icon="inline-start" />保存
+        </Button>
+        <Button variant="outline" onClick={event => open("search", event.currentTarget)}>
+          <Search data-icon="inline-start" />历史
+        </Button>
+        <div role="status" className="pointer-events-none absolute top-full right-0 z-10 mt-1 w-max max-w-[80vw] break-words bg-popover px-2 py-1 text-xs text-popover-foreground shadow-sm empty:sr-only">{status}</div>
       </div>
-      <Dialog open={mode !== null} onOpenChange={(open) => { if (!open) setMode(null); }}>
-        <DialogContent onCloseAutoFocus={(event) => {
+      <Dialog open={mode !== null} onOpenChange={open => { if (!open) { request.current++; setMode(null); } }}>
+        <DialogContent aria-describedby={undefined} onCloseAutoFocus={event => {
           event.preventDefault();
           opener.current?.focus();
         }}>
-          <DialogHeader>
-            <DialogTitle>{mode === "copy" ? "复制筛选条件" : "粘贴筛选条件"}</DialogTitle>
-            <DialogDescription>
-              {mode === "copy"
-                ? "无法自动复制。你可以选中并复制下方内容。"
-                : "应用后会替换此栏的筛选条件；未列出的条件会清除。"}
-            </DialogDescription>
-          </DialogHeader>
-          <form className="grid gap-4" onSubmit={(event) => {
-            event.preventDefault();
-            let updates;
-            try {
-              updates = parseParameters(text, filters, doc);
-            } catch (error) {
-              setError((error as Error).message);
-              return;
-            }
-            const count = [...updates.values()].filter((values) => values.length).length;
-            const hadSelection = filters.some((filter) => filter.values.length);
-            onApply(updates);
-            setStatus({ message: count
-              ? `已应用 ${count} 项筛选条件。`
-              : hadSelection ? "已清除此栏的筛选条件。" : "此栏没有需要清除的条件。" });
-            setMode(null);
-          }}>
-            <Field data-invalid={mode === "apply" && !!error}>
-              <FieldLabel htmlFor={id}>{mode === "copy" ? "要复制的内容" : "已复制的筛选条件"}</FieldLabel>
-              <Textarea
-                id={id}
-                value={text}
-                readOnly={mode === "copy"}
-                placeholder={mode === "apply" ? "将复制的内容粘贴到这里" : undefined}
-                aria-invalid={mode === "apply" && !!error}
-                aria-describedby={mode === "apply" && error ? `${id}-error` : undefined}
-                onChange={(event) => { setText(event.target.value); setError(""); }}
-                onFocus={(event) => { if (mode === "copy") event.currentTarget.select(); }}
-                className="h-40 overflow-auto font-mono"
-              />
-              {mode === "apply" && error && <p id={`${id}-error`} role="alert" className="text-sm text-destructive">{error}</p>}
-            </Field>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setMode(null)}>{mode === "copy" ? "完成" : "取消"}</Button>
-              {mode === "apply" && <Button type="submit">应用筛选</Button>}
-            </DialogFooter>
-          </form>
+          <DialogHeader><DialogTitle>{mode === "save" ? "保存查询" : "已保存的查询"}</DialogTitle></DialogHeader>
+          {mode === "save" ? (
+            <form className="grid gap-4" onSubmit={event => { event.preventDefault(); save(); }}>
+              <Field>
+                <FieldLabel htmlFor={id}>查询名称</FieldLabel>
+                <Input id={id} maxLength={160} value={text} onChange={event => { setText(event.target.value); setError(""); }} />
+              </Field>
+              <DialogFooter><Button type="submit" disabled={busy || !text.trim()}>保存</Button></DialogFooter>
+            </form>
+          ) : (
+            <>
+              <Input aria-label="搜索查询名称" placeholder="搜索查询名称" value={text} onChange={event => setText(event.target.value)} />
+              <div className="grid max-h-64 gap-1 overflow-auto">
+                {matches.map(query => <Button key={query.name} variant="ghost" className="justify-start" onClick={() => apply(query)}><span className="truncate">{query.name}</span>{query.local && <small>仅本机</small>}</Button>)}
+                {busy && <p role="status" className="text-sm text-muted-foreground">正在读取…</p>}
+                {!busy && !matches.length && !error && <p className="text-sm text-muted-foreground">{queries.length ? "没有匹配的查询" : "还没有保存的查询"}</p>}
+              </div>
+            </>
+          )}
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </DialogContent>
       </Dialog>
     </>

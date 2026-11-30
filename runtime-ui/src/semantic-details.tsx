@@ -150,9 +150,6 @@ export function SemanticDetails({
   const datasetId = component.datasetId || component.binding?.datasetId;
   const dataset = document.manifest.datasets[datasetId] || value.dataset || {};
   const fields: Config = dataset.fields || {};
-  const sources = (document.manifest as Config).sources || {};
-  const sourceId = dataset.sourceId || component.sourceId;
-  const source = sources[sourceId];
   const scope = filterScope(document, filters, componentId);
   const metricIds = distinctMetricIds([...new Set([
     ...(component.measures || []),
@@ -176,7 +173,6 @@ export function SemanticDetails({
     ...(shownMetrics.length ? [["metrics", "指标口径"]] : []),
     ...(component.kind === "table" && Object.keys(fields).length ? [["fields", "表格字段"]] : []),
     ...(onReadData ? [["data", "明细数据"]] : []),
-    ...(source || datasetId ? [["source", "数据来源"]] : []),
   ];
   return (
     <div ref={root} className="semantic-details">
@@ -253,17 +249,6 @@ export function SemanticDetails({
           fields={fields}
           onReadData={onReadData}
         />
-      )}
-      {(source || datasetId) && (
-        <section id={`${prefix}-source`} className="semantic-section">
-          <h3>数据来源</h3>
-          <DetailRows rows={[
-            ["来源", source?.name || source?.label || sourceId],
-            ["数据集", dataset.label || dataset.name || datasetId],
-            ["数据性质", source?.kind === "fixture" ? "示例数据" : undefined],
-          ]} />
-          {(source?.sql || source?.query) && <pre className="overflow-x-auto whitespace-pre-wrap break-words bg-muted/40 p-3 text-xs leading-relaxed">{String(source.sql || source.query)}</pre>}
-        </section>
       )}
       {!overview && !shownMetrics.length && !Object.keys(fields).length && !presentation.structureDiagram && (
         <p className="text-sm text-muted-foreground">此组件尚未保存业务说明。</p>

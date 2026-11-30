@@ -6,7 +6,7 @@ const routes = [
   ["DELETE", /^\/api\/v1\/publications\/[0-9a-f]{32}$/],
   ["GET", /^\/s\/[^/]+\/.*$/],
   ["POST", /^\/s\/[^/]+\/$/],
-  ["POST", /^\/s\/[0-9a-f]{32}\/api\/annotations$/],
+  ["POST", /^\/s\/[0-9a-f]{32}\/api\/(?:annotations|queries)$/],
   ["GET", /^\/health$/],
 ];
 

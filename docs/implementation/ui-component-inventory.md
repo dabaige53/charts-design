@@ -25,12 +25,12 @@
 | RangeFilter：数值区间 | label、value、type | onApply(from,to) | 输入、校验、应用、清空 | `dashboard_view` 的范围条件 | 无；已接 MCP |
 | DateRangeFilter：日期范围 | label、value | onApply(from,to) | 日历选取、完整区间、清空 | 日期字段与 ISO 日期条件 | 无；已接 MCP |
 | ActiveFilters：条件标签 | items、title | onRemove(id)、onClear() | 单项移除、空条件、清空禁用 | 查看状态与图表联动条件 | 无；已接 MCP |
-| FilterBar：全局及表格筛选 | document、filters、call | onChange、onClear、onApply | 多维条件、关键词、日期／数值范围、摘要、复制与粘贴筛选参数 | 定义、候选项、查看状态 | 由应用适配工具；剪贴板不可用时可手动复制 |
+| FilterBar：全局及表格筛选 | document、filters、call | onChange、onClear、onApply | 多维条件、关键词、日期／数值范围、摘要、保存查询与按名称搜索 | 定义、候选项、查看状态 | 查询由看板服务保存 |
 | 图表点击联动 | 点击点、绑定分类字段、linkGroup | 临时 runtime-linkage 条件 | 再次点击或移除恢复；显式消费者 | 绑定数据集、跨数据集同名字段 | 工具调用；已接 MCP |
 
 在页面配置的 `manifest.filters` 中，为要直接显示的筛选项设置 `"alwaysVisible": true`。同一筛选区只要有一项明确配置该字段，就只常显值为 `true` 的项，按声明顺序排列。其余项放入「更多筛选」。全区都省略时使用默认的前三个非关键词项。配置随保存版和独立分享副本传递，报告顶部与表格各自判断。
 
-「复用筛选」区的「复制」导出当前筛选栏的已选择条件，如 `{"region":["华东"]}`；键为筛选器 ID，值为数组。「粘贴」校验通过后替换当前筛选栏的条件，未列出的条件会清空，必选筛选器仍须提供值。
+「保存」按名称保存当前筛选栏的条件。「历史」可按名称查找，点击结果会恢复整组条件并清空保存时未选的项。查询存放在项目数据库中，按看板和表格筛选栏区分。任何具有该看板查看权限的人都可新增和读取。独立分享副本有自己的共享历史，离线 HTML 只保存在当前浏览器。旧浏览器记录显示为「仅本机」，应用后再保存即可共享。
 
 复制与粘贴仅处理当前查看状态中的筛选栏条件。图表点击联动和已保存的看板配置保持原样。
 
@@ -41,9 +41,9 @@
 | EChartSurface | option、label、className | onReady(chart)、onSelect(point) | 自适应、完整图例和原始 Formatter | ECharts；无 MCP 依赖 |
 | ChartToolbar | showTable、grain、expanded、操作 callbacks | 图／表、月／季、CSV、图片、复制、放大图表、说明 | 放大按钮直接展示并切换还原图标；不支持的操作禁用并说明原因 | 父组件提供下载、剪贴板和放大弹窗；浏览器全屏下浮层跟随全屏元素 |
 | ComponentView | document、id、grain、tableState | onGrain、onTableChange、onInspect、onExport、onSelect | 加载、空、错误、详情；不调用 MCP | 回调适配 |
-| 指标定义与语义 | semantic_inspect 结果 | 打开／关闭 | 指标、公式、单位、来源、实际绑定和计算语义 | 实际工具结果；无预览文案替代 |
+| 指标定义与语义 | semantic_inspect 结果 | 打开／关闭 | 指标、公式、单位、实际绑定和计算语义 | 实际工具结果；无预览文案替代 |
 
-详情维护入口为 `runtime-ui/src/semantic-details.tsx`，通用简图为 `runtime-ui/src/semantic-structure.tsx`。所有组件通过展示配置的 `structureDiagram` 提供 SVG、统一坐标和标注，不依赖 ECharts option 或图表类型适配器。简图随容器缩放，结构区域没有内部滚动。共享组件负责缩放、直角引导线、标签切换和下方定义；指标引用读取当前声明。章节锚点、默认展开的六字段指标口径、明细查询、来源和表格字段保持原入口。SVG 在后端按静态白名单清理，前端再次清理并作为隔离图片展示。声明参数和失效规则见 [Runtime](dashboard-runtime.md#页面元信息与组件声明)。
+详情维护入口为 `runtime-ui/src/semantic-details.tsx`，通用简图为 `runtime-ui/src/semantic-structure.tsx`。所有组件通过展示配置的 `structureDiagram` 提供 SVG、统一坐标和标注，不依赖 ECharts option 或图表类型适配器。简图随容器缩放，结构区域没有内部滚动。共享组件负责缩放、直角引导线、标签切换和下方定义；指标引用读取当前声明。章节锚点、默认展开的六字段指标口径、明细查询和表格字段保持原入口。SVG 在后端按静态白名单清理，前端再次清理并作为隔离图片展示。声明参数和失效规则见 [Runtime](dashboard-runtime.md#页面元信息与组件声明)。
 
 各图表保留独立生成逻辑和对应数据表。生产代码读取 `src/charts`；`runtime-ui/fixtures/charts.json` 仅为画板数据。图表 Tooltip 经 DOMPurify 处理。后端统计图保持独立产物，不改用浏览器重算。
 

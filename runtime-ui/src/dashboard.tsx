@@ -537,7 +537,7 @@ export function DashboardApp({
         {doc.manifest.viewMode === "filtered-report" ? (
           <ReportView document={doc} component={component} tableFilters={(id) => {
             const filters = runtime.view.filters.filter((f) => f.scope === "table" && f.componentIds[0] === id);
-            return <FilterBar key={`${doc.id}:${id}`} document={doc} filters={filters} call={filterCall} onChange={runtime.setFilter} onApply={runtime.setFilters} onClear={() => filters.forEach((f) => runtime.setFilter(f.id, []))} />;
+            return <FilterBar tableId={id} key={`${doc.id}:${id}`} document={doc} filters={filters} call={filterCall} onChange={runtime.setFilter} onApply={runtime.setFilters} onClear={() => filters.forEach((f) => runtime.setFilter(f.id, []))} />;
           }} />
         ) : (
           <DashboardGrid
@@ -756,7 +756,9 @@ function FilterBar({
   onApply,
   onClear,
   primaryFilterIds,
+  tableId,
 }: {
+  tableId?: string;
   document: Document;
   filters: Filter[];
   call: ToolCall;
@@ -791,7 +793,7 @@ function FilterBar({
       aria-label="看板筛选"
       className="screen-only mb-3 flex flex-col gap-2 border border-border bg-card p-3"
     >
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {primary.map((f) => (
             <FilterControl key={f.id} filter={f} document={doc} call={call} onChange={onChange} />
@@ -814,7 +816,7 @@ function FilterBar({
             </IconAction>
           )}
         </div>
-        {!!declared.length && <FilterParameters document={doc} filters={declared} onApply={onApply} />}
+        {!!declared.length && <FilterParameters call={call} tableId={tableId} document={doc} filters={declared} onApply={onApply} />}
       </div>
       {!!advanced.length && (
         <div className="filter-advanced-row" data-expanded={expanded} inert={!expanded}>

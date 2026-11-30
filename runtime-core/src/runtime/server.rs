@@ -48,6 +48,8 @@ const READING: &[&str] = &[
     "dataset_export",
 ];
 const PREVIEW: &[&str] = &[
+    "dashboard_saved_queries",
+    "dashboard_save_query",
     "dashboard_get",
     "dashboard_preview",
     "dashboard_list",
@@ -65,6 +67,8 @@ const PREVIEW: &[&str] = &[
     "dataset_export",
 ];
 const VIEW: &[&str] = &[
+    "dashboard_saved_queries",
+    "dashboard_save_query",
     "dashboard_get",
     "dashboard_view",
     "dashboard_refresh",
@@ -1414,7 +1418,7 @@ async fn read_input(request: Request<Body>, upload: bool) -> Result<HttpInput> {
     let limit = if upload {
         256 * 1024 * 1024
     } else if path.starts_with("/s/") {
-        if path.ends_with("/api/annotations") {
+        if path.ends_with("/api/annotations") || path.ends_with("/api/queries") {
             40 * 1024
         } else {
             4096
@@ -2093,6 +2097,15 @@ impl RemoteServer {
                 "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
             ))
     }
+    fn publication_session(&self, input: &HttpInput, share: &str) -> Result<Value> {
+        self.signer
+            .verify(
+                input.cookie(&format!("charts-share-{share}")),
+                "cloud-share",
+            )
+            .filter(|v| v["shareId"] == share)
+            .ok_or_else(|| Error::new("INVALID_ACCESS_KEY", "请先输入访问密钥"))
+    }
     fn publication_annotations(&self, input: &HttpInput, share: &str) -> Result<HttpOutput> {
         let shares = self
             .shares
@@ -2100,14 +2113,7 @@ impl RemoteServer {
             .ok_or_else(|| Error::new("CLOUD_SHARE_NOT_CONFIGURED", "分享服务尚未配置"))?;
         super::shares::checked_id(share)?;
         let control = shares.control(share)?;
-        let session = self
-            .signer
-            .verify(
-                input.cookie(&format!("charts-share-{share}")),
-                "cloud-share",
-            )
-            .filter(|v| v["shareId"] == share)
-            .ok_or_else(|| Error::new("INVALID_ACCESS_KEY", "请先输入访问密钥"))?;
+        let session = self.publication_session(input, share)?;
         let result = if input.method == Method::GET {
             let mut result =
                 shares.annotations(share, input.query.get("dashboardId").map(String::as_str))?;
@@ -2226,6 +2232,31 @@ impl RemoteServer {
                             input.query.get("dashboardId").map(String::as_str),
                         )?
                     });
+                }
+                ["s", share, "api", "queries"]
+                    if input.method == Method::GET || input.method == Method::POST =>
+                {
+                    super::shares::checked_id(share)?;
+                    let session = self.publication_session(input, share)?;
+                    let save = input.method == Method::POST;
+                    let args = if save {
+                        require(
+                            session["feedback"] != true,
+                            "反馈查看链接仅允许读取",
+                            "FORBIDDEN",
+                        )?;
+                        self.same_origin(input)?;
+                        input.json()?
+                    } else {
+                        serde_json::to_value(&input.query)?
+                    };
+                    return HttpOutput::json(
+                        &self
+                            .shares
+                            .as_ref()
+                            .unwrap()
+                            .saved_queries(share, args, save)?,
+                    );
                 }
                 ["s", share, "api", "annotations"]
                     if input.method == Method::GET || input.method == Method::POST =>

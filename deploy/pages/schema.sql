@@ -50,3 +50,11 @@ CREATE TABLE IF NOT EXISTS access_attempts (
   attempts INTEGER NOT NULL,
   PRIMARY KEY (share_id, client, window)
 );
+
+CREATE TABLE IF NOT EXISTS saved_queries (
+  share_id TEXT NOT NULL REFERENCES publications(id),
+  scope TEXT NOT NULL,
+  name TEXT NOT NULL,
+  conditions TEXT NOT NULL,
+  PRIMARY KEY (share_id, scope, name)
+);

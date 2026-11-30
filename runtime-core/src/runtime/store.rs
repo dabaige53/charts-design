@@ -70,6 +70,37 @@ fn ensure_dir(path: &Path) -> Result<PathBuf> {
     Ok(path.canonicalize()?)
 }
 
+pub(crate) fn sqlite_saved_queries(
+    db: &Connection,
+    board: &str,
+    args: &Value,
+    save: bool,
+) -> Result<Value> {
+    let scope = args["tableId"].as_str().unwrap_or("");
+    db.execute_batch("CREATE TABLE IF NOT EXISTS saved_queries(board TEXT NOT NULL, scope TEXT NOT NULL, name TEXT NOT NULL, conditions TEXT NOT NULL, PRIMARY KEY(board,scope,name));")?;
+    if save {
+        let name = args["name"].as_str().unwrap().trim();
+        let inserted = db.execute(
+                "INSERT INTO saved_queries VALUES (?1,?2,?3,?4) ON CONFLICT(board,scope,name) DO NOTHING",
+                params![board, scope, name, raw(&args["conditions"])?],
+            )?;
+        require(
+            inserted == 1,
+            "已有同名查询，请换一个名称。",
+            "ALREADY_EXISTS",
+        )?;
+        return Ok(json!({"saved":true}));
+    }
+    let mut statement = db.prepare(
+        "SELECT name,conditions FROM saved_queries WHERE board=?1 AND scope=?2 ORDER BY name",
+    )?;
+    let mut rows = statement.query(params![board, scope])?;
+    let mut queries = Vec::new();
+    while let Some(row) = rows.next()? {
+        queries.push(json!({"name":row.get::<_,String>(0)?,"conditions":parse(row.get(1)?)?}));
+    }
+    Ok(json!({"queries":queries}))
+}
 pub struct Store {
     pub root: PathBuf,
     pub path: PathBuf,
@@ -190,6 +221,17 @@ impl Store {
             let _ = fs::set_permissions(&store.path, fs::Permissions::from_mode(0o600));
         }
         Ok(store)
+    }
+    pub fn saved_queries(&self, board: &str, args: &Value, save: bool) -> Result<Value> {
+        if let Some(database) = &self.database {
+            return database.with_function("charts_saved_queries")?.call(
+                if save { "save" } else { "list" },
+                &self.project,
+                args,
+            );
+        }
+        let db = self.connect()?;
+        sqlite_saved_queries(&db, board, args, save)
     }
     pub fn is_project(&self) -> bool {
         self.project_root.is_some()

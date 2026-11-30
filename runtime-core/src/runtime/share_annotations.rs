@@ -45,6 +45,9 @@ impl ShareAnnotations {
             .ok_or_else(|| Error::new("INVALID_ARGUMENT", "Share ID is required"))?;
         super::shares::checked_id(share)?;
         match self {
+            Self::Remote(database) if matches!(action, "query_list" | "query_save") => database
+                .with_function("charts_saved_queries")?
+                .call(action, "", payload),
             Self::Remote(database) => database.call(action, "", payload),
             Self::Local(root) => {
                 let locks = root.join("share-locks");
@@ -173,6 +176,7 @@ impl ShareAnnotations {
             } else {
                 Self::retire(&retired)?;
                 tx.execute("DELETE FROM notes", [])?;
+                tx.execute_batch("DROP TABLE IF EXISTS saved_queries")?;
                 tx.execute(
                     "UPDATE scope SET state='retired',payload='{}' WHERE id=1",
                     [],
@@ -207,7 +211,9 @@ impl ShareAnnotations {
                 .flatten()
                 .find(|p| p["id"] == board)
                 .ok_or_else(|| Error::new("FORBIDDEN", "此分享不包含该页面"))?;
-            if action == "read" {
+            if matches!(action, "query_list" | "query_save") {
+                super::store::sqlite_saved_queries(&tx, board, payload, action == "query_save")?
+            } else if action == "read" {
                 let mut stmt =
                     tx.prepare("SELECT payload FROM notes WHERE board=? ORDER BY rowid")?;
                 let raw = stmt

@@ -94,6 +94,7 @@ async function cleanExpired(db) {
     db.prepare("UPDATE publications SET document=NULL,files=NULL WHERE id IN (" + due + ")").bind(now),
     db.prepare("DELETE FROM annotations WHERE share_id IN (SELECT id FROM publications WHERE expires_at<=? AND id IN (SELECT share_id FROM pages_snapshots))").bind(now),
     db.prepare("UPDATE pages_snapshots SET assets='{}',title='' WHERE assets<>'{}' AND share_id IN (SELECT id FROM publications WHERE expires_at<=?)").bind(now),
+    db.prepare("DELETE FROM saved_queries WHERE share_id IN (SELECT id FROM publications WHERE expires_at<=?)").bind(now),
     db.prepare("DELETE FROM access_attempts WHERE window<?").bind(Math.floor(now / 600) - 1),
   ]);
 }
@@ -197,6 +198,7 @@ async function manage(request, url, id, owner, { db, key, env }) {
       db.prepare("DELETE FROM publication_chunks WHERE share_id=?").bind(id),
       db.prepare("UPDATE pages_snapshots SET assets='{}',title='' WHERE share_id=?").bind(id),
       db.prepare("DELETE FROM annotations WHERE share_id=?").bind(id),
+      db.prepare("DELETE FROM saved_queries WHERE share_id=?").bind(id),
       db.prepare("DELETE FROM access_attempts WHERE share_id=?").bind(id),
     ]);
     if (share.snapshot_title === null) return json({ shareId: id, revoked: true, cleanupState: "complete", cleanupExecutor: "d1" });
@@ -325,6 +327,35 @@ function normalizedAnnotation(body, share, document) {
   return { id: note.id, componentId: componentId ?? null, text: note.text, createdAt: note.createdAt, anchor: cleanAnchor,
     view: { revision: share.revision, filters }, author: { name: authorName?.trim() || name, verified: false } };
 }
+async function savedQueries(request, url, share, session, db) {
+  const save = request.method === "POST";
+  let args = Object.fromEntries(url.searchParams);
+  if (save) {
+    check(!session.feedback && (!request.headers.has("Origin") || request.headers.get("Origin") === url.origin),
+      403, "FORBIDDEN", "此会话不能保存查询");
+    bodyType(request, "application/json");
+    const bytes = await boundedBody(request, 40 * 1024);
+    try { args = JSON.parse(new TextDecoder().decode(bytes)); }
+    catch { throw new ShareError(400, "INVALID_ARGUMENT", "查询格式无效"); }
+  }
+  check(args?.dashboardId === share.board, 403, "FORBIDDEN", "此分享不包含该看板");
+  const scope = args.tableId ?? "";
+  check(typeof scope === "string" && scope.length <= 160, 400, "INVALID_ARGUMENT", "表格编号无效");
+  if (save) {
+    const conditions = args.conditions;
+    const name = typeof args.name === "string" && args.name.trim();
+    check(name && name.length <= 160 && conditions && typeof conditions === "object" && !Array.isArray(conditions)
+      && Object.values(conditions).every(values => Array.isArray(values) && values.every(v => v === null || ["string","number","boolean"].includes(typeof v))),
+      400, "INVALID_ARGUMENT", "查询名称或条件无效");
+    const saved = await db.prepare("INSERT INTO saved_queries SELECT id,?,?,? FROM publications WHERE id=? AND revoked=0 AND (expires_at IS NULL OR expires_at>?) ON CONFLICT DO NOTHING RETURNING name")
+      .bind(scope, name, JSON.stringify(conditions), share.id, seconds()).first();
+    check(saved, 409, "QUERY_NOT_SAVED", "未能保存，请检查同名查询或重新打开分享");
+    return json({ saved: true });
+  }
+  const { results } = await db.prepare("SELECT name,conditions FROM saved_queries WHERE share_id=? AND scope=? ORDER BY name").bind(share.id, scope).all();
+  return json({ queries: results.map(row => ({ name: row.name, conditions: JSON.parse(row.conditions) })) });
+}
+
 async function annotations(request, url, share, session, { db, env }) {
   if (request.method === "GET") {
     check((!url.searchParams.has("revision") || url.searchParams.get("revision") === String(share.revision)) &&
@@ -374,8 +405,8 @@ async function route(request, env) {
     const owner = await ownerOf(request, url, env, context);
     return managed ? manage(request, url, managed[1], owner, context) : publish(request, url, owner, context);
   }
-  const match = /^\/s\/([0-9a-f]{32})\/(|index\.html|(?:app|document|static-worker)\.(?:js|css|json)|data\/[a-zA-Z0-9_-]+\.(?:parquet|json\.gz)|api\/annotations)$/.exec(path);
-  check(match && (method === "GET" || method === "POST" && ["", "api/annotations"].includes(match[2])), 404, "NOT_FOUND", "Not found");
+  const match = /^\/s\/([0-9a-f]{32})\/(|index\.html|(?:app|document|static-worker)\.(?:js|css|json)|data\/[a-zA-Z0-9_-]+\.(?:parquet|json\.gz)|api\/(?:annotations|queries))$/.exec(path);
+  check(match && (method === "GET" || method === "POST" && ["", "api/annotations", "api/queries"].includes(match[2])), 404, "NOT_FOUND", "Not found");
   const [, id, resource] = match;
   const context = await storage(env);
   const { db, key } = context;
@@ -389,6 +420,7 @@ async function route(request, env) {
     return html(readerHtml(/^[0-9a-f]{16}$/.test(webId ?? "") ? `/runtime/${webId}/` : ""));
   }
   check(session, 401, "INVALID_ACCESS_KEY", "请先输入访问密钥");
+  if (resource === "api/queries") return savedQueries(request, url, share, session, db);
   if (resource === "api/annotations") return annotations(request, url, share, session, context);
   if (resource === "document.json") return json(selectDocument(await readDocument(env, url, share), share, session));
   if (ui.has(resource)) return env.ASSETS.fetch(new Request(new URL("/runtime/" + resource, url)));
