@@ -66,9 +66,9 @@ Rust 编译依赖与 Docker 层继续使用独立缓存。PR 可恢复默认分�
 
 后端行覆盖率使用 `cargo-llvm-cov` 测量。Cargo 用例和使用同次构建的端到端用例共同生成报告，保留 84% 硬门槛。覆盖率报告包含所有运行时模块；单元测试正文统一放在 `runtime-core/tests/unit/`，由源模块通过 `#[cfg(test)]` 引用，避免把测试代码本身计入运行时覆盖率。更换实现后，用新版本重新测量，并继续检查行为用例。
 
-主 CI 的原生测试与覆盖率作业各自启动独立 PostgreSQL 服务；Linux 原生发布检查使用相同版本的临时数据库。覆盖率作业在执行门槛前输出逐文件摘要，并将 `coverage-summary.txt` 与 `coverage.lcov` 一起上传，失败时可直接定位未覆盖路径。
+主 CI 的原生测试与覆盖率作业各自启动独立 PostgreSQL 服务。覆盖率作业在执行门槛前输出逐文件摘要，并将 `coverage-summary.txt` 与 `coverage.lcov` 一起上传，失败时可直接定位未覆盖路径。
 
-PR 和原生发布的自动测试均在 Linux 执行。原生发布按标签或手动触发，Linux x64 和 ARM64 执行编码与安装检查，macOS 和 Windows 只编译安装包。原生程序与 npm 包使用同一产品版本 `vX.Y.Z`。`server-vX.Y.Z` 构建自有服务器镜像。主分支的容器检查也会上传已通过冒烟检查的镜像。部署步骤和产物说明见[自有服务器版本发布](self-hosted-server.md#自有服务器版本发布)。
+PR 的自动测试在 Linux 执行。产品版本 `vX.Y.Z` 的发布工作流只编译和打包 Apple Silicon macOS 程序，发布 ZIP、原生程序和 SHA-256 校验文件。原生程序与 npm 包使用同一产品版本。自有服务器镜像使用独立标签 `server-vX.Y.Z`。主分支的容器检查也会上传已通过冒烟检查的镜像。部署步骤和产物说明见[自有服务器版本发布](self-hosted-server.md#自有服务器版本发布)。
 
 ## 测试维护
 

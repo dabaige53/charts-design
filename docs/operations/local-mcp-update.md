@@ -4,6 +4,8 @@
 
 ## 安装
 
+Apple Silicon Mac 可在 [GitHub Releases](https://github.com/dabaige53/charts-design/releases) 下载 `charts-design-v<版本>-macos-arm64.zip`。解压后，在终端进入包目录，运行 `./charts-design-core --version` 查看版本。配置 MCP 时，将 `command` 设为该文件的绝对路径，将 `args` 设为 `["mcp"]`。预览界面和 Skills 随包提供。
+
 通过 npm 包启动；安装阶段下载与软件包版本一致的平台程序并验证 SHA-256 和实际版本，已安装的同版本程序不重复下载：
 
 ```sh
@@ -18,7 +20,7 @@ npx --package charts-design charts-design-runtime mcp --runtime-root /absolute/p
 
 原生程序安装到 `runtime-core/native/<平台>-<架构>/`。下载必须验证 SHA-256 并通过实际版本检查，成功后原子替换；失败保留现有安装。可用 `CHARTS_CORE_BIN` 指定已有程序的绝对路径。运行时不临时下载依赖。
 
-MCP 客户端只配置一个入口，每个项目请求显式携带 `projectRoot`。业务资产与安装目录分开，更新程序不搬移项目，也不为每个业务项目复制一个 MCP 服务。
+在 MCP 客户端配置一个入口，每次调用传入对应的 `projectRoot`。业务资产与安装目录分开保存，更新程序时沿用原项目目录和 MCP 入口。
 
 ## 更新
 

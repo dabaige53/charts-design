@@ -47,17 +47,18 @@ function repository() {
   return { root, git };
 }
 
-// @wu-test type=integration | scope=版本发布脚本 | protects=原生和服务器发布指向不同版本或误推分支触发通用 CI
-test('release publishes native and server tags at the same version commit, without pushing a branch', () => {
+// @wu-test type=integration | scope=版本发布脚本 | protects=macOS 发布误触发服务器打包或推送分支触发通用 CI
+test('release pushes only the native tag at the product version commit', () => {
   const { root, git } = repository();
+  git('config', 'push.followTags', 'true');
+  git('tag', '-a', 'server-v1.2.0', '-m', 'Existing local server tag');
   release(root, ['1.2.1']);
   assert.equal(JSON.parse(readFileSync(join(root, 'package.json'))).version, '1.2.1');
   assert.match(readFileSync(join(root, 'runtime-core/Cargo.toml'), 'utf8'), /version = "1\.2\.1"/);
   assert.match(readFileSync(join(root, 'runtime-core/Cargo.lock'), 'utf8'), /name = "charts-design-core"\nversion = "1\.2\.1"/);
   assert.equal(git('rev-parse', 'v1.2.1^{commit}'), git('rev-parse', 'HEAD'));
-  assert.equal(git('rev-parse', 'server-v1.2.1^{commit}'), git('rev-parse', 'HEAD'));
   const remoteTags = git('ls-remote', '--refs', '--tags', 'origin').split('\n').map(line => line.split('\t')[1]);
-  assert.deepEqual(remoteTags, ['refs/tags/server-v1.2.1', 'refs/tags/v1.2.1']);
+  assert.deepEqual(remoteTags, ['refs/tags/v1.2.1']);
   assert.equal(git('ls-remote', '--heads', 'origin'), '');
   assert.equal(git('status', '--porcelain'), '');
 });

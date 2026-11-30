@@ -221,11 +221,11 @@ bun run deploy:init -- pages
 
 ## 自有服务器版本发布
 
-提交待发布源码后，运行 `bun run release -- 1.2.43`，版本号须高于当前版本。脚本更新 npm 和 Rust 的版本声明，创建版本提交，并一起推送两个指向该提交的标签。使用 `--dry-run` 检查发布条件。
+`bun run release -- <新版本>` 更新 npm 和 Rust 的版本声明，创建版本提交并推送 Apple Silicon macOS 标签。需要另行发布自有服务器镜像时，对版本一致的提交创建并推送 `server-vX.Y.Z` 标签。
 
 | 标签 | GitHub Actions 产物 |
 | --- | --- |
-| `vX.Y.Z` | 各平台原生安装包与校验文件 |
+| `vX.Y.Z` | Apple Silicon macOS ZIP、原生程序与校验文件 |
 | `server-vX.Y.Z` | 自有服务器镜像 `server-image.tar.gz`、MCP 客户端配置、可选的 Pages 分享代理与校验文件 |
 
 在自有服务器上，从对应的 GitHub Release 下载镜像和 `SHA256SUMS`。先在下载目录检查镜像并导入 Docker。
