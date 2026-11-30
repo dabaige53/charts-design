@@ -18,7 +18,7 @@ function trendOption(dual: boolean) {
         names.map((series) => ({ category, series, values: { value: values[seriesNames.indexOf(series)][month] } }))),
     },
     echarts: {
-      xAxis: { name: axisNames[2] },
+      xAxis: { name: axisNames[2], ...(dual ? {} : { nameLocation: "end" }) },
       yAxis: [
         { name: axisNames[0] },
         ...(dual ? [{ type: "value", name: axisNames[1], min: -15, max: 15, interval: 5, axisLabel: { formatter: "{value}%" } }] : []),
@@ -33,6 +33,16 @@ function trendOption(dual: boolean) {
     },
   } as unknown as Document;
   return chartOption(config, "month", { document, id: "trend" });
+}
+
+function expectCenteredXName(text: ReturnType<typeof renderText>, height: number) {
+  const xName = text(axisNames[2]);
+  const first = text("2026-07");
+  const last = text("2026-10");
+  const tickCenter = (first.x + first.width / 2 + last.x + last.width / 2) / 2;
+  expect(xName.x + xName.width / 2).toBeCloseTo(tickCenter);
+  expect(xName.y).toBeGreaterThanOrEqual(Math.max(first.y + first.height, last.y + last.height) + 4);
+  expect(xName.y + xName.height).toBeLessThanOrEqual(height);
 }
 
 function renderText(option: Config, width: number, height = 320) {
@@ -74,31 +84,42 @@ test("renders all legend entries and axis names in separate space on dual-axis c
     }));
     expect(text(axisNames[0]).y - legendBottom).toBeGreaterThanOrEqual(4);
     expect(text(axisNames[1]).y - legendBottom).toBeGreaterThanOrEqual(4);
-    const xName = text(axisNames[2]);
-    const tick = text("-15%");
-    expect(xName.x - (tick.x + tick.width)).toBeGreaterThanOrEqual(4);
-    expect(xName.x + xName.width).toBeLessThanOrEqual(width);
+    expectCenteredXName(text, height);
+    const rightTick = text("-15%");
+    expect(text(axisNames[2]).y).toBeGreaterThan(rightTick.y + rightTick.height);
   }
 });
 
-// @wu-test type=behavior | scope=单轴图表自适应布局 | protects=单轴图被切换到双轴布局或横轴名超出卡片
-test("keeps the existing single-axis layout and renders its axis names", () => {
-  const width = 560;
-  const option = trendOption(false);
-  const text = renderText(option, width);
-  expect(option.grid.containLabel).toBe(true);
-  const xName = text(axisNames[2]);
-  expect(xName.x + xName.width).toBeLessThanOrEqual(width);
-  const yName = text(axisNames[0]);
-  expect(yName.y).toBeGreaterThanOrEqual(0);
-  for (const name of seriesNames.slice(2)) expect(text(name).width).toBeGreaterThan(0);
+// @wu-test type=behavior | scope=单轴图表自适应布局 | protects=旧配置把横轴名放在右端或标题覆盖窄卡片的刻度
+test("centers an existing end-aligned x-axis name below the ticks on single-axis cards", () => {
+  for (const [width, height] of [[560, 320], [380, 208]]) {
+    const text = renderText(trendOption(false), width, height);
+    expectCenteredXName(text, height);
+    expect(text(axisNames[0]).y).toBeGreaterThanOrEqual(0);
+    for (const name of seriesNames.slice(2)) expect(text(name).width).toBeGreaterThan(0);
+  }
 });
 
-// @wu-test type=behavior | scope=宽屏看板预设图表 | protects=通栏图把坐标字号、柱端值和柱条宽度随容器放大
-test("keeps the dashboard ranking type and geometry compact in a wide card", () => {
+// @wu-test type=behavior | scope=预设图表自适应字号 | protects=坐标刻度和柱端值在窄卡片缩小或在宽画布放大
+test("keeps ranking text sizes while adapting bar width to the canvas", () => {
   const config = { code: "c02", data: { categories: ["甲地营业部（驻地示例城市一）"], values: [12] } };
-  const option = adaptOption(chartOption(config, "month"), 1440, 560, true);
-  expect(option.yAxis.axisLabel.fontSize).toBe(12);
-  expect(option.series[0].label.fontSize).toBe(10);
-  expect(option.series[0].barWidth).toBe(18);
+  for (const [width, height, compact, barWidth] of [
+    [280, 160, true, 9],
+    [1440, 560, true, 18],
+    [1440, 640, false, 36],
+  ] as const) {
+    const option = adaptOption(chartOption(config, "month"), width, height, compact);
+    expect(option.yAxis.axisLabel.fontSize).toBe(12);
+    expect(option.series[0].label.fontSize).toBe(10);
+    expect(option.series[0].barWidth).toBe(barWidth);
+  }
+});
+
+// @wu-test type=behavior | scope=仪表图自适应字号 | protects=同一仪表数值在卡片和展开视图使用不同字号
+test("preserves the gauge value size in both compact and expanded charts", () => {
+  const config = { code: "m04", data: { rate: 75 } };
+  const compact = adaptOption(chartOption(config), 280, 160, true);
+  const expanded = adaptOption(chartOption(config), 1440, 640);
+  expect(compact.series[0].detail.fontSize).toBe(28);
+  expect(expanded.series[0].detail.fontSize).toBe(28);
 });

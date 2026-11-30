@@ -36,25 +36,7 @@ function label(value: any) {
 export function widthBucket(width: any) {
   return width < 400 ? "xs" : width < 560 ? "sm" : width < 760 ? "md" : "lg";
 }
-function scalePresentation(option: any, scale: number, compact: boolean) {
-  const fontSize = (size: number) => Math.max(8, Math.min(compact ? 14 : Infinity, Math.round(size * scale)));
-  const text = (value: any) => {
-    if (!value || typeof value !== "object") return;
-    if (Array.isArray(value)) {
-      value.forEach(text);
-      return;
-    }
-    for (const [key, child] of Object.entries(value)) {
-      if (["data", "source", "dataset", "value", "values", "coords", "points", "links", "records"].includes(key)) continue;
-      if (key === "fontSize" && typeof child === "number")
-        value[key] = fontSize(child);
-      else if (key === "lineHeight" && typeof child === "number")
-        value[key] = Math.max(10, Math.min(compact ? 20 : Infinity, Math.round(child * scale)));
-      else if (key === "font" && typeof child === "string")
-        value[key] = child.replace(/(\d+(?:\.\d+)?)px/g, (_, size) => `${fontSize(Number(size))}px`);
-      else text(child);
-    }
-  };
+function fitPresentation(option: any, scale: number) {
   option.textStyle = { fontSize: 12, ...option.textStyle };
   for (const axis of [...list(option.xAxis), ...list(option.yAxis)]) {
     axis.axisLabel = { fontSize: 12, ...axis.axisLabel };
@@ -72,12 +54,6 @@ function scalePresentation(option: any, scale: number, compact: boolean) {
   }
   for (const series of list(option.series)) {
     if (series.label) series.label = { fontSize: 12, ...series.label };
-    for (const point of list(series.data)) {
-      if (point && typeof point === "object") {
-        text(point.label);
-        text(point.textStyle);
-      }
-    }
     for (const key of ["barWidth", "barMaxWidth", "barMinWidth"])
       if (typeof series[key] === "number") series[key] = Math.max(1, series[key] * scale);
     if (typeof series.symbolSize === "number")
@@ -85,13 +61,18 @@ function scalePresentation(option: any, scale: number, compact: boolean) {
     if (typeof series.lineStyle?.width === "number")
       series.lineStyle.width = Math.max(1, series.lineStyle.width * scale);
   }
-  text(option);
   for (const grid of list(option.grid))
     for (const side of ["left", "right", "top", "bottom"])
       if (typeof grid[side] === "number") grid[side] *= scale;
 }
 
-function separateDualAxisLabels(option: any, height: number) {
+function containAxisNames(option: any, height: number) {
+  const xAxes = list(option.xAxis).filter((axis: any) => axis.show !== false && axis.name);
+  for (const axis of xAxes) {
+    axis.nameLocation = "middle";
+    axis.nameTextStyle.textMargin ??= [5, 3];
+  }
+
   const grids = list(option.grid);
   for (const [index, grid] of grids.entries()) {
     if (grid.containLabel !== true) continue;
@@ -105,14 +86,16 @@ function separateDualAxisLabels(option: any, height: number) {
       positions.add(side);
       if (axis.show !== false && (axis.type ?? "value") === "value") valueSides.add(side);
     }
-    if (!valueSides.has("left") || !valueSides.has("right")) continue;
-    const xAxes = list(option.xAxis).filter(belongsToGrid);
-    if (![...xAxes, ...yAxes].some((axis) => axis.show !== false && axis.name)) continue;
+    const hasXName = xAxes.some(belongsToGrid);
+    const hasDualAxisNames = valueSides.has("left") && valueSides.has("right") &&
+      (hasXName || yAxes.some((axis: any) => axis.show !== false && axis.name));
+    if (!hasXName && !hasDualAxisNames) continue;
 
     grid.containLabel = false;
     grid.outerBoundsMode = "same";
     grid.outerBoundsContain = "all";
 
+    if (!hasDualAxisNames) continue;
     for (const legend of list(option.legend)) {
       if (legend.show === false || legend.orient === "vertical") continue;
       const top = legend.top === "top" ? 0 : margin(legend.top, height, NaN);
@@ -130,8 +113,8 @@ function separateDualAxisLabels(option: any, height: number) {
 
 export function adaptOption(option: any, width: any, height = 320, compact = false) {
   if (!option || typeof option !== "object" || !(width > 0)) return option;
-  scalePresentation(option, Math.max(0.4, Math.min(compact ? 1 : 2.5, width / 560, height / 320)), compact);
-  separateDualAxisLabels(option, height);
+  fitPresentation(option, Math.max(0.4, Math.min(compact ? 1 : 2.5, width / 560, height / 320)));
+  containAxisNames(option, height);
   const grids: any = list(option.grid),
     xAxes: any = list(option.xAxis);
   // Ordered flow nodes wrap into a readable snake on narrower cards.
@@ -160,27 +143,7 @@ export function adaptOption(option: any, width: any, height = 320, compact = fal
         bottom: rows === 1 ? "45%" : 65,
       });
     }
-  // 1. Legacy containLabel contains tick labels but not axis names: an x-axis
-  //    name at the end is clipped by the canvas unless the right margin fits it.
-  for (const axis of xAxes) {
-    if (
-      !axis ||
-      !axis.name ||
-      axis.show === false ||
-      !["end", "max", undefined].includes(axis.nameLocation)
-    )
-      continue;
-    const grid: any = grids[axis.gridIndex || 0];
-    if (!grid || grid.containLabel !== true) continue;
-    const style: any = axis.nameTextStyle || {};
-    const need: any = Math.ceil(
-      textWidth(axis.name, style.fontSize || 12, style.fontWeight || "normal") +
-        (axis.nameGap ?? 15) +
-        6,
-    );
-    if (margin(grid.right, width, width * 0.1) < need) grid.right = need;
-  }
-  // 2. Crowded category labels truncate (or rotate on very narrow slots) instead of overlapping.
+  // Crowded category labels truncate (or rotate on very narrow slots) instead of overlapping.
   if (!option.dataZoom)
     for (const axis of xAxes) {
       if (
@@ -220,7 +183,7 @@ export function adaptOption(option: any, width: any, height = 320, compact = fal
         });
       axis.axisLabel = next;
     }
-  // 3. Legends that cannot fit on one line scroll instead of covering the plot.
+  // Legends that cannot fit on one line scroll instead of covering the plot.
   for (const legend of list(option.legend)) {
     if (
       !legend ||
@@ -255,7 +218,7 @@ export function adaptOption(option: any, width: any, height = 320, compact = fal
         pageTextStyle: { fontSize: 10 },
       });
   }
-  // 4. Value labels on narrow canvases hide when they would overlap.
+  // Value labels on narrow canvases hide when they would overlap.
   if (width < 560)
     for (const series of list(option.series))
       if (series?.label?.show && !series.labelLayout)

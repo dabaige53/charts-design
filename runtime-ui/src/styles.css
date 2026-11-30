@@ -143,9 +143,8 @@
 .dashboard-text ul { list-style: disc; padding-inline-start: 1.25em; }
 .dashboard-text ol { list-style: decimal; padding-inline-start: 1.25em; }
 .dashboard-text pre { white-space: pre-wrap; }
-.grid-stack .metric-value { font-size: clamp(28px, calc(32px * var(--metric-scale, 1)), 32px); }
 .metric-value {
-  font-size: clamp(28px, calc(32px * var(--metric-scale, 1)), 48px);
+  font-size: 32px;
   line-height: 1.2;
   font-weight: 600;
   color: #051c2c;
@@ -198,16 +197,10 @@
   max-width: 100%;
 }
 .metric-hero {
-  font-size: clamp(32px, calc(36px * var(--metric-scale, 1)), 54px);
+  font-size: 36px;
 }
 .metric-content {
   gap: clamp(4px, calc(8px * var(--metric-scale, 1)), 12px);
-}
-.metric-content .text-xs {
-  font-size: clamp(12px, calc(12px * var(--metric-scale, 1)), 18px);
-}
-.metric-content .text-2xl {
-  font-size: clamp(24px, calc(24px * var(--metric-scale, 1)), 36px);
 }
 .metric-content .metric-sparkline {
   height: clamp(32px, calc(48px * var(--metric-scale, 1)), 72px);
@@ -217,7 +210,7 @@
   height: clamp(6px, calc(10px * var(--metric-scale, 1)), 15px);
 }
 .metric-ring {
-  width: clamp(56px, calc(64px * var(--metric-scale, 1)), 96px);
+  width: 64px;
   height: auto;
 }
 .metric-ring-semi {
