@@ -144,6 +144,7 @@ export function EChartSurface({
   onSelect,
   selectedName,
   adaptive = true,
+  compact = false,
 }: {
   option: Config;
   label: string;
@@ -152,6 +153,7 @@ export function EChartSurface({
   onSelect?: (point: Config) => void;
   selectedName?: string;
   adaptive?: boolean;
+  compact?: boolean;
 }) {
   const target = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
@@ -186,7 +188,7 @@ export function EChartSurface({
       try {
         if (resized) chart.resize({ width: nextWidth, height: nextHeight, silent: true });
         const raw = applyEChartsOptions(currentOption.current, {});
-        const next = adaptive ? adaptOption(raw, nextWidth, nextHeight) : raw;
+        const next = adaptive ? adaptOption(raw, nextWidth, nextHeight, compact) : raw;
         const list = (value: any): Config[] => value == null ? [] : Array.isArray(value) ? value : [value];
         if (adaptive) {
           next.animation = !motion.matches;
@@ -260,7 +262,7 @@ export function EChartSurface({
       callbacks.current.onReady?.(undefined);
       chart.dispose();
     };
-  }, [adaptive]);
+  }, [adaptive, compact]);
   useEffect(() => {
     scheduleDraw.current?.();
   }, [option, selectedName]);

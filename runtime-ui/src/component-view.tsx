@@ -66,6 +66,7 @@ function ChartBody({
   onSelect,
   selectedName,
   context,
+  compact,
 }: {
   config: Config;
   grain: string;
@@ -74,6 +75,7 @@ function ChartBody({
   onSelect?: (point: Config) => void;
   selectedName?: string;
   context: { document: Document; id: string };
+  compact: boolean;
 }) {
   const historical =
     context.document.manifest.components[context.id].kind === "chart";
@@ -108,7 +110,7 @@ function ChartBody({
         state={{ page: 1, pageSize: Math.max(1, data.rows.length) }}
       />
       )}
-      <div className={table ? "hidden" : "flex min-h-0 w-full flex-1"}>
+      <div className={table ? "hidden" : `flex min-h-0 w-full flex-1${compact ? " max-h-96" : ""}`}>
         {customHtml ? <CustomSurface config={config} title={context.document.manifest.components[context.id].title} /> : <EChartSurface
           option={option!}
           label={
@@ -118,6 +120,7 @@ function ChartBody({
           onSelect={onSelect}
           selectedName={selectedName}
           adaptive={config.renderer !== "echarts"}
+          compact={compact}
         />}
       </div>
     </>
@@ -172,6 +175,10 @@ export function ComponentView({
 }) {
   const c = doc.manifest.components[id],
     family = c.family || c.kind;
+  const dashboard = (doc.manifest.viewMode ?? "dashboard") === "dashboard";
+  const missingRequiredFilter = filters.some((filter) => filter.required && !filter.values.length && filter.componentIds.includes(id));
+  const filterUnavailable = missingRequiredFilter || doc.computed?.filterUnavailable?.[id];
+  const filterQueryFailed = error && filters.some((filter) => filter.values.length && filter.componentIds.includes(id));
   const dataset = doc.manifest.datasets[c.datasetId || c.binding?.datasetId];
   const source = doc.manifest.sources?.[dataset?.sourceId || c.sourceId];
   const sql = source?.query?.sql;
@@ -188,7 +195,7 @@ export function ComponentView({
     chart = useRef<ECharts | undefined>(undefined);
   useEffect(() => {
     const node = element.current;
-    if (!node || !["kpi", "chart"].includes(family)) return;
+    if (!node || (dashboard && !expanded) || !["kpi", "chart"].includes(family)) return;
     const fit = () => {
       const width = node.clientWidth, height = node.clientHeight;
       if (!width || !height) return;
@@ -204,7 +211,7 @@ export function ComponentView({
       observer.disconnect();
       node.style.removeProperty("--card-scale");
     };
-  }, [family, id]);
+  }, [dashboard, expanded, family, id]);
   const config =
     doc.computed?.components?.[id] || c.config || c.presentation || {};
   const custom = config.renderer === "echarts" || config.renderer === "html";
@@ -343,9 +350,15 @@ export function ComponentView({
           {actionError && (
             <RecoveryAlert title="操作未完成" message={actionError} onRetry={() => setActionError("")} retryLabel="返回组件" />
           )}
-          {error ? (
+          {error && !missingRequiredFilter && (
             <RecoveryAlert title={`${c.title}数据未能加载`} message={error} onRetry={onRetry} busy={loading} retryLabel="重新加载数据" />
-          ) : !ready ? (
+          )}
+          {filterUnavailable || filterQueryFailed ? (
+            <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground" role="status">
+              <span className="sr-only">{missingRequiredFilter ? "缺少必选筛选条件" : filterQueryFailed ? "筛选未能完成" : "筛选无结果"}</span>
+              <span aria-hidden="true">-</span>
+            </div>
+          ) : error ? null : !ready ? (
             <div className="flex flex-1 flex-col gap-3">
               <Skeleton className="h-8 w-1/3" />
               <Skeleton className="h-40 w-full" />
@@ -358,6 +371,7 @@ export function ComponentView({
               grain={grain}
               table={table && hasChartTable}
               context={{ document: doc, id }}
+              compact={dashboard && !expanded}
               onReady={(instance) => {
                 chart.current = instance;
               }}
@@ -384,7 +398,7 @@ export function ComponentView({
               toolbarTarget={tableToolbarTarget}
             />
           ) : family === "text" ? (
-            <div className="prose-report overflow-auto">
+            <div className={dashboard ? "dashboard-text min-h-0 overflow-auto" : "prose-report overflow-auto"} tabIndex={dashboard ? 0 : undefined}>
               <ReactMarkdown remarkPlugins={[remarkGfm]}>
                 {c.text || ""}
               </ReactMarkdown>

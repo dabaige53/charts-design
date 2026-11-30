@@ -40,6 +40,7 @@ export function createStaticQuery(document,read){
   const queue=createRequestQueue(4),loaded=new Map(),scopes=new Map();
   const datasetFor=id=>document.manifest.components[id].datasetId||document.manifest.components[id].binding?.datasetId||document.staticComponentDatasets?.[id];
   const fieldsFor=key=>document.manifest.datasets[key]?.fields||document.staticDatasetFields?.[key]||{};
+  const missingRequired=(id,filters)=>filters.find(f=>f.required&&f.componentIds.includes(id)&&!f.values.length);
   function load(url){
     if(!loaded.has(url))loaded.set(url,queue(()=>read(url)).catch(error=>{loaded.delete(url);throw error;}));
     return loaded.get(url);
@@ -160,7 +161,7 @@ export function createStaticQuery(document,read){
     return cached.rows;
   }
   async function query(args){
-    const filters=args.filters||document.manifest.filters,computed={components:{},tables:{},grouped:{}};
+    const filters=args.filters||document.manifest.filters,computed={components:{},tables:{},grouped:{},filterUnavailable:{}};
     if(args.filterId){
       const filter=document.manifest.filters.find(f=>f.id===args.filterId);
       if(!filter||filter.op!=='in')throw Error('Unknown selection filter');
@@ -172,7 +173,9 @@ export function createStaticQuery(document,read){
       return {values:matches.slice(offset,offset+limit),offset,totalValues:matches.length,hasMore:offset+limit<matches.length};
     }
     if(args.detail){
-      const id=args.componentId,rows=await rowsFor(id,filters);
+      const id=args.componentId,missing=missingRequired(id,filters);
+      if(missing)throw Error(`请先选择筛选条件：${missing.label||missing.id}`);
+      const rows=await rowsFor(id,filters);
       const doc=scopedDocument(id,rows,filters);
       const fields=fieldsFor(datasetFor(id));
       const signature=JSON.stringify([filterSignature(filters.filter(f=>f.componentIds.includes(id)&&f.values.length)),args.search||'',args.sort||[],fields]);
@@ -184,8 +187,16 @@ export function createStaticQuery(document,read){
     for(const id of args.componentIds||Object.keys(document.manifest.components)){
       const c=document.manifest.components[id];
       if(c.kind==='text'||c.kind==='statistical')continue;
+      const missing=missingRequired(id,filters);
+      if(missing){
+        if(args.export)throw Error(`请先选择筛选条件：${missing.label||missing.id}`);
+        computed.filterUnavailable[id]=true;
+        continue;
+      }
       const rows=await rowsFor(id,filters);
       const doc=scopedDocument(id,rows,filters);
+      const active=filters.some(f=>f.componentIds.includes(id)&&f.values.length);
+      computed.filterUnavailable[id]=active&&visibleRows(doc,id).length===0;
       if(c.kind==='table'||c.family==='table'){
         const state={page:1,pageSize:10,sortCol:null,sortDir:'asc',keyword:'',...c.presentation?.tableState,...c.config?.tableState,...args.tableStates?.[id]};
         const fields=fieldsFor(datasetFor(id));

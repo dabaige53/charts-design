@@ -192,7 +192,10 @@ fn resources_validate_routes_and_restore_project_bound_results() {
     let large = "审阅完整结果".repeat(20000);
     let document = super::super::model::apply_operations(
         &super::super::model::new_document("large", "Complete review").unwrap(),
-        &[json!({"op":"put_component","id":"report","value":{"kind":"text","title":"Complete review","text":large}})],
+        &[
+            json!({"op":"set_view_mode","value":"report"}),
+            json!({"op":"set_report_markdown","value":large}),
+        ],
     )
     .unwrap();
     let manifest = mcp
@@ -202,6 +205,7 @@ fn resources_validate_routes_and_restore_project_bound_results() {
         )
         .unwrap();
     let id = manifest["transport"]["requestId"].as_str().unwrap();
+    let project = project.canonicalize().unwrap();
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("projectRoot", project.to_str().unwrap())
         .finish();
@@ -210,7 +214,7 @@ fn resources_validate_routes_and_restore_project_bound_results() {
     let resource = mcp.resource(&uri).unwrap();
     let recovered: Value = serde_json::from_str(resource["text"].as_str().unwrap()).unwrap();
     assert_eq!(
-        recovered["document"]["manifest"]["components"]["report"]["text"],
+        recovered["document"]["manifest"]["report"]["markdown"],
         large
     );
     assert_eq!(recovered["document"]["revision"], 1);

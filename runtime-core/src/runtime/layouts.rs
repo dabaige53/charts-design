@@ -334,27 +334,38 @@ pub fn compute_layout(manifest: &Value, template: &str, order: Option<&[Value]>)
                 }
             }
             bento_flush(&mut f, &mut pending, &patterns, &mut pattern);
-        } else if template == "narrative" && cols > 4 {
+        } else if template == "narrative" {
+            let content: Vec<_> = ordered
+                .iter()
+                .filter(|k| role(&components[*k]) != "kpi")
+                .cloned()
+                .collect();
             let mut i = 0;
-            while i < body.len() {
-                let k = &body[i];
-                if role(&components[k]) == "chart"
-                    && body
-                        .get(i + 1)
-                        .is_some_and(|n| role(&components[n]) == "text")
-                {
-                    let w = if desktop { 8 } else { 5 };
-                    f.row(&body[i..i + 2], &[w, cols - w], 8);
+            while let Some(k) = content.get(i) {
+                let kind = role(&components[k]);
+                let pair = content.get(i + 1).is_some_and(|next| {
+                    (kind == "text") != (role(&components[next]) == "text")
+                });
+                if cols > 4 && pair {
+                    let data_width = if desktop { 8 } else { 5 };
+                    let text_width = cols - data_width;
+                    let widths = if kind == "text" {
+                        [text_width, data_width]
+                    } else {
+                        [data_width, text_width]
+                    };
+                    f.row(&content[i..i + 2], &widths, 8);
                     i += 2;
                 } else {
-                    f.full(std::slice::from_ref(k), height(role(&components[k])));
+                    f.full(std::slice::from_ref(k), height(kind));
                     i += 1;
                 }
             }
+            result[bp] = json!(f.placements);
+            continue;
         } else {
             let mut per = match template {
                 "focus" | "grid3" | "scorecard" => 3,
-                "narrative" => 1,
                 _ => 2,
             };
             if tablet {

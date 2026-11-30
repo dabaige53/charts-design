@@ -68,10 +68,6 @@ fn layout_templates_preserve_membership_order_and_nonoverlapping_rectangles() {
             json!({"kind":"kpi","title":"Revenue","datasetId":"data","measures":["total"]}),
         ),
         (
-            "narrative",
-            json!({"kind":"text","title":"Findings","text":"Explain the measured difference."}),
-        ),
-        (
             "chart",
             json!({"kind":"legacy","family":"chart","title":"Trend","config":original("c01")}),
         ),
@@ -90,6 +86,10 @@ fn layout_templates_preserve_membership_order_and_nonoverlapping_rectangles() {
     ] {
         doc = add(&doc, id, component);
     }
+    doc = model::apply_operations(&doc, &[
+        json!({"op":"put_component","id":"narrative","value":{"kind":"text","title":"Findings","text":"Explain the measured difference."}}),
+        json!({"op":"apply_layout_template","template":"narrative"}),
+    ]).unwrap();
     let ids: HashSet<_> = doc["manifest"]["components"]
         .as_object()
         .unwrap()
@@ -182,14 +182,8 @@ fn layout_templates_preserve_membership_order_and_nonoverlapping_rectangles() {
 // @wu-test type=behavior | scope=canonical report source | protects=legacy report conversion preserves prose, escapes Markdown and prevents dangling chart references
 #[test]
 fn report_conversion_and_component_removal_keep_markdown_authoritative() {
-    let mut doc = base();
-    doc = add(
-        &doc,
-        "intro",
-        json!({"kind":"text","title":"Summary [1]","subtitle":"As *reported*","text":"Amount is [not a link](x)."}),
-    );
-    doc = add(
-        &doc,
+    let doc = add(
+        &base(),
         "chart",
         json!({"kind":"legacy","family":"chart","title":"Sales","config":original("c01")}),
     );
@@ -197,6 +191,7 @@ fn report_conversion_and_component_removal_keep_markdown_authoritative() {
     let doc = model::apply_operations(
         &doc,
         &[
+            json!({"op":"put_component","id":"intro","value":{"kind":"text","title":"Summary [1]","subtitle":"As *reported*","text":"Amount is [not a link](x)."}}),
             json!({"op":"set_report","value":legacy}),
             json!({"op":"set_view_mode","value":"report"}),
         ],
@@ -235,6 +230,47 @@ fn report_conversion_and_component_removal_keep_markdown_authoritative() {
         assert!(model::validate_report(&invalid, Some(&doc["manifest"]["components"])).is_err());
     }
     assert!(model::report_markdown(&json!({"report":{"markdown":42}})).is_err());
+}
+
+// @wu-test type=boundary | scope=看板文字组件提交 | protects=普通看板新增文字卡，或图文看板新增多张文字卡
+#[test]
+fn dashboard_text_requires_a_single_card_with_a_narrative_companion() {
+    let doc = add(&base(), "detail", json!({"kind":"table","title":"Detail","datasetId":"data"}));
+    let text = json!({"op":"put_component","id":"note","value":{"kind":"text","title":"Finding","text":"Evidence"}});
+    let err = model::apply_operations(&doc, std::slice::from_ref(&text)).unwrap_err();
+    assert_eq!(err.code, "DASHBOARD_TEXT_LAYOUT");
+    let narrative = json!({"op":"apply_layout_template","template":"narrative","order":["detail","note"]});
+    let saved = model::apply_operations(&doc, &[text.clone(), narrative]).unwrap();
+    let desktop = saved["manifest"]["layout"]["desktop"].as_array().unwrap();
+    assert_eq!(desktop[0]["id"], "detail");
+    assert_eq!(desktop[0]["y"], desktop[1]["y"]);
+    assert_eq!(desktop[0]["h"], desktop[1]["h"]);
+    assert_eq!(desktop[1]["id"], "note");
+    let mut second = text;
+    second["id"] = json!("another");
+    assert_eq!(model::apply_operations(&saved, &[second]).unwrap_err().code, "DASHBOARD_TEXT_LAYOUT");
+}
+
+// @wu-test type=integration | scope=Rust 看板筛选状态 | protects=清空必选条件回退到全量或无匹配时仍展示筛前的值
+#[test]
+fn dashboard_filter_flags_unavailable_components_without_hiding_valid_zero() {
+    let doc = add(&base(), "card", json!({"kind":"kpi","title":"Baseline","datasetId":"data","measures":["baseline"]}));
+    let doc = add(&doc, "detail", json!({"kind":"table","title":"Detail","datasetId":"data"}));
+    let filter = |values: Value| json!([{"id":"region","field":"region","op":"in","selectionMode":"single","required":true,"componentIds":["card"],"values":values}]);
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::new(root.path(), None).unwrap();
+    let doc = store.compact(&doc).unwrap();
+    let view = LocalView::new(store.data.clone(), None);
+    let read = |values| view.prepare(&doc, Some(&filter(values)), None, None).unwrap();
+    let missing = read(json!([]));
+    assert_eq!(missing["computed"]["filterUnavailable"]["card"], true);
+    assert!(missing["computed"]["components"].get("card").is_none());
+    assert_eq!(missing["computed"]["tables"]["detail"]["totalRows"], 3);
+    let unmatched = read(json!(["Unknown"]));
+    assert_eq!(unmatched["computed"]["filterUnavailable"]["card"], true);
+    let zero = read(json!(["West"]));
+    assert_eq!(zero["computed"]["filterUnavailable"]["card"], false);
+    assert_eq!(zero["computed"]["components"]["card"]["value"], "0 USD");
 }
 
 // @wu-test type=boundary | scope=annotation geometry and target contracts | protects=invalid rectangles, ambiguous identifiers and text anchors cannot be persisted

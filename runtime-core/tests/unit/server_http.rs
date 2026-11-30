@@ -16,7 +16,7 @@ fn local() -> (tempfile::TempDir, Arc<LocalState>) {
     );
     let document = model::apply_operations(
         &model::new_document("main", "Saved title").unwrap(),
-        &[json!({"op":"put_component","id":"findings","value":{"kind":"text","title":"Findings","text":"Reviewed figures"}})],
+        &[json!({"op":"put_component","id":"findings","value":{"kind":"legacy","family":"kpi","title":"Findings","config":{"type":"mc01","label":"Findings","value":1}}})],
     ).unwrap();
     service
         .store

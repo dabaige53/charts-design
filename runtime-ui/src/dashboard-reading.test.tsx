@@ -2,10 +2,66 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, mock } from "bun:test";
 import { DashboardApp } from "./dashboard";
 import { ComponentView } from "./component-view";
+import { DashboardGrid } from "./grid";
 import { TooltipProvider } from "./components/ui/tooltip";
 import type { Config, Document } from "./types";
 
 afterEach(cleanup);
+
+// @wu-test type=behavior | scope=看板组件筛选空态 | protects=清空必选筛选或条件无匹配时继续显示旧值
+it("renders a hyphen in the affected card for missing and unmatched filters", () => {
+  const doc: Document = {
+    id: "screen", revision: 1,
+    manifest: {
+      title: "收入", layout: {}, datasets: {}, metrics: {},
+      components: { income: { kind: "kpi", title: "收入" } },
+      filters: [{id: "region", label: "区域", field: "region", op: "in", required: true, values: [], componentIds: ["income"]}],
+    },
+    snapshot: { datasets: {} },
+    computed: { tables: {}, components: { income: { value: "上一笔金额" } } },
+  };
+  const component = (document: Document, error?: string) => <TooltipProvider><ComponentView document={document} id="income" error={error} /></TooltipProvider>;
+  const { rerender } = render(component(doc));
+  expect(screen.getByText("-", { exact: true })).toBeTruthy();
+  expect(screen.queryByText("上一笔金额")).toBeNull();
+  doc.manifest.filters[0].values = ["无匹配区域"];
+  doc.computed!.filterUnavailable = { income: true };
+  rerender(component(doc));
+  expect(screen.getByRole("status").textContent).toContain("筛选无结果");
+  expect(screen.queryByText("上一笔金额")).toBeNull();
+  rerender(component(doc, "暂时无法连接"));
+  expect(screen.getByText("-", { exact: true })).toBeTruthy();
+  expect(screen.getByText("暂时无法连接")).toBeTruthy();
+});
+
+// @wu-test type=behavior | scope=看板网格 | protects=表格行数变化改写保存高度并移动下方图表
+it("keeps saved card heights when table content changes", async () => {
+  const doc: Document = {
+    id: "grid", revision: 1,
+    manifest: {
+      title: "收入", filters: [], datasets: {}, metrics: {},
+      components: { rows: { kind: "table", title: "明细" }, chart: { kind: "legacy", family: "chart", title: "趋势" } },
+      layout: { desktop: [{ id: "rows", x: 0, y: 0, w: 12, h: 7 }, { id: "chart", x: 0, y: 7, w: 12, h: 8 }] },
+    },
+    snapshot: { datasets: {} },
+  };
+  const original = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+  try {
+    const grid = (rowCount: number) => <DashboardGrid document={doc} editing={false} onLayoutChange={() => {}}>{(id) => id === "rows"
+      ? <div data-slot="card" style={{ padding: 0, rowGap: 0 }}><header data-slot="card-header" /><table><tbody>{Array.from({ length: rowCount }, (_, index) => <tr key={index}><td>{index}</td></tr>)}</tbody></table><footer /></div>
+      : <div>趋势</div>}
+    </DashboardGrid>;
+    const { container, rerender } = render(grid(1));
+    rerender(grid(10));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(container.querySelector('[data-widget="rows"]')?.getAttribute("gs-h")).toBe("7");
+    expect(container.querySelector('[data-widget="chart"]')?.getAttribute("gs-y")).toBe("7");
+  } finally {
+    cleanup();
+    globalThis.ResizeObserver = original;
+  }
+});
 
 // @wu-test type=integration | scope=图表操作菜单 | protects=查看 SQL 显示错误数据集的语句或把参数值当作 SQL 展示
 it("shows the SQL bound to the chart from its action menu", async () => {

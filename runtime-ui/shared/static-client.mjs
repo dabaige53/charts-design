@@ -1,9 +1,10 @@
-export function staticPartitionScope(doc,filters){
+export function staticPartitionScope(doc,filters,allowEmpty=false){
   const fields=new Set([...Object.values(doc.staticPartitions||{}),...Object.values(doc.staticPartitionIndexes||{})].map(p=>p.field));
-  return JSON.stringify(doc.manifest.filters.filter(f=>f.required&&fields.has(f.field)).map(required=>{
+  return JSON.stringify(doc.manifest.filters.filter(f=>f.required&&fields.has(f.field)).flatMap(required=>{
     const filter=filters.find(f=>f.id===required.id);
+    if(allowEmpty&&(!filter||!filter.values.length))return [];
     if(!filter||filter.op!=='in'||filter.values.length!==1)throw Error(`${required.label||required.field}必须选择一项`);
-    return [filter.id,filter.values[0]];
+    return [[filter.id,filter.values[0]]];
   }));
 }
 export function createStaticClient(doc,base,workerUrl,WorkerClass=Worker,headers={}){
@@ -23,7 +24,7 @@ export function createStaticClient(doc,base,workerUrl,WorkerClass=Worker,headers
       await start();
       return call('query',args);
     }
-    const scope=staticPartitionScope(doc,args.filters||doc.manifest.filters);
+    const scope=staticPartitionScope(doc,args.filters||doc.manifest.filters,true);
     if(activeScope!==undefined&&scope!==activeScope)stop('筛选范围已切换');activeScope=scope;
     await start();if(scope!==activeScope)throw Object.assign(Error('筛选范围已切换'),{name:'AbortError'});
     return call('query',args);

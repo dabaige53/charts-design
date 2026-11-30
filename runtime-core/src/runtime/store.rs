@@ -344,7 +344,7 @@ impl Store {
             }
         }
         if let (Some(previous), Some(changed)) = (previous, changed) {
-            for group in ["components", "tables", "grouped"] {
+            for group in ["components", "tables", "grouped", "filterUnavailable"] {
                 let mut values = serde_json::Map::new();
                 if let Some(old) = previous["computed"][group].as_object() {
                     for (key, value) in old {

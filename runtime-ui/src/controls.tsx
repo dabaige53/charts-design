@@ -171,6 +171,7 @@ export function MultiSelect({
   disabled = false,
   labelHidden = false,
   single = false,
+  emptyLabel = "全部",
 }: {
   label: string;
   options: Choice[];
@@ -180,6 +181,7 @@ export function MultiSelect({
   disabled?: boolean;
   labelHidden?: boolean;
   single?: boolean;
+  emptyLabel?: string;
 }) {
   const [open, setOpen] = useState(false),
     [query, setQuery] = useState(""),
@@ -283,7 +285,7 @@ export function MultiSelect({
                 ? [...options, ...remote.options].find((o) => o.value === value[0])?.label || "已选 1 项"
                 : value.length
                   ? `已选 ${value.length} 项`
-                  : "全部"}
+                  : emptyLabel}
             </span>
             <ChevronDown data-icon="inline-end" />
           </Button>
@@ -500,11 +502,13 @@ export function DateRangeFilter({
   value,
   onApply,
   labelHidden = false,
+  emptyLabel = labelHidden ? "不限" : "选择日期范围",
 }: {
   label: string;
   value?: [string, string];
   onApply: (from: string, to: string) => void;
   labelHidden?: boolean;
+  emptyLabel?: string;
 }) {
   const [open, setOpen] = useState(false),
     [range, setRange] = useState<DateRange | undefined>();
@@ -539,7 +543,7 @@ export function DateRangeFilter({
             <CalendarIcon data-icon="inline-start" />
             {labelHidden && <span className="shrink-0 text-muted-foreground">{label}</span>}
             <span className="min-w-0 truncate">
-              {value?.[0] ? `${value[0]} — ${value[1]}` : labelHidden ? "不限" : "选择日期范围"}
+              {value?.[0] ? `${value[0]} — ${value[1]}` : emptyLabel}
             </span>
           </Button>
         </PopoverTrigger>

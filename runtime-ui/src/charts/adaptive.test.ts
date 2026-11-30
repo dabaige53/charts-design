@@ -93,3 +93,12 @@ test("keeps the existing single-axis layout and renders its axis names", () => {
   expect(yName.y).toBeGreaterThanOrEqual(0);
   for (const name of seriesNames.slice(2)) expect(text(name).width).toBeGreaterThan(0);
 });
+
+// @wu-test type=behavior | scope=宽屏看板预设图表 | protects=通栏图把坐标字号、柱端值和柱条宽度随容器放大
+test("keeps the dashboard ranking type and geometry compact in a wide card", () => {
+  const config = { code: "c02", data: { categories: ["甲地营业部（驻地示例城市一）"], values: [12] } };
+  const option = adaptOption(chartOption(config, "month"), 1440, 560, true);
+  expect(option.yAxis.axisLabel.fontSize).toBe(12);
+  expect(option.series[0].label.fontSize).toBe(10);
+  expect(option.series[0].barWidth).toBe(18);
+});

@@ -674,6 +674,29 @@ impl LocalData {
             )
         })
     }
+    pub(crate) fn has_matching_rows(&self, reference: &Value, filters: &[Value]) -> Result<bool> {
+        let key = canonical_json(&json!([
+            "exists",
+            reference["version"],
+            semantic_filters(filters)?
+        ]))?;
+        let (value, _) = self.cache.get(key, || {
+            self.with_connection(|db| {
+                let (table, meta) = self.version(db, reference)?;
+                let fields = &meta["fields"];
+                indexes(db, &table, fields, filters, &[])?;
+                let (where_sql, params) = where_clause(fields, filters, "")?;
+                let exists: bool = db.query_row(
+                    &format!("SELECT EXISTS(SELECT 1 FROM {table}{where_sql})"),
+                    params_from_iter(params.iter()),
+                    |row| row.get(0),
+                )?;
+                Ok(json!(exists))
+            })
+        })?;
+        Ok(value == true)
+    }
+
     // Keep the explicit selection axes shared by native callers and MCP views.
     #[allow(clippy::too_many_arguments)]
     pub fn rows(

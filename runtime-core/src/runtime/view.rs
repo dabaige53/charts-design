@@ -308,7 +308,7 @@ impl LocalView {
         }
         let mut live = LiveQueryRequest::new(self.queries.clone(), &m)?;
         let live_view = LocalView::new(live.data.clone(), None);
-        let mut computed = json!({"components":{},"tables":{},"grouped":{},"filterOptions":{},"filterPages":{},"cacheHits":0});
+        let mut computed = json!({"components":{},"tables":{},"grouped":{},"filterUnavailable":{},"filterOptions":{},"filterPages":{},"cacheHits":0});
         let mut hits = 0u64;
         for key in selected {
             let c = &components[&key];
@@ -321,6 +321,20 @@ impl LocalView {
             if ["text", "statistical"].contains(&family) {
                 continue;
             }
+            let bound_filters = declared_filters.iter().filter(|f| {
+                f["componentIds"]
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|id| id == &key))
+            });
+            if bound_filters.clone().any(super::model::required_filter_is_empty) {
+                computed["filterUnavailable"][&key] = json!(true);
+                continue;
+            }
+            let active: Vec<_> = bound_filters
+                .filter(|f| f["values"].as_array().is_some_and(|v| !v.is_empty()))
+                .cloned()
+                .collect();
+            computed["filterUnavailable"][&key] = json!(false);
             let mut raw = Value::Object(if kind == "legacy" {
                 object(c.get("config"))
             } else {
@@ -339,16 +353,14 @@ impl LocalView {
                 snapshot["componentDataRefs"].get(&key).cloned()
             };
             let view = if is_live { &live_view } else { self };
-            let active = declared_filters
-                .iter()
-                .filter(|f| {
-                    f["componentIds"]
-                        .as_array()
-                        .is_some_and(|ids| ids.iter().any(|id| id == &key))
-                        && f["values"].as_array().is_some_and(|v| !v.is_empty())
-                })
-                .cloned()
-                .collect::<Vec<_>>();
+            if !active.is_empty()
+                && match &reference {
+                    Some(reference) => !view.data.has_matching_rows(reference, &active)?,
+                    None => true,
+                }
+            {
+                computed["filterUnavailable"][&key] = json!(true);
+            }
             let Some(reference) = reference else {
                 computed["components"][&key] = raw;
                 continue;

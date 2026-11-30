@@ -36,7 +36,8 @@ function label(value: any) {
 export function widthBucket(width: any) {
   return width < 400 ? "xs" : width < 560 ? "sm" : width < 760 ? "md" : "lg";
 }
-function scalePresentation(option: any, scale: number) {
+function scalePresentation(option: any, scale: number, compact: boolean) {
+  const fontSize = (size: number) => Math.max(8, Math.min(compact ? 14 : Infinity, Math.round(size * scale)));
   const text = (value: any) => {
     if (!value || typeof value !== "object") return;
     if (Array.isArray(value)) {
@@ -46,11 +47,11 @@ function scalePresentation(option: any, scale: number) {
     for (const [key, child] of Object.entries(value)) {
       if (["data", "source", "dataset", "value", "values", "coords", "points", "links", "records"].includes(key)) continue;
       if (key === "fontSize" && typeof child === "number")
-        value[key] = Math.max(8, Math.round(child * scale));
+        value[key] = fontSize(child);
       else if (key === "lineHeight" && typeof child === "number")
-        value[key] = Math.max(10, Math.round(child * scale));
+        value[key] = Math.max(10, Math.min(compact ? 20 : Infinity, Math.round(child * scale)));
       else if (key === "font" && typeof child === "string")
-        value[key] = child.replace(/(\d+(?:\.\d+)?)px/g, (_, size) => `${Math.max(8, Math.round(Number(size) * scale))}px`);
+        value[key] = child.replace(/(\d+(?:\.\d+)?)px/g, (_, size) => `${fontSize(Number(size))}px`);
       else text(child);
     }
   };
@@ -127,9 +128,9 @@ function separateDualAxisLabels(option: any, height: number) {
   }
 }
 
-export function adaptOption(option: any, width: any, height = 320) {
+export function adaptOption(option: any, width: any, height = 320, compact = false) {
   if (!option || typeof option !== "object" || !(width > 0)) return option;
-  scalePresentation(option, Math.max(0.4, Math.min(2.5, width / 560, height / 320)));
+  scalePresentation(option, Math.max(0.4, Math.min(compact ? 1 : 2.5, width / 560, height / 320)), compact);
   separateDualAxisLabels(option, height);
   const grids: any = list(option.grid),
     xAxes: any = list(option.xAxis);

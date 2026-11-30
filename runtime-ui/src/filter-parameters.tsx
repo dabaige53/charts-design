@@ -46,8 +46,8 @@ function parseParameters(parsed: unknown, filters: Filter[], doc: Document) {
     updates.set(id, values);
   }
   for (const filter of filters) {
-    if (filter.required && updates.get(filter.id)?.length !== 1)
-      throw Error(`「${filter.label}」必须选择一项。`);
+    if (filter.required && !updates.get(filter.id)?.length)
+      throw Error(`「${filter.label}」必须填写。`);
   }
   return updates;
 }

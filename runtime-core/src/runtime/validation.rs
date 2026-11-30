@@ -1090,6 +1090,10 @@ pub fn validate(doc: &Value) -> Result<()> {
             f.get("alwaysVisible").is_none_or(Value::is_boolean),
             "alwaysVisible must be a boolean",
         )?;
+        need(
+            f.get("required").is_none_or(Value::is_boolean),
+            "required must be a boolean",
+        )?;
         if f["selectionMode"] == "single" {
             need(
                 op == "in" && values.len() <= 1,

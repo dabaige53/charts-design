@@ -663,6 +663,7 @@ function SelectionFilter({
       label={filter.label}
       labelHidden
       single={filter.selectionMode === "single"}
+      emptyLabel={filter.required ? "请选择" : undefined}
       options={[...options, ...filter.values].map((v) => ({
         value: JSON.stringify(v),
         label: String(v),
@@ -720,6 +721,7 @@ function FilterControl({
       <DateRangeFilter
         label={f.label}
         labelHidden
+        emptyLabel={f.required ? "请选择" : undefined}
         value={range}
         onApply={(from, to) => onChange(f.id, from && to ? [from, to] : [])}
       />
@@ -729,7 +731,7 @@ function FilterControl({
       <PopoverTrigger asChild>
         <Button variant="outline" aria-label={`${f.label}范围`}>
           <span className="text-muted-foreground">{f.label}</span>
-          {f.values.length ? f.values.join(" — ") : "不限"}
+          {f.values.length ? f.values.join(" — ") : f.required ? "请选择" : "不限"}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-96 max-w-[calc(100vw-2rem)]">

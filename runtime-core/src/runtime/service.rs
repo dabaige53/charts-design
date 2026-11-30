@@ -1030,6 +1030,7 @@ impl Service {
             "dashboard_create" => {
                 let mut document = args.get("document").cloned();
                 if let Some(doc) = document.as_mut() {
+                    model::validate_new_dashboard_text(&doc["manifest"], None)?;
                     require(!doc["manifest"]["components"].as_object().is_some_and(|v|v.values().any(|c|c["kind"]=="chart")),"Use kind=legacy, family=chart with a preset code or config.renderer=echarts/html","UNSUPPORTED_CHART_FAMILY")?;
                     if let Some(sources) = doc["manifest"]
                         .get_mut("sources")
@@ -1484,20 +1485,23 @@ fn active_filters(
 ) -> Result<Vec<Value>> {
     let filters = args.get("filters").unwrap_or(&doc["manifest"]["filters"]);
     let checked = model::apply_operations(doc, &[json!({"op":"set_filters","value":filters})])?;
-    Ok(array(&checked["manifest"], "filters")?
-        .iter()
-        .filter(|f| {
-            f["values"].as_array().is_some_and(|v| !v.is_empty())
-                && f["componentIds"].as_array().is_some_and(|ids| {
-                    ids.iter().filter_map(Value::as_str).any(|id| {
-                        if let Some(key) = key {
-                            id == key
-                        } else {
-                            doc["manifest"]["components"][id]["datasetId"].as_str() == dataset
-                        }
-                    })
-                })
+    let bound = array(&checked["manifest"], "filters")?.iter().filter(|f| {
+        f["componentIds"].as_array().is_some_and(|ids| {
+            ids.iter().filter_map(Value::as_str).any(|id| match key {
+                Some(key) => id == key,
+                None => doc["manifest"]["components"][id]["datasetId"].as_str() == dataset,
+            })
         })
+    });
+    if let Some(filter) = bound.clone().find(|f| model::required_filter_is_empty(f)) {
+        let label = filter["label"].as_str().or(filter["id"].as_str()).unwrap_or("");
+        return Err(Error::new(
+            "FILTER_REQUIRED",
+            format!("请先选择筛选条件：{label}"),
+        ));
+    }
+    Ok(bound
+        .filter(|f| f["values"].as_array().is_some_and(|v| !v.is_empty()))
         .cloned()
         .collect())
 }

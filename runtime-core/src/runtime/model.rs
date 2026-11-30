@@ -22,6 +22,9 @@ pub const AGGREGATES: [&str; 7] = ["sum", "avg", "min", "max", "count", "ratio",
 pub const VIEW_MODES: [&str; 3] = ["dashboard", "report", "filtered-report"];
 pub const SQL_SOURCE_ENGINES: [&str; 3] = ["sqlite", "postgresql", "duckdb"];
 pub use serialization::{json_bytes, utcnow};
+pub(crate) fn required_filter_is_empty(filter: &Value) -> bool {
+    filter["required"] == true && filter["values"].as_array().is_some_and(Vec::is_empty)
+}
 pub fn identifier(value: &Value, label: &str) -> Result<String> {
     let valid = value.as_str().is_some_and(|s| {
         let mut c = s.bytes();
@@ -673,6 +676,31 @@ pub fn apply_layout_template(m: &mut Value, template: &str, order: Option<&[Valu
     }
     Ok(())
 }
+
+pub(crate) fn validate_new_dashboard_text(manifest: &Value, previous: Option<&Value>) -> Result<()> {
+    let is_dashboard = |m: &Value| m["viewMode"].as_str().unwrap_or("dashboard") == "dashboard";
+    if !is_dashboard(manifest) {
+        return Ok(());
+    }
+    let Some(components) = manifest["components"].as_object() else {
+        return Ok(());
+    };
+    let text = components.iter().filter(|(_, c)| c["kind"] == "text");
+    let introduces_text = text.clone().any(|(id, _)| {
+        previous.is_none_or(|m| !is_dashboard(m) || m["components"][id]["kind"] != "text")
+    });
+    if !introduces_text {
+        return Ok(());
+    }
+    require(
+        text.count() == 1
+            && manifest["layoutTemplate"]["id"] == "narrative"
+            && components.values().any(|c| matches!(layouts::role(c), "chart" | "table")),
+        "Dashboard 仅可在 narrative 布局中添加一张文字卡，并搭配图表或数据表。统计范围请放到指标详情。",
+        "DASHBOARD_TEXT_LAYOUT",
+    )
+}
+
 pub fn apply_operations(doc: &Value, ops: &[Value]) -> Result<Value> {
     require(
         (1..=200).contains(&ops.len()),
@@ -984,6 +1012,7 @@ pub fn apply_operations(doc: &Value, ops: &[Value]) -> Result<Value> {
         }
         m["report"]["markdown"] = json!(markdown);
     }
+    validate_new_dashboard_text(&m, Some(&doc["manifest"]))?;
     let mut result = doc.clone();
     result["manifest"] = m;
     result["snapshot"] = s;

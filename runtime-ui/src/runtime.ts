@@ -45,7 +45,7 @@ export function mergeView(document: Document, patch: Config, currentIds?: Readon
       ...document.computed,
       ...patch.computed,
       ...Object.fromEntries(
-        ["components", "tables", "grouped", "filterOptions", "filterPages"].map(
+        ["components", "tables", "grouped", "filterUnavailable", "filterOptions", "filterPages"].map(
           (key) => [
             key,
             {

@@ -68,6 +68,7 @@ export type Document = {
     components: Record<string, Config>;
     tables: Config;
     grouped?: Config;
+    filterUnavailable?: Record<string, boolean>;
     filterOptions?: Record<string, any[]>;
     filterPages?: Config;
   };

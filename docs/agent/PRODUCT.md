@@ -38,7 +38,7 @@ web
 ## Capabilities and Constraints
 
 - 图表支持内置预设、完整原生 ECharts 和 HTML/CSS/JavaScript 自由组件。执行边界和数据绑定范围见 [自由组件说明](../implementation/echarts-options.md)。
-- KPI 不允许添加副标题、描述或解读段落；只展示指标名称、数值、单位、比较值及必要图形。业务定义放详情，分析内容放独立文本组件。
+- KPI 只展示指标名称、数值、单位、比较值及必要图形。业务定义和统计范围放详情。只有 `narrative` 看板允许新增一张独立文字卡，搭配图表或表格。
 
 - 看板包含筛选器、指标卡、图表、数据表和说明；现有组件范围见 [UI 组件清单](../implementation/ui-component-inventory.md)。
 - 数据资产和版本持久化由 Runtime 管理。COS 项目的网页通过共享查询 worker 处理授权数据；展示组件接收结果与事件，不各自实现指标算法。MCP 保留服务端查询能力。

@@ -9,6 +9,24 @@ test('month filtering loads only matching static partition and reuses it',async(
  await engine.query({componentIds:['card'],filters});assert.deepEqual(calls,['sep']);
  const all=await engine.query({componentIds:['card'],filters:[]});assert.equal(all.computed.components.card.value,'5');assert.deepEqual(calls,['sep','aug']);
 });
+
+// @wu-test type=integration | scope=浏览器看板筛选状态 | protects=必选筛选为空读取全量，或无匹配与有效零值显示为同一状态
+test('marks only unavailable filter consumers and keeps valid zero values', async () => {
+ const reads = [];
+ const query = createStaticQuery(make(), async file => {
+  reads.push(file);
+  return [{month: '2026-09', agent: 'A', pax: 0}];
+ });
+ const required = {id: 'period', field: 'month', op: 'in', required: true, componentIds: ['card']};
+ const readCard = values => query.query({componentIds: ['card'], filters: [{...required, values}]});
+ assert.equal((await readCard([])).computed.filterUnavailable.card, true);
+ assert.equal((await readCard(['unknown'])).computed.filterUnavailable.card, true);
+ assert.deepEqual(reads, []);
+ const result = await query.query({filters: [{...required, values: ['2026-09']}]});
+ assert.deepEqual(result.computed.filterUnavailable, {card: false, table: false});
+ assert.equal(result.computed.components.card.value, '0');
+ await assert.rejects(query.query({detail: true, componentId: 'card', filters: [{...required, values: []}]}), /请先选择筛选条件/);
+});
 // @wu-test type=integration | scope=static filter options | protects=多个数据集串行读取或遗漏候选值
 test('option reads use the bounded queue and combine distinct datasets',async()=>{
  const doc=make(),files=['a','b','c','d','e','f'];

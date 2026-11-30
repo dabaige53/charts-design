@@ -132,6 +132,18 @@
   min-height: 0;
   width: 100%;
 }
+.dashboard-text {
+  max-inline-size: 72ch;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.dashboard-text :is(p, ul, ol, blockquote, pre, table) + * { margin-block-start: 0.5em; }
+.dashboard-text :is(h1, h2, h3, h4, h5, h6) { font-size: inherit; font-weight: 500; }
+.dashboard-text ul { list-style: disc; padding-inline-start: 1.25em; }
+.dashboard-text ol { list-style: decimal; padding-inline-start: 1.25em; }
+.dashboard-text pre { white-space: pre-wrap; }
+.grid-stack .metric-value { font-size: clamp(28px, calc(32px * var(--metric-scale, 1)), 32px); }
 .metric-value {
   font-size: clamp(28px, calc(32px * var(--metric-scale, 1)), 48px);
   line-height: 1.2;
