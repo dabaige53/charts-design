@@ -49,7 +49,7 @@ export function createCosTools(remote: ToolCall, workerUrl: string, headers: () 
   const localTools = new Set(["dashboard_view", "dashboard_filter_options", "component_data", "dataset_export", "semantic_inspect"]);
   function acceptDocument(doc: Document) {
     if (doc.storageFormat === "cos-v1" && !hasLiveData(doc)) {
-      const key = JSON.stringify([headers(), doc.versionKey, doc.manifest, doc.staticFiles, doc.staticFileBundles]);
+      const key = JSON.stringify([headers(), doc.versionKey, doc.manifest, doc.staticFiles]);
       if (keys.get(doc.id) !== key) {
         readers.get(doc.id)?.destroy();
         readers.set(doc.id, createVersionReader(doc, workerUrl, headers()));

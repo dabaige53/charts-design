@@ -14,9 +14,13 @@ use arrow_array::{
 };
 use arrow_schema::{DataType, Field, Schema};
 use parquet::{
-    arrow::{arrow_reader::ParquetRecordBatchReaderBuilder, ArrowWriter},
+    arrow::{
+        arrow_reader::ParquetRecordBatchReaderBuilder,
+        arrow_writer::{compute_leaves, ArrowColumnChunk, ArrowRowGroupWriterFactory},
+        ArrowWriter,
+    },
     basic::{Compression, Encoding},
-    file::{metadata::KeyValue, properties::WriterProperties},
+    file::{metadata::KeyValue, properties::WriterProperties, writer::SerializedFileWriter},
     schema::types::ColumnPath,
 };
 use rusqlite::{types::ValueRef, Connection, OpenFlags, OptionalExtension};
@@ -30,6 +34,7 @@ const MAX_BATCH_ROWS: usize = 8192;
 const MAX_BATCH_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ROW_BYTES: usize = 16 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 24 * 1024 * 1024;
+const GROUPED_FILE_TARGET_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -137,8 +142,8 @@ pub fn export_parquet_with_options(
     if options.single_file && (options.partition_field.is_some() || options.include_options) {
         return Err("Single-file export cannot include separate partitions or option files".into());
     }
-    if options.grouped_files && (options.partition_field.is_some() || options.include_options) {
-        return Err("Grouped exports cannot include separate partitions or option files".into());
+    if options.single_file && options.grouped_files {
+        return Err("Choose either single-file or grouped Parquet output".into());
     }
     if version.len() != 64
         || !version
@@ -267,9 +272,9 @@ pub fn export_parquet_with_options(
     let single_name = format!("{version}-0.parquet");
     let single_path = output.join(&single_name);
     let mut flush = |batch: &mut Vec<ExportRow>,
-                     batch_bytes: usize,
                      files: &mut Vec<ExportFile>,
-                     partition_index: &mut Option<PartitionIndex>|
+                     partition_index: &mut Option<PartitionIndex>,
+                     end_partition: bool|
      -> Result<()> {
         if let Some(floating) = &numeric_schema {
             let records = record_batch(&schema, batch, Some(floating))?;
@@ -287,30 +292,46 @@ pub fn export_parquet_with_options(
         } else if options.grouped_files {
             if !batch.is_empty() {
                 let records = record_batch(&schema, batch, None)?;
-                if grouped_writer.as_ref().is_some_and(|file: &GroupedFile| {
-                    file.input_bytes + batch_bytes > MAX_BATCH_BYTES
-                        || file.schema != records.schema()
-                }) {
-                    files.push(grouped_writer.take().unwrap().finish(output)?);
+                if grouped_writer
+                    .as_ref()
+                    .is_some_and(|file: &GroupedFile| file.schema != records.schema())
+                {
+                    finish_grouped_file(&mut grouped_writer, output, files, partition_index)?;
                 }
                 if grouped_writer.is_none() {
-                    let name = format!("{version}-{}.parquet", files.len());
-                    let physical = records.schema();
-                    let writer = parquet_writer(&output.join(&name), &schema, physical.clone())?;
-                    grouped_writer = Some(GroupedFile {
-                        name,
-                        writer,
-                        schema: physical,
-                        input_bytes: 0,
-                        rows: 0,
-                    });
+                    grouped_writer = Some(GroupedFile::new(
+                        output,
+                        version,
+                        files.len(),
+                        &schema,
+                        records.schema(),
+                    )?);
                 }
-                let file = grouped_writer.as_mut().unwrap();
-                file.writer.write(&records)?;
-                file.writer.flush()?;
-                file.input_bytes += batch_bytes;
-                file.rows += batch.len();
+                let file = grouped_writer.as_ref().unwrap();
+                let group = file.encode(&records)?;
+                // Leave room for footer and page indexes in addition to encoded column data.
+                let bytes = group
+                    .iter()
+                    .map(|column| column.close().bytes_written + 1024)
+                    .sum::<u64>();
+                if file.rows > 0 && file.bytes + bytes > GROUPED_FILE_TARGET_BYTES {
+                    finish_grouped_file(&mut grouped_writer, output, files, partition_index)?;
+                    grouped_writer = Some(GroupedFile::new(
+                        output,
+                        version,
+                        files.len(),
+                        &schema,
+                        records.schema(),
+                    )?);
+                }
+                grouped_writer
+                    .as_mut()
+                    .unwrap()
+                    .append(group, bytes, batch.len())?;
                 batch.clear();
+            }
+            if end_partition {
+                finish_grouped_file(&mut grouped_writer, output, files, partition_index)?;
             }
             Ok(())
         } else {
@@ -335,7 +356,12 @@ pub fn export_parquet_with_options(
                 || batch.len() >= MAX_BATCH_ROWS
                 || batch_bytes + bytes > MAX_BATCH_BYTES)
         {
-            flush(&mut batch, batch_bytes, &mut files, &mut partition_index)?;
+            flush(
+                &mut batch,
+                &mut files,
+                &mut partition_index,
+                partition_changed,
+            )?;
             batch_bytes = 0;
         }
         if partition_changed {
@@ -352,7 +378,7 @@ pub fn export_parquet_with_options(
         batch_bytes += bytes;
         count += 1;
     }
-    flush(&mut batch, batch_bytes, &mut files, &mut partition_index)?;
+    flush(&mut batch, &mut files, &mut partition_index, true)?;
     if count != metadata.row_count {
         return Err(format!(
             "Dataset row count mismatch: expected {}, read {count}",
@@ -367,9 +393,6 @@ pub fn export_parquet_with_options(
             single_name,
             usize::try_from(count)?,
         )?);
-    }
-    if let Some(file) = grouped_writer {
-        files.push(file.finish(output)?);
     }
     let option_files = options
         .include_options
@@ -390,17 +413,95 @@ pub fn export_parquet_with_options(
 
 struct GroupedFile {
     name: String,
-    writer: ArrowWriter<File>,
+    writer: SerializedFileWriter<File>,
+    factory: ArrowRowGroupWriterFactory,
     schema: Arc<Schema>,
-    input_bytes: usize,
+    bytes: u64,
     rows: usize,
 }
 
 impl GroupedFile {
-    fn finish(self, output: &Path) -> Result<ExportFile> {
-        self.writer.close()?;
-        file_receipt(&output.join(&self.name), self.name, self.rows)
+    fn new(
+        output: &Path,
+        version: &str,
+        index: usize,
+        columns: &Columns<'_>,
+        schema: Arc<Schema>,
+    ) -> Result<Self> {
+        let name = format!("{version}-{index}.parquet");
+        let (writer, factory) = parquet_writer(&output.join(&name), columns, schema.clone())?
+            .into_serialized_writer()?;
+        Ok(Self {
+            name,
+            writer,
+            factory,
+            schema,
+            bytes: 0,
+            rows: 0,
+        })
     }
+
+    fn encode(&self, records: &RecordBatch) -> Result<Vec<ArrowColumnChunk>> {
+        let mut writers = self
+            .factory
+            .create_column_writers(self.writer.flushed_row_groups().len())?
+            .into_iter();
+        let mut chunks = Vec::with_capacity(records.num_columns());
+        for (field, column) in self.schema.fields().iter().zip(records.columns()) {
+            for leaf in compute_leaves(field, column)? {
+                let mut writer = writers
+                    .next()
+                    .ok_or("Parquet column layout differs from the row group")?;
+                writer.write(&leaf)?;
+                chunks.push(writer.close()?);
+            }
+        }
+        Ok(chunks)
+    }
+
+    fn append(&mut self, columns: Vec<ArrowColumnChunk>, bytes: u64, rows: usize) -> Result<()> {
+        let mut group = self.writer.next_row_group()?;
+        for column in columns {
+            column.append_to_row_group(&mut group)?;
+        }
+        group.close()?;
+        self.bytes += bytes;
+        self.rows += rows;
+        Ok(())
+    }
+}
+
+fn finish_grouped_file(
+    writer: &mut Option<GroupedFile>,
+    output: &Path,
+    files: &mut Vec<ExportFile>,
+    partition: &mut Option<PartitionIndex>,
+) -> Result<()> {
+    if let Some(file) = writer.take() {
+        file.writer.close()?;
+        register_file(
+            file_receipt(&output.join(&file.name), file.name, file.rows)?,
+            files,
+            partition,
+        );
+    }
+    Ok(())
+}
+
+fn register_file(
+    file: ExportFile,
+    files: &mut Vec<ExportFile>,
+    partition: &mut Option<PartitionIndex>,
+) {
+    if let Some(index) = partition {
+        index
+            .entries
+            .last_mut()
+            .unwrap()
+            .files
+            .push(file.path.clone());
+    }
+    files.push(file);
 }
 
 fn floating_columns(db: &Connection, table: &str, kinds: &[Kind]) -> Result<Vec<bool>> {
@@ -436,16 +537,11 @@ fn flush_main(
     partition_index: &mut Option<PartitionIndex>,
 ) -> Result<()> {
     if !batch.is_empty() {
-        let file = write_batch(output, prefix, files.len(), schema, batch)?;
-        if let Some(index) = partition_index {
-            index
-                .entries
-                .last_mut()
-                .unwrap()
-                .files
-                .push(file.path.clone());
-        }
-        files.push(file);
+        register_file(
+            write_batch(output, prefix, files.len(), schema, batch)?,
+            files,
+            partition_index,
+        );
         batch.clear();
     }
     Ok(())

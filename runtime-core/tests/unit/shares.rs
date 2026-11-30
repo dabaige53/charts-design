@@ -274,7 +274,6 @@ fn browser_documents_map_only_referenced_assets_and_redact_author_fields() {
         |id, name| format!("/authorized/{id}/{name}"),
         false,
         true,
-        true,
         |r| {
             seen.push(r.clone());
             Ok(asset.clone())
@@ -289,7 +288,6 @@ fn browser_documents_map_only_referenced_assets_and_redact_author_fields() {
         json!(["/authorized/asset1/rows.parquet"])
     );
     assert_eq!(web["staticFiles"].as_object().unwrap().len(), 2);
-    assert_eq!(web["staticFileBundles"], json!({}));
     assert_eq!(
         web["staticComponentDatasets"],
         json!({"stat":"component-stat"})
@@ -322,7 +320,6 @@ fn browser_documents_map_only_referenced_assets_and_redact_author_fields() {
         |id, name| format!("{id}/{name}"),
         true,
         false,
-        true,
         |_| Ok(asset.clone()),
     )
     .unwrap();
@@ -340,7 +337,6 @@ fn browser_documents_map_only_referenced_assets_and_redact_author_fields() {
             |_, _| String::new(),
             false,
             false,
-            true,
             |_| Ok(Value::Null)
         )
         .unwrap_err()
@@ -361,7 +357,6 @@ fn browser_documents_map_only_referenced_assets_and_redact_author_fields() {
             |_, _| String::new(),
             false,
             false,
-            true,
             |_| Ok(broken.clone())
         )
         .is_err());
@@ -370,26 +365,6 @@ fn browser_documents_map_only_referenced_assets_and_redact_author_fields() {
         document["snapshot"]["datasets"]["sales"][0]["region"],
         "secret"
     );
-}
-
-// @wu-test type=boundary | scope=signed preview Parquet bundles | protects=oversized, partitioned or unregistered files are advertised as a browser bundle
-#[test]
-fn browser_bundle_requires_bounded_registered_unpartitioned_shards() {
-    let mut descriptor = json!({
-        "shards":["first.parquet","second.parquet"],
-        "files":{"first.parquet":{"bytes":5},"second.parquet":{"bytes":7}}
-    });
-    assert_eq!(
-        browser_bundle(&descriptor),
-        Some((vec!["first.parquet", "second.parquet"], 20))
-    );
-    descriptor["partitionIndex"] = json!({"field":"region"});
-    assert!(browser_bundle(&descriptor).is_none());
-    descriptor["partitionIndex"] = Value::Null;
-    descriptor["files"]["second.parquet"]["bytes"] = json!(MAX_BROWSER_BUNDLE_BYTES);
-    assert!(browser_bundle(&descriptor).is_none());
-    descriptor["files"]["second.parquet"] = Value::Null;
-    assert!(browser_bundle(&descriptor).is_none());
 }
 
 fn publication_zip(document: &Value, manifest: &Value, additional: &[(&str, &[u8])]) -> Vec<u8> {

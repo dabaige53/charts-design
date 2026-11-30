@@ -1,7 +1,6 @@
 import { parquetMetadata, parquetRead } from 'hyparquet';
 
 const MAX_PARQUET_BYTES = 24 * 1024 * 1024;
-const MAX_BUNDLE_BYTES = 16 * 1024 * 1024;
 type Rows = Record<string, unknown>[];
 export type StaticData = Rows | { rows: Rows; ordinals: number[] };
 
@@ -56,9 +55,9 @@ export async function decodeParquet(file: ArrayBuffer): Promise<Rows> {
   return Array.isArray(decoded) ? decoded : decoded.rows;
 }
 
-async function boundedParquet(response: Response, limit = MAX_PARQUET_BYTES) {
-  const oversized = `Parquet 数据超过 ${limit / (1024 * 1024)} MiB`;
-  if (Number(response.headers.get('content-length')) > limit) {
+async function boundedParquet(response: Response) {
+  const oversized = 'Parquet 数据分片超过 24 MiB';
+  if (Number(response.headers.get('content-length')) > MAX_PARQUET_BYTES) {
     await response.body?.cancel().catch(() => {});
     throw Error(oversized);
   }
@@ -71,7 +70,7 @@ async function boundedParquet(response: Response, limit = MAX_PARQUET_BYTES) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > limit) throw Error(oversized);
+      if (size > MAX_PARQUET_BYTES) throw Error(oversized);
       chunks.push(value);
     }
   } finally { await reader.cancel().catch(() => {}); }
@@ -83,23 +82,6 @@ async function boundedParquet(response: Response, limit = MAX_PARQUET_BYTES) {
 
 export async function readStaticData(response: Response, pathname: string) {
   if (!response.ok) throw Error(`数据加载失败 (${response.status})`);
-  if (pathname.endsWith('.parquet.bundle')) {
-    const file = await boundedParquet(response, MAX_BUNDLE_BYTES);
-    const sizes = new DataView(file);
-    const parts: Rows[] = [];
-    let offset = 0;
-    while (offset + 4 <= file.byteLength) {
-      const bytes = sizes.getUint32(offset, true);
-      offset += 4;
-      if (bytes === 0 || bytes > file.byteLength - offset) throw Error('Parquet 数据包长度无效');
-      const rows = await decodeParquetData(file.slice(offset, offset + bytes));
-      if (!Array.isArray(rows)) throw Error('Parquet 数据包包含已分区数据');
-      parts.push(rows);
-      offset += bytes;
-    }
-    if (!parts.length || offset !== file.byteLength) throw Error('Parquet 数据包不完整');
-    return parts.flat();
-  }
   if (pathname.endsWith('.parquet')) {
     return decodeParquetData(await boundedParquet(response));
   }

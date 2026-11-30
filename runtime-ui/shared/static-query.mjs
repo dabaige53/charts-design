@@ -52,7 +52,7 @@ export function createStaticQuery(document,read){
     const key=datasetFor(id),partition=document.staticPartitions?.[key];
     const active=filters.filter(f=>f.componentIds.includes(id)&&f.values.length);
     if(!document.staticFiles?.[key])return document.snapshot.datasets[key]||[];
-    let urls=document.staticFileBundles?.[key]?[document.staticFileBundles[key]]:document.staticFiles[key];
+    let urls=document.staticFiles[key];
     const index=document.staticPartitionIndexes?.[key];
     if(index){
       const conditions=active.filter(f=>f.field===index.field);

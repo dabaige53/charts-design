@@ -517,6 +517,7 @@ fn partitions_keep_original_ordinals_and_null_missing_masks() {
         .unwrap();
     let options = ExportOptions {
         partition_field: Some("月份".to_owned()),
+        grouped_files: true,
         ..Default::default()
     };
     let receipt = export_parquet_with_options(
@@ -611,7 +612,7 @@ fn partitions_keep_original_ordinals_and_null_missing_masks() {
     }
 }
 
-// @wu-test type=integration | scope=Parquet option universe | protects=High-cardinality options cannot overflow one shard and null/missing or Boolean choices retain their existing meaning
+// @wu-test type=integration | scope=online Parquet rows and options | protects=one partition is split at a row batch or option indexes change their bounds and null/missing or Boolean choices
 #[test]
 fn options_stream_distinct_values_with_independent_bounds() {
     let mut fixture = Fixture::new(&[("id", "number"), ("分区", "string"), ("active", "boolean")]);
@@ -633,6 +634,7 @@ fn options_stream_distinct_values_with_independent_bounds() {
     let options = ExportOptions {
         partition_field: Some("分区".to_owned()),
         include_options: true,
+        grouped_files: true,
         ..Default::default()
     };
     let receipt = export_parquet_with_options(
@@ -649,13 +651,13 @@ fn options_stream_distinct_values_with_independent_bounds() {
             .iter()
             .map(|file| file.row_count)
             .collect::<Vec<_>>(),
-        [8192, 1]
+        [8193]
     );
     assert_eq!(
         receipt.partition_index.as_ref().unwrap().entries[0]
             .files
             .len(),
-        2
+        1
     );
     let choices = receipt.options.as_ref().unwrap();
     assert_eq!(

@@ -103,33 +103,6 @@ nativeTest('native partition ordinals and columnar options feed the real static 
   assert.deepEqual((await query.query({ detail: true, componentId: 'rows', filters: [] })).rows, f.rows);
 });
 
-// @wu-test type=integration | scope=静态预览的合并 Parquet 下载 | protects=浏览器逐个请求分片或合并后丢失行序
-nativeTest('the browser queries ordered shards from a single Parquet download', async () => {
-  const f = fixture();
-  const shard = readFileSync(path.join(f.directory, 'parquet', f.receipt.files[0].path));
-  const buffer = new Uint8Array((4 + shard.length) * 2);
-  const lengths = new DataView(buffer.buffer);
-  for (const offset of [0, 4 + shard.length]) {
-    lengths.setUint32(offset, shard.length, true);
-    buffer.set(shard, offset + 4);
-  }
-  const filename = 'rows.parquet.bundle';
-  const calls: string[] = [];
-  const query = createStaticQuery({
-    id: 'bundled', revision: 1, snapshot: { datasets: {} },
-    manifest: { datasets: { data: { fields: f.fields } }, filters: [],
-      components: { rows: { kind: 'table', datasetId: 'data', config: {} } } },
-    staticFiles: { data: ['first.parquet', 'second.parquet'] },
-    staticFileBundles: { data: filename },
-  }, async (name: string) => {
-    calls.push(name);
-    return readStaticData(new Response(buffer), name);
-  });
-  assert.deepEqual((await query.query({ detail: true, componentId: 'rows' })).rows, [...f.rows, ...f.rows]);
-  assert.deepEqual(calls, [filename]);
-  await assert.rejects(readStaticData(new Response(buffer.slice(0, -1)), filename), /长度无效/);
-});
-
 // @wu-test type=boundary | scope=Parquet格式验证 | protects=损坏或超限分片被当成成功的空数据
 test('invalid Parquet and oversized shards fail explicitly', async () => {
   await assert.rejects(decodeParquet(new ArrayBuffer(0)));

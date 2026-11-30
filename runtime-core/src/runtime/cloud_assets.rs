@@ -153,6 +153,7 @@ impl CloudAssets {
             &crate::ExportOptions {
                 partition_field: partition_field.map(str::to_owned),
                 include_options: true,
+                grouped_files: true,
                 ..Default::default()
             },
         )
@@ -239,7 +240,7 @@ impl CloudAssets {
             "application/octet-stream",
         )?;
         files.insert("query.sqlite3".into(), json!({"bytes":bytes,"sha256":hash}));
-        let mut descriptor = json!({"format":"cos-dataset-v1","queryFormat":1,"metadata":reference,"files":files,"bytes":files.values().map(|e|e["bytes"].as_u64().unwrap_or(0)).sum::<u64>()});
+        let mut descriptor = json!({"format":"cos-dataset-v1","queryFormat":1,"fileLayout":"grouped-v1","metadata":reference,"files":files,"bytes":files.values().map(|e|e["bytes"].as_u64().unwrap_or(0)).sum::<u64>()});
         for (key, value) in parquet_resources(&receipt)?.as_object().unwrap() {
             descriptor[key] = value.clone();
         }

@@ -277,7 +277,7 @@ pub fn copy_parquet_package(
     if single {
         key.push_str("-single");
     } else if grouped {
-        key.push_str("-grouped");
+        key.push_str("-grouped-v1");
     }
     let directory = cache.join(&key);
     let lock = OpenOptions::new()
