@@ -136,7 +136,7 @@ function Root() {
     if (boot.mode === "snapshot" || boot.mode === "static") return;
     setError("");
     let live = true;
-    const receive = async (result: any) => {
+    const receive = async (result: any, preloaded = false) => {
       try {
         context.accept(result);
         const value = await resolveToolResult(
@@ -144,6 +144,7 @@ function Root() {
           (name: string, args: Config) => context.call(name, args),
         );
         if (live && value.document) {
+          if (preloaded && boot.mode === "web") cosTools.acceptDocument(value.document);
           setError("");
           setDoc((current) =>
             current &&
@@ -195,7 +196,8 @@ function Root() {
             const earlyPreview = window.__chartsInitialPreview;
             delete window.__chartsInitialPreview;
             const preview = earlyPreview && id === boot.dashboardId ? await earlyPreview : null;
-            await receive(preview ?? await call(boot.readOnly ? "dashboard_preview" : "dashboard_get", { dashboardId: id }));
+            if (preview) await receive(preview, true);
+            else await receive(await call(boot.readOnly ? "dashboard_preview" : "dashboard_get", { dashboardId: id }));
           }
           else if (live)
             setError("尚无已保存的看板，请通过本项目 MCP 创建。");

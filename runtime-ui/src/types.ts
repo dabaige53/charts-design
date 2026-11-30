@@ -45,6 +45,7 @@ export type ComponentSpec = {
 export type Document = {
   annotationAccess?: AnnotationAccess;
   publication?: { shareId: string; revision: number };
+  browserSinglePage?: boolean;
   staticPages?: { id: string; title: string; path: string }[];
   id: string;
   revision: number;

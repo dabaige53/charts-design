@@ -47,24 +47,26 @@ export function createCosTools(remote: ToolCall, workerUrl: string, headers: () 
   const readers = new Map<string, ReturnType<typeof createVersionReader>>();
   const keys = new Map<string, string>();
   const localTools = new Set(["dashboard_view", "dashboard_filter_options", "component_data", "dataset_export", "semantic_inspect"]);
-  const call: ToolCall = async (name, args = {}) => {
-    const reader = readers.get(args.dashboardId);
-    if (reader && localTools.has(name)) return reader.call(name, args);
-    const result = await remote(name, args);
-    const doc = result.document as Document | undefined;
-    if (doc?.storageFormat === "cos-v1" && !hasLiveData(doc)) {
-      const key = JSON.stringify([headers(), doc.versionKey, doc.manifest, doc.staticFiles]);
+  function acceptDocument(doc: Document) {
+    if (doc.storageFormat === "cos-v1" && !hasLiveData(doc)) {
+      const key = JSON.stringify([headers(), doc.versionKey, doc.manifest, doc.staticFiles, doc.staticFileBundles]);
       if (keys.get(doc.id) !== key) {
         readers.get(doc.id)?.destroy();
         readers.set(doc.id, createVersionReader(doc, workerUrl, headers()));
         keys.set(doc.id, key);
       }
-    } else if (doc) {
+    } else {
       readers.get(doc.id)?.destroy();
       readers.delete(doc.id);
       keys.delete(doc.id);
     }
+  }
+  const call: ToolCall = async (name, args = {}) => {
+    const reader = readers.get(args.dashboardId);
+    if (reader && localTools.has(name)) return reader.call(name, args);
+    const result = await remote(name, args);
+    if (result.document) acceptDocument(result.document as Document);
     return result;
   };
-  return { call, destroy: () => { readers.forEach(reader => reader.destroy()); readers.clear(); keys.clear(); } };
+  return { call, acceptDocument, destroy: () => { readers.forEach(reader => reader.destroy()); readers.clear(); keys.clear(); } };
 }

@@ -754,6 +754,7 @@ impl CloudShares {
                 },
                 false,
                 false,
+                false,
                 |reference| {
                     objects
                         .get(string(reference, "version")?)
@@ -1487,7 +1488,7 @@ pub fn web_document<F: FnMut(&str, &str) -> String>(
     show_sql: bool,
 ) -> Result<Value> {
     let registry = store.cloud_assets()?;
-    web_document_with_assets(document, url_for, editable, show_sql, |reference| {
+    web_document_with_assets(document, url_for, editable, show_sql, true, |reference| {
         registry.call("object_get", &json!({"version":reference["version"]}))
     })
 }
@@ -1496,6 +1497,7 @@ fn web_document_with_assets<F: FnMut(&str, &str) -> String, G: FnMut(&Value) -> 
     mut url_for: F,
     editable: bool,
     show_sql: bool,
+    bundle_files: bool,
     mut dataset_asset: G,
 ) -> Result<Value> {
     let mut doc = document.clone();
@@ -1541,6 +1543,7 @@ fn web_document_with_assets<F: FnMut(&str, &str) -> String, G: FnMut(&Value) -> 
     }
     for key in [
         "staticFiles",
+        "staticFileBundles",
         "staticOptions",
         "staticPartitionIndexes",
         "staticComponentDatasets",
@@ -1596,6 +1599,9 @@ fn web_document_with_assets<F: FnMut(&str, &str) -> String, G: FnMut(&Value) -> 
             )));
         }
         doc["staticFiles"][&key] = json!(files);
+        if bundle_files && browser_bundle(descriptor).is_some() {
+            doc["staticFileBundles"][&key] = json!(url_for(id, BROWSER_BUNDLE));
+        }
         let mut options = Map::new();
         for (field, entry) in descriptor["options"].as_object().into_iter().flatten() {
             let value = if let Some(name) = entry.as_str() {
@@ -1643,6 +1649,35 @@ fn web_document_with_assets<F: FnMut(&str, &str) -> String, G: FnMut(&Value) -> 
     doc["snapshot"]["datasets"] = json!({});
     Ok(doc)
 }
+
+const BROWSER_BUNDLE: &str = "rows.parquet.bundle";
+const MAX_BROWSER_BUNDLE_BYTES: usize = 16 * 1024 * 1024;
+
+fn browser_bundle(descriptor: &Value) -> Option<(Vec<&str>, usize)> {
+    if truthy(&descriptor["partitionIndex"]) {
+        return None;
+    }
+    let shards = descriptor["shards"].as_array()?;
+    if shards.len() <= 1 {
+        return None;
+    }
+    let mut names = Vec::with_capacity(shards.len());
+    let mut size = 0usize;
+    for shard in shards {
+        let name = shard.as_str().filter(|name| name.ends_with(".parquet"))?;
+        let bytes = usize::try_from(descriptor["files"][name]["bytes"].as_u64()?).ok()?;
+        if bytes == 0 || bytes > MAX_BROWSER_BUNDLE_BYTES {
+            return None;
+        }
+        size = size.checked_add(4 + bytes)?;
+        if size > MAX_BROWSER_BUNDLE_BYTES {
+            return None;
+        }
+        names.push(name);
+    }
+    Some((names, size))
+}
+
 pub fn authorized_file(
     store: &Store,
     document: &Value,
@@ -1661,6 +1696,19 @@ pub fn authorized_file(
         "FORBIDDEN",
     )?;
     let descriptor = &object["descriptor"];
+    if name == BROWSER_BUNDLE {
+        let (names, size) = browser_bundle(descriptor).ok_or_else(|| {
+            Error::new("FORBIDDEN", "Dataset has no browser bundle").with_status(403)
+        })?;
+        let mut packed = Vec::with_capacity(size);
+        for name in names {
+            let file = registry.read_file(&object, name)?;
+            // Each verified Parquet shard keeps its own metadata and row order.
+            packed.extend_from_slice(&(file.len() as u32).to_le_bytes());
+            packed.extend_from_slice(&file);
+        }
+        return Ok(packed);
+    }
     let allowed = descriptor["shards"]
         .as_array()
         .into_iter()

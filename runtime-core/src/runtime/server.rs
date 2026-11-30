@@ -911,6 +911,14 @@ impl RemoteServer {
         };
         let mut result =
             self.decorate_result(name, service.call(actual, &args)?, &service, false)?;
+        if principal
+            .boards
+            .as_ref()
+            .is_some_and(|boards| boards.len() == 1)
+            && result["document"].is_object()
+        {
+            result["document"]["browserSinglePage"] = json!(true);
+        }
         if service.store.cos_enabled {
             for field in ["document", "version"] {
                 if result[field].is_object() {

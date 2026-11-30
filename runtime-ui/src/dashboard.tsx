@@ -168,7 +168,7 @@ export function DashboardApp({
     setLayoutKey((value) => value + 1);
   }, [runtime.saveRecoveryEpoch]);
   useEffect(() => {
-    if (analytical) return;
+    if (analytical || doc.browserSinglePage) return;
     let live = true;
     call("dashboard_list")
       .then((r) => {
@@ -178,7 +178,7 @@ export function DashboardApp({
     return () => {
       live = false;
     };
-  }, [analytical, call, doc.id]);
+  }, [analytical, call, doc.id, doc.browserSinglePage]);
   useVisibleVersionCheck({
     call, dashboardId: doc.id, revision: doc.revision, buildId, staticMode: staticMode || analytical,
     blocked: editing || annotationBusy || notesOpen || runtime.saving,
@@ -362,7 +362,7 @@ export function DashboardApp({
           </div>
         </div>
         <div data-annotation-ui role="group" aria-label="看板操作" className="screen-only flex flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>[data-slot=field]]:basis-full">
-          {boards.length > 1 && (
+          {!doc.browserSinglePage && boards.length > 1 && (
             <ChoiceSelect
               label="切换看板"
               labelHidden

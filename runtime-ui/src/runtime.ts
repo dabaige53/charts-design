@@ -31,12 +31,15 @@ export function linkageConsumers(document: Document, sourceId: string, field: st
       datasets[targetDataset]?.fields?.[field]?.type === type;
   }).map(([id]) => id);
 }
-export function mergeView(document: Document, patch: Config): Document {
+export function mergeView(document: Document, patch: Config, currentIds?: ReadonlySet<string>): Document {
+  const componentEntries = (values: Config | undefined) => currentIds
+    ? Object.fromEntries(Object.entries(values ?? {}).filter(([id]) => currentIds.has(id)))
+    : values;
   return {
     ...document,
     statisticalArtifacts: {
       ...document.statisticalArtifacts,
-      ...patch.statisticalArtifacts,
+      ...componentEntries(patch.statisticalArtifacts),
     },
     computed: {
       ...document.computed,
@@ -49,7 +52,9 @@ export function mergeView(document: Document, patch: Config): Document {
               ...document.computed?.[
                 key as keyof NonNullable<Document["computed"]>
               ],
-              ...patch.computed?.[key],
+              ...(key === "filterOptions" || key === "filterPages"
+                ? patch.computed?.[key]
+                : componentEntries(patch.computed?.[key])),
             },
           ],
         ),
@@ -85,19 +90,17 @@ export function useDashboardRuntime(initial: Document, call: ToolCall) {
     revision?: number;
   } | null>(null);
   const queue = useRef(createRequestQueue(4));
-  const request = useCallback(
-    (ids: string[]) => {
+  const queued = useRef(new Set<string>());
+  const flushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flush = useCallback(
+    () => {
+      flushTimer.current = null;
+      const keys = [...queued.current];
+      queued.current.clear();
+      if (!keys.length || !live.current) return;
       const token = generation.current,
         doc = current.current,
         values = reader.current;
-      const keys = [...new Set(ids)].filter((id) => {
-        const component = doc.manifest.components[id];
-        return component && component.kind !== "text" &&
-          (component.kind !== "legacy" || component.binding) &&
-          !loaded.current.has(id) &&
-          !pending.current.has(id);
-      });
-      if (!keys.length) return Promise.resolve();
       const requested = new Map(keys.map((id) => [id, versions.current.get(id) ?? token]));
       const isCurrent = (id: string) =>
         live.current &&
@@ -108,81 +111,87 @@ export function useDashboardRuntime(initial: Document, call: ToolCall) {
         versions.current.set(id, requested.get(id)!);
         pending.current.set(id, requested.get(id)!);
       });
-      setLoading((list) => [...new Set([...list, ...keys])]);
-      setErrors((previous) =>
-        Object.fromEntries(
-          Object.entries(previous).filter(([id]) => !keys.includes(id)),
-        ),
-      );
-      const run = async () => {
-        let next = 0;
-        const worker = async () => {
-          while (next < keys.length) {
-            const id = keys[next++];
-            try {
-              if (!isCurrent(id)) continue;
-              const patch = await queue.current(() =>
-                isCurrent(id) ? call("dashboard_view", {
-                  dashboardId: doc.id,
-                  expectedRevision: doc.revision,
-                  ...(doc.dataVersion ? { dataVersion: doc.dataVersion } : {}),
-                  filterSequence: token,
-                  filters: values.filters,
-                  tableStates: {
-                    ...values.tables,
-                    ...(doc.manifest.components[id]?.kind === "table" && !values.tables[id]
-                      ? { [id]: { page: 1, pageSize: doc.manifest.components[id].config?.tableState?.pageSize ?? doc.manifest.components[id].presentation?.tableState?.pageSize ?? 10 } }
-                      : {}),
-                  },
-                  granularities: values.grains,
-                  responseMode: "patch",
-                  componentIds: [id],
-                  compactRecords: true,
-                }) : Promise.resolve(null),
-              );
-              if (!patch || !isCurrent(id)) continue;
-              if (patch.id !== doc.id || patch.revision !== doc.revision)
-                throw Error("查看结果与当前看板版本不一致，请刷新。");
-              if (isCurrent(id)) {
-                loaded.current.add(id);
-                if (patch.computed?.tables?.[id]) {
-                  const nextView = {
-                    ...reader.current,
-                    tables: {
-                      ...reader.current.tables,
-                      [id]: {
-                        ...reader.current.tables[id],
-                        ...patch.computed.tables[id],
-                      },
-                    },
-                  };
-                  reader.current = nextView;
-                  setView(nextView);
-                }
-                setDocument((previous) => mergeView(previous, patch));
-              }
-            } catch (e) {
-              if (isCurrent(id)) {
-                const message = e instanceof Error ? e.message : String(e);
-                setErrors((previous) => ({ ...previous, [id]: message }));
-              }
-            } finally {
-              if (pending.current.get(id) === requested.get(id)) {
-                pending.current.delete(id);
-                if (live.current)
-                  setLoading((list) => list.filter((key) => key !== id));
+      const run = async (ids: string[]) => {
+        let sent: string[] = [];
+        try {
+          const patch = await queue.current(() => {
+            sent = ids.filter(isCurrent);
+            if (!sent.length) return Promise.resolve(null);
+            const tableStates = { ...values.tables };
+            for (const id of sent) {
+              const component = doc.manifest.components[id];
+              if (component.kind === "table" && !tableStates[id]) {
+                const pageSize = component.config?.tableState?.pageSize ?? component.presentation?.tableState?.pageSize ?? 10;
+                tableStates[id] = { page: 1, pageSize };
               }
             }
+            return call("dashboard_view", {
+              dashboardId: doc.id,
+              expectedRevision: doc.revision,
+              ...(doc.dataVersion ? { dataVersion: doc.dataVersion } : {}),
+              filterSequence: token,
+              filters: values.filters,
+              tableStates,
+              granularities: values.grains,
+              responseMode: "patch",
+              componentIds: sent,
+              compactRecords: true,
+            });
+          });
+          const applicable = sent.filter(isCurrent);
+          if (!patch || !applicable.length) return;
+          if (patch.id !== doc.id || patch.revision !== doc.revision)
+            throw Error("查看结果与当前看板版本不一致，请刷新。");
+          let tables: View["tables"] | undefined;
+          for (const id of applicable) {
+            loaded.current.add(id);
+            const table = patch.computed?.tables?.[id];
+            if (table) {
+              tables ??= { ...reader.current.tables };
+              tables[id] = { ...tables[id], ...table };
+            }
           }
-        };
-        await Promise.all(
-          Array.from({ length: Math.min(4, keys.length) }, worker),
-        );
+          if (tables) {
+            reader.current = { ...reader.current, tables };
+            setView(reader.current);
+          }
+          const scope = applicable.length === sent.length ? undefined : new Set(applicable);
+          setDocument((previous) => mergeView(previous, patch, scope));
+        } catch (e) {
+          const applicable = sent.filter(isCurrent);
+          if (sent.length > 1) {
+            // Retry individually so a failing component does not hide its neighbors.
+            await Promise.all(applicable.map((id) => run([id])));
+          } else if (applicable.length) {
+            const message = e instanceof Error ? e.message : String(e);
+            setErrors((previous) => ({ ...previous, [applicable[0]]: message }));
+          }
+        } finally {
+          const finished = ids.filter((id) => pending.current.get(id) === requested.get(id));
+          finished.forEach((id) => pending.current.delete(id));
+          if (live.current && finished.length)
+            setLoading((list) => list.filter((id) => !finished.includes(id)));
+        }
       };
-      return run();
+      void run(keys);
     },
     [call],
   );
+  const request = useCallback((ids: string[]) => {
+    const keys = [...new Set(ids)].filter((id) => {
+      const component = current.current.manifest.components[id];
+      return component && component.kind !== "text" &&
+        (component.kind !== "legacy" || component.binding) &&
+        !loaded.current.has(id) && !pending.current.has(id) && !queued.current.has(id);
+    });
+    if (!keys.length) return;
+    keys.forEach((id) => queued.current.add(id));
+    setLoading((list) => [...new Set([...list, ...keys])]);
+    setErrors((previous) =>
+      Object.fromEntries(Object.entries(previous).filter(([id]) => !keys.includes(id))),
+    );
+    flushTimer.current ??= setTimeout(flush, 0);
+  }, [flush]);
   const invalidate = useCallback(
     (next: View, ids?: string[]) => {
       generation.current++;
@@ -191,6 +200,7 @@ export function useDashboardRuntime(initial: Document, call: ToolCall) {
         versions.current.set(id, generation.current);
         pending.current.delete(id);
         loaded.current.delete(id);
+        queued.current.delete(id);
       });
       setLoading((list) => list.filter((id) => !affected.has(id)));
       setError("");
@@ -203,6 +213,7 @@ export function useDashboardRuntime(initial: Document, call: ToolCall) {
   const accept = useCallback(
     (doc: Document, preserveView = false) => {
       generation.current++;
+      queued.current.clear();
       pending.current.clear();
       versions.current.clear();
       loaded.current.clear();
@@ -269,6 +280,9 @@ export function useDashboardRuntime(initial: Document, call: ToolCall) {
     return () => {
       live.current = false;
       generation.current++;
+      if (flushTimer.current !== null) clearTimeout(flushTimer.current);
+      flushTimer.current = null;
+      queued.current.clear();
       versions.current.clear();
       pending.current.clear();
     };
