@@ -221,6 +221,8 @@ bun run deploy:init -- pages
 
 ## 自有服务器版本发布
 
+服务器标签构建通过 Buildx 读取主分支 CI 的 `charts-ci-image` 缓存，复用 Dockerfile 中仍然有效的依赖层。缓存缺失时正常构建；构建后继续运行镜像冒烟检查，再导出镜像与 SHA-256 校验文件。标签范围的缓存不替代主分支缓存。
+
 `bun run release -- <新版本>` 更新 npm 和 Rust 的版本声明，创建版本提交并推送 Apple Silicon macOS 标签。需要另行发布自有服务器镜像时，对版本一致的提交创建并推送 `server-vX.Y.Z` 标签。
 
 | 标签 | GitHub Actions 产物 |
