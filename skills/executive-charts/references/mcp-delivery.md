@@ -36,6 +36,8 @@ For KPI comparisons, aggregate each period at the same scope and grain before ca
 3. Use `dashboard_view` with `responseMode: "patch"`, explicit affected `componentIds` and `includeEvidence: true` to verify totals, units, ratios, baselines and filter scope together. Include the displayed revision and data version when available. Automated checks cannot establish that a business definition is correct.
 4. After success, call `dashboard_preview` once with the same project and dashboard. Deliver the saved result and relevant source details.
 
+Deliver the returned `browserLinks.viewUrl` for a preview of the latest save. A loopback link works on the author's computer while the local preview process runs. For a server preview, request the link from the self-hosted workspace holding that save. If both previews are requested, obtain one from each workspace. Use `browserLinks.editUrl` for requested editing access. Keep signed links out of logs and public documents.
+
 For an affected filter or chart interaction, check the [interaction defaults](design_standards.md#操作与更新) in the actual delivery view. Apply a filter and close the menu, or click a chart item and move the pointer away. Confirm the visible active state survives the update, the intended components update, and clearing the selection restores both the styling and the prior filter scope. Repeat in the standalone export when it is part of the delivery.
 
 `dashboard_get` reads the editable draft; project previews read the latest completed checkpoint. On `DOCTOR_FAILED`, read the issues and submit corrections to the retained draft. On `REVISION_CONFLICT` or an uncertain write, read the current state before retrying.
@@ -75,4 +77,4 @@ For `UI_UNAVAILABLE`, see the [local update procedure](../../../docs/operations/
 
 If a tool returns `transport.resourceUri`, read that exact MCP resource for the complete JSON; preserve any project routing already encoded in its URI. Do not treat the envelope as the document. Chunk assembly belongs to the client protocol. For hosts with resource size limits or an explicitly requested file workflow, use the [complete configuration download client](../../../docs/operations/mcp-transport-diagnostics.md#完整配置下载).
 
-For a requested performance investigation, read [local data](local-data.md) and [transport diagnostics](../../../docs/operations/mcp-transport-diagnostics.md). Compare equivalent data and filters, and separate query duration from rendering duration.
+For slow saved previews or filters, follow the [preview performance checks](local-data.md#performance-investigations). For MCP call delays, use [transport diagnostics](../../../docs/operations/mcp-transport-diagnostics.md).

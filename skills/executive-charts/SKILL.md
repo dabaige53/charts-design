@@ -31,7 +31,7 @@ Read the connected server's `charts://contract` once for the relevant operations
 | Submit declarations or layout, check and save | `dashboard_submit` |
 | Verify selected results and their definitions | `dashboard_view` with `responseMode: "patch"`, `componentIds`, `includeEvidence: true` |
 | Inspect a small page of underlying rows | `component_data` with explicit `limit`, then paginate only as needed |
-| Show the completed dashboard | `dashboard_preview` |
+| Open the latest saved dashboard in a browser | `dashboard_preview` → `browserLinks.viewUrl` from the requested local or self-hosted workspace |
 | Set a saved version as the formal publication | `dashboard_publish` |
 | Create a visitor link for a saved version | `dashboard_share_publish` |
 | Read comments | `dashboard_annotations` |

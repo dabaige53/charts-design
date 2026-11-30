@@ -54,6 +54,8 @@ Use the operator CLI for storage migration and rollback. See [project storage](.
 
 ## Performance investigations
 
-For a requested performance investigation, use an isolated store and read the original source database in read-only mode. Compare independently calculated sums and ratios at the same scope. Use computed results for query duration, response size and cache hits.
+For a slow self-hosted preview, start with the saved document and the browser's network log for the affected action. A saved snapshot can show precomputed results and run chart and filter queries in the browser. A page with a live SQL dataset uses the runtime. For a server-side check, request the affected components together in one `dashboard_view`.
 
-Measure import, preview, filter, aggregate, page, sort, search, export, edit and restore separately. Use the native tests and CI entry points described in [development checks](../../../docs/operations/testing.md); report the tested data size and scope.
+For a file-backed snapshot, count the row-data files listed under `staticFiles[datasetId]`. Rust writes compatible row groups into the same standard Parquet file. A dataset can span files at size, partition or schema boundaries. Keep one dataset reference for charts and filters that share those rows. Count filter option files under `staticOptions` separately. Use the network log to see which files the browser actually fetched for that action.
+
+When comparing first-screen performance, use the same dataset version, filters, entry route and browser cache state. Measure from navigation until the requested figures show values, and count requests over that interval. Report first filter use separately from repeat use. Identify runs that bypass precomputed results. For a suspected calculation error, compare the result with the read-only source at the same scope.

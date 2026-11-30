@@ -13,7 +13,7 @@ For an external report migration, first delegate a [page-by-page source audit an
 
 Read [shared MCP delivery](../executive-charts/references/mcp-delivery.md) for project routing and the editing flow. On an existing report, read `dashboard_get`, its Markdown, referenced components and data before changing it.
 
-Use `dashboard_publish` with a saved `revision` to set the formal publication. For a requested visitor link, use `dashboard_share_publish` with a saved `revision` and a stable UUID v4 `requestId`.
+Use the [shared delivery routes](../executive-charts/references/mcp-delivery.md#export-and-publication) when the user asks to publish a report or share a fixed version with readers.
 
 When readers need filter controls, use `filtered-report` and the shared [filter and selection defaults](../executive-charts/references/design_standards.md#操作与更新). Authored Markdown does not recalculate with reader filters: identify the scope of numeric claims and avoid implying they describe every filtered state.
 
@@ -54,7 +54,7 @@ The renderer numbers notes in a final 注释 section with links back to the text
 1. Choose the ID and title for a new report, or read the latest revision of an existing report with `dashboard_get`. If data needs importing and inspection first, follow [shared delivery](../executive-charts/references/mcp-delivery.md#project-and-data), retaining the returned revision.
 2. Use `dashboard_submit` with `createTitle` for a new report or `expectedRevision` for an edit. Include source, dataset, metric and component operations together with `set_report_markdown` and `set_view_mode`=`report` (or `filtered-report` when controls are needed). Pass the Markdown string directly; a local `.md` or JSON patch file is optional. Component references resolve within the submission. Save structure diagrams using the [component diagram instructions](../executive-charts/SKILL.md#save-structure-diagrams).
 3. Inspect affected figures together with `dashboard_view`, using `responseMode: "patch"`, `componentIds` and `includeEvidence: true`. Check numeric claims against the same dataset version and filter scope, then check figure references, notes, units and sources. Use an explicit small `component_data.limit` for a row spot-check. Full-data export is a separate request.
-4. On a failed check, submit corrections at the retained draft revision. Open the saved report with `dashboard_preview` only after success.
+4. On a failed check, submit corrections at the retained draft revision. After a successful save, use `browserLinks.viewUrl` from `dashboard_preview` in the requested workspace to open the report.
 5. Deliver the report or requested export with its main finding, data provenance and concrete unresolved issues.
 
 ## Revise or refresh
