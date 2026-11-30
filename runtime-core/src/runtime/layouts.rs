@@ -343,9 +343,9 @@ pub fn compute_layout(manifest: &Value, template: &str, order: Option<&[Value]>)
             let mut i = 0;
             while let Some(k) = content.get(i) {
                 let kind = role(&components[k]);
-                let pair = content.get(i + 1).is_some_and(|next| {
-                    (kind == "text") != (role(&components[next]) == "text")
-                });
+                let pair = content
+                    .get(i + 1)
+                    .is_some_and(|next| (kind == "text") != (role(&components[next]) == "text"));
                 if cols > 4 && pair {
                     let data_width = if desktop { 8 } else { 5 };
                     let text_width = cols - data_width;

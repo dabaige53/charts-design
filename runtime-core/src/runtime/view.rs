@@ -326,7 +326,10 @@ impl LocalView {
                     .as_array()
                     .is_some_and(|ids| ids.iter().any(|id| id == &key))
             });
-            if bound_filters.clone().any(super::model::required_filter_is_empty) {
+            if bound_filters
+                .clone()
+                .any(super::model::required_filter_is_empty)
+            {
                 computed["filterUnavailable"][&key] = json!(true);
                 continue;
             }

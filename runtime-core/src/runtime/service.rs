@@ -1494,7 +1494,10 @@ fn active_filters(
         })
     });
     if let Some(filter) = bound.clone().find(|f| model::required_filter_is_empty(f)) {
-        let label = filter["label"].as_str().or(filter["id"].as_str()).unwrap_or("");
+        let label = filter["label"]
+            .as_str()
+            .or(filter["id"].as_str())
+            .unwrap_or("");
         return Err(Error::new(
             "FILTER_REQUIRED",
             format!("请先选择筛选条件：{label}"),

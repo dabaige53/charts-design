@@ -677,7 +677,10 @@ pub fn apply_layout_template(m: &mut Value, template: &str, order: Option<&[Valu
     Ok(())
 }
 
-pub(crate) fn validate_new_dashboard_text(manifest: &Value, previous: Option<&Value>) -> Result<()> {
+pub(crate) fn validate_new_dashboard_text(
+    manifest: &Value,
+    previous: Option<&Value>,
+) -> Result<()> {
     let is_dashboard = |m: &Value| m["viewMode"].as_str().unwrap_or("dashboard") == "dashboard";
     if !is_dashboard(manifest) {
         return Ok(());

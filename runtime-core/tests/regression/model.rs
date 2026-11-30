@@ -235,11 +235,16 @@ fn report_conversion_and_component_removal_keep_markdown_authoritative() {
 // @wu-test type=boundary | scope=看板文字组件提交 | protects=普通看板新增文字卡，或图文看板新增多张文字卡
 #[test]
 fn dashboard_text_requires_a_single_card_with_a_narrative_companion() {
-    let doc = add(&base(), "detail", json!({"kind":"table","title":"Detail","datasetId":"data"}));
+    let doc = add(
+        &base(),
+        "detail",
+        json!({"kind":"table","title":"Detail","datasetId":"data"}),
+    );
     let text = json!({"op":"put_component","id":"note","value":{"kind":"text","title":"Finding","text":"Evidence"}});
     let err = model::apply_operations(&doc, std::slice::from_ref(&text)).unwrap_err();
     assert_eq!(err.code, "DASHBOARD_TEXT_LAYOUT");
-    let narrative = json!({"op":"apply_layout_template","template":"narrative","order":["detail","note"]});
+    let narrative =
+        json!({"op":"apply_layout_template","template":"narrative","order":["detail","note"]});
     let saved = model::apply_operations(&doc, &[text.clone(), narrative]).unwrap();
     let desktop = saved["manifest"]["layout"]["desktop"].as_array().unwrap();
     assert_eq!(desktop[0]["id"], "detail");
@@ -248,20 +253,34 @@ fn dashboard_text_requires_a_single_card_with_a_narrative_companion() {
     assert_eq!(desktop[1]["id"], "note");
     let mut second = text;
     second["id"] = json!("another");
-    assert_eq!(model::apply_operations(&saved, &[second]).unwrap_err().code, "DASHBOARD_TEXT_LAYOUT");
+    assert_eq!(
+        model::apply_operations(&saved, &[second]).unwrap_err().code,
+        "DASHBOARD_TEXT_LAYOUT"
+    );
 }
 
 // @wu-test type=integration | scope=Rust 看板筛选状态 | protects=清空必选条件回退到全量或无匹配时仍展示筛前的值
 #[test]
 fn dashboard_filter_flags_unavailable_components_without_hiding_valid_zero() {
-    let doc = add(&base(), "card", json!({"kind":"kpi","title":"Baseline","datasetId":"data","measures":["baseline"]}));
-    let doc = add(&doc, "detail", json!({"kind":"table","title":"Detail","datasetId":"data"}));
+    let doc = add(
+        &base(),
+        "card",
+        json!({"kind":"kpi","title":"Baseline","datasetId":"data","measures":["baseline"]}),
+    );
+    let doc = add(
+        &doc,
+        "detail",
+        json!({"kind":"table","title":"Detail","datasetId":"data"}),
+    );
     let filter = |values: Value| json!([{"id":"region","field":"region","op":"in","selectionMode":"single","required":true,"componentIds":["card"],"values":values}]);
     let root = tempfile::tempdir().unwrap();
     let store = Store::new(root.path(), None).unwrap();
     let doc = store.compact(&doc).unwrap();
     let view = LocalView::new(store.data.clone(), None);
-    let read = |values| view.prepare(&doc, Some(&filter(values)), None, None).unwrap();
+    let read = |values| {
+        view.prepare(&doc, Some(&filter(values)), None, None)
+            .unwrap()
+    };
     let missing = read(json!([]));
     assert_eq!(missing["computed"]["filterUnavailable"]["card"], true);
     assert!(missing["computed"]["components"].get("card").is_none());
