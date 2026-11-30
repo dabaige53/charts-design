@@ -13,7 +13,7 @@ For an external report migration, first delegate a [page-by-page source audit an
 
 Read [shared MCP delivery](../executive-charts/references/mcp-delivery.md) for project routing and the editing flow. On an existing report, read `dashboard_get`, its Markdown, referenced components and data before changing it.
 
-Use the [shared delivery routes](../executive-charts/references/mcp-delivery.md#export-and-publication) when the user asks to publish a report or share a fixed version with readers.
+For a reader link to a report saved in the self-hosted workspace, use `dashboard_share` with `access: "view"`. For an independent copy pinned to a saved revision, use `dashboard_share_publish`. See the [shared delivery routes](../executive-charts/references/mcp-delivery.md#export-and-publication).
 
 When readers need filter controls, use `filtered-report` and the shared [filter and selection defaults](../executive-charts/references/design_standards.md#操作与更新). Authored Markdown does not recalculate with reader filters: identify the scope of numeric claims and avoid implying they describe every filtered state.
 

@@ -62,8 +62,13 @@ Use the editor's **版本与分享 → 版本** tab to view or restore a saved v
 | Full matching CSV rows | `dataset_export`; deliver the returned CSV |
 | Standalone static website ZIP | `dashboard_export_site`; deliver the returned ZIP |
 | Set a saved version as the formal publication | Call `dashboard_publish` with the saved `revision`. |
-| Create a visitor link | Call `dashboard_share_publish` with a saved `revision` and a new UUID v4 `requestId`. Omit `expiration` for a seven-day link. |
+| Share the latest save from the self-hosted workspace | Call `dashboard_share` with the server project name, `dashboardId` and `access: "view"`. Deliver the signed `url`. |
+| Share an independent copy pinned to a saved revision | Call `dashboard_share_publish` with that `revision` and a new UUID v4 `requestId`. Omit `expiration` for a seven-day link. |
 | Manage existing shares | Open **版本与分享 → 分享** in the editor. |
+
+When the user asks for a link to a report or dashboard already saved on the self-hosted server, use `dashboard_share`. It serves the project's latest save directly, including large reports, without exporting a ZIP. A signed link grants access to whoever holds it. Honor any stated audience or sign-in requirement.
+
+`dashboard_share_publish` packages the saved version as a ZIP and sends it to the share service configured by the operator. Use it when the user requests a fixed copy, a share key, or that independent share site. If publishing fails, keep the saved version and report the error. Get agreement before changing the destination or access policy, including deploying to another Pages branch.
 
 Save a draft with `dashboard_submit`. In the editor, select a saved version and choose **设为正式发布版** or **分享此版本** for the requested action. Each share has its own key and expiration. Retry a share with identical arguments and the original `requestId` after an uncertain receipt. `dashboard_share_status` lists shares without exposing visitor keys. Static website ZIPs contain the React application and used dataset shards. Remote file exports return managed download links.
 

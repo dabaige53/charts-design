@@ -33,7 +33,8 @@ Read the connected server's `charts://contract` once for the relevant operations
 | Inspect a small page of underlying rows | `component_data` with explicit `limit`, then paginate only as needed |
 | Open the latest saved dashboard in a browser | `dashboard_preview` → `browserLinks.viewUrl` from the requested local or self-hosted workspace |
 | Set a saved version as the formal publication | `dashboard_publish` |
-| Create a visitor link for a saved version | `dashboard_share_publish` |
+| Share the latest saved dashboard from the self-hosted workspace | `dashboard_share` with `access: "view"` |
+| Share an independent fixed-version copy | `dashboard_share_publish` |
 | Read comments | `dashboard_annotations` |
 | Export a file or standalone website | `dashboard_export`, `dataset_export`, `dashboard_export_site` |
 
