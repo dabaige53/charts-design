@@ -1,6 +1,6 @@
 import * as React from "react"
 import { cn } from "cn"
-import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
+import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu"
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
 import { useFullscreenElement } from "../../fullscreen"
 
