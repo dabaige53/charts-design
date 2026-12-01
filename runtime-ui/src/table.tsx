@@ -160,27 +160,19 @@ export function DataTable({
       )}
     </>
   ) : null;
+  const toolbar = onChange && !reading && (
+    <div className="screen-only">
+      <TableToolbar
+        query={state.keyword || ""}
+        onQuery={(keyword) => onChange({ ...state, page: 1, keyword })}
+        onColumns={() => setColumnsOpen(true)}
+        onExport={visible.length ? onExport : undefined}
+      />
+    </div>
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2" aria-busy={loading}>
-      {onChange && !reading && (toolbarTarget ? createPortal(
-        <div className="screen-only">
-          <TableToolbar
-            query={state.keyword || ""}
-            onQuery={(keyword) => onChange({ ...state, page: 1, keyword })}
-            onColumns={() => setColumnsOpen(true)}
-            onExport={visible.length ? onExport : undefined}
-          />
-        </div>, toolbarTarget,
-      ) : !toolbarTarget && (
-        <div className="screen-only">
-          <TableToolbar
-            query={state.keyword || ""}
-            onQuery={(keyword) => onChange({ ...state, page: 1, keyword })}
-            onColumns={() => setColumnsOpen(true)}
-            onExport={visible.length ? onExport : undefined}
-          />
-        </div>
-      ))}
+      {toolbar && toolbarTarget ? createPortal(toolbar, toolbarTarget) : toolbar}
       {error && (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>

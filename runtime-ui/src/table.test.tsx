@@ -1,8 +1,26 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, mock } from "bun:test";
 import { DataTable } from "./table";
 
 afterEach(cleanup);
+
+// @wu-test type=integration | scope=DataTable toolbar placement | protects=opening the table in a dialog duplicates search or leaves it behind outside the dialog
+it("places the same search toolbar inline or in the supplied host", () => {
+  Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
+  const host = document.createElement("div");
+  const config = { columns: [{ key: "name" }], rows: [{ name: "华东" }] };
+  const state = { page: 2, pageSize: 10, keyword: "华" };
+  const onChange = mock(() => {});
+  const { container, rerender } = render(<DataTable config={config} state={state} onChange={onChange} />);
+
+  expect(within(container).getByRole("searchbox", { name: "搜索本表" })).toHaveProperty("value", "华");
+  rerender(<DataTable config={config} state={state} onChange={onChange} toolbarTarget={host} />);
+  expect(within(container).queryByRole("searchbox")).toBeNull();
+  const search = within(host).getByRole("searchbox", { name: "搜索本表" });
+  expect(search).toHaveProperty("value", "华");
+  fireEvent.change(search, { target: { value: "华东" } });
+  expect(onChange).toHaveBeenCalledWith({ ...state, page: 1, keyword: "华东" });
+});
 
 // @wu-test type=behavior | scope=DataTable | protects=筛选和翻页加载时表头与已显示的数据被重新移除
 it("keeps existing table content mounted while state and data update", () => {
