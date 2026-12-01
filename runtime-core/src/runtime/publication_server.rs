@@ -327,7 +327,7 @@ impl Workspace {
         Ok(json!({"ok":true,"dashboardId":id,"viewUrl":self.view_url(id,&key),"updatedAt":updated}))
     }
     fn interval(db: &Connection, id: &str, bundle: &Bundle) -> Result<Option<u64>> {
-        let configured: Option<u64> = db
+        let configured: Option<i64> = db
             .query_row(
                 "SELECT seconds FROM refresh_schedules WHERE board=?",
                 [id],
@@ -335,6 +335,7 @@ impl Workspace {
             )
             .optional()?;
         Ok(configured
+            .map(|seconds| seconds as u64)
             .or_else(|| bundle.collector.as_ref().and_then(|s| s.interval_seconds))
             .filter(|v| *v > 0))
     }
@@ -355,7 +356,7 @@ impl Workspace {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let has_collector: bool = tx.query_row("SELECT json_type(CAST(bundle AS TEXT),'$.collector')='object' FROM current_boards WHERE id=?", [id], |r| r.get(0)).optional()?.ok_or_else(not_found)?;
         require(has_collector, "此看板未配置采集脚本", "NO_COLLECTOR")?;
-        tx.execute("INSERT INTO refresh_schedules(board,seconds) VALUES(?,?) ON CONFLICT(board) DO UPDATE SET seconds=excluded.seconds", params![id,seconds])?;
+        tx.execute("INSERT INTO refresh_schedules(board,seconds) VALUES(?,?) ON CONFLICT(board) DO UPDATE SET seconds=excluded.seconds", params![id,seconds as i64])?;
         tx.execute(
             "UPDATE current_boards SET due=? WHERE id=?",
             params![due, id],
