@@ -141,6 +141,14 @@ export function ControlPreview({ kind }: { kind: string }) {
     [message, setMessage] = useState(false),
     [dates, setDates] = useState<[string, string]>(["", ""]);
   const [sort, setSort] = useState<"asc" | "desc" | null>(null);
+  const columnSettings = (
+    <ColumnSettings
+      columns={cols}
+      visible={visible}
+      onChange={setVisible}
+      onReset={() => setVisible(cols.map((c) => c.value))}
+    />
+  );
   const select = (
     label: string,
     value: string,
@@ -344,14 +352,7 @@ export function ControlPreview({ kind }: { kind: string }) {
       />
     );
   else if (kind === "columns")
-    content = (
-      <ColumnSettings
-        columns={cols}
-        visible={visible}
-        onChange={setVisible}
-        onReset={() => setVisible(cols.map((c) => c.value))}
-      />
-    );
+    content = columnSettings;
   else if (kind === "pagination")
     content = (
       <Pagination
@@ -438,14 +439,7 @@ export function ControlPreview({ kind }: { kind: string }) {
               : "指标定义"
         }
       >
-        {kind === "table-toolbar" ? (
-          <ColumnSettings
-            columns={cols}
-            visible={visible}
-            onChange={setVisible}
-            onReset={() => setVisible(cols.map((c) => c.value))}
-          />
-        ) : (
+        {kind === "table-toolbar" ? columnSettings : (
           <p>当期实际收入 ÷ 预算目标 × 100%。此处为合成示例。</p>
         )}
       </ExplanationDialog>
