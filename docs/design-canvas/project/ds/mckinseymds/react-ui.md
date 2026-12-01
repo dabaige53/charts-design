@@ -68,7 +68,7 @@ bun run --cwd runtime-ui package:design
 
 ## 筛选与图标操作
 
-筛选栏默认展示前三个非文本条件；应用可通过 `DashboardApp.primaryFilterIds` 指定常用条件及顺序，其余条件集中到“更多筛选”。多选使用 Popover / Command，可搜索、全选、清空并分页读取候选项；日期范围使用 Popover / Calendar，并提供近 7 天、近 30 天、本月、上月和本年快捷范围。文本搜索使用 InputGroup，数值范围在 Popover 内使用 Field / Input；所有条件沿用 MCP 声明的字段及 in、range、contains 操作。已生效条件支持单项移除与重置，无条件时不渲染条件标签行。
+筛选栏默认横向排列全部非文本条件，行满后换行；应用可通过 `DashboardApp.primaryFilterIds` 指定常用条件及顺序，其余条件集中到“更多筛选”。多选使用 Popover / Command，可搜索、全选、清空并分页读取候选项；日期范围使用 Popover / Calendar，并提供近 7 天、近 30 天、本月、上月和本年快捷范围。文本搜索使用 InputGroup，数值范围在 Popover 内使用 Field / Input；所有条件沿用 MCP 声明的字段及 in、range、contains 操作。已生效条件支持单项移除与重置，无条件时不渲染条件标签行。
 
 `selectionMode=single` 的条件复用可搜索候选列表，每次只保留一项；没有该标记时仍为多选。页头提供位置批注入口；选取、保存及宿主能力边界见 [位置批注](../../../../implementation/annotation-composer.md)。
 

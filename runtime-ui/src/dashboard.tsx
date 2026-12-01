@@ -777,7 +777,7 @@ function FilterBar({
     ? declared.filter((filter) => filter.alwaysVisible)
     : primaryFilterIds
       ? [...new Set(primaryFilterIds)].flatMap((id) => declared.filter((filter) => filter.id === id))
-      : declared.filter((filter) => filter.op !== "contains").slice(0, 3);
+      : declared.filter((filter) => filter.op !== "contains");
   const advanced = declared.filter((f) => !primary.includes(f));
   const activeAdvanced = advanced.filter((f) => f.values.length).length;
   const active = filters.flatMap((f) =>
@@ -796,7 +796,7 @@ function FilterBar({
       className="screen-only mb-3 flex flex-col gap-2 border border-border bg-card p-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-1">
           {primary.map((f) => (
             <FilterControl key={f.id} filter={f} document={doc} call={call} onChange={onChange} />
           ))}
