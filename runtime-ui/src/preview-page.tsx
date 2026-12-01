@@ -32,7 +32,8 @@ export function PreviewPage({
     if (typeof value.canAnnotate === "boolean") setCanAnnotate(value.canAnnotate);
   }, []);
   const client = useMemo(() => access?.endpoint
-    ? createAnnotationClient(access, () => doc.revision, headers) : call, [access, call, doc.revision, headers]);
+    ? createAnnotationClient({ ...access, canAnnotate }, () => doc.revision, headers)
+    : call, [access, call, doc.revision, headers, canAnnotate]);
   const report = ["report", "filtered-report"].includes(doc.manifest.viewMode ?? "");
   const showHeading = !report || !/^\s*#\s+/m.test(doc.manifest.report?.markdown ?? "");
   const filters = runtime.view.filters;

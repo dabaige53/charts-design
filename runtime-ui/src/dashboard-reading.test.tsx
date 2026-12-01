@@ -149,7 +149,7 @@ it("renders an academic report without dashboard controls", () => {
   expect(call).not.toHaveBeenCalled();
 });
 
-// @wu-test type=integration | scope=DashboardApp 阅读版本与筛选加载 | protects=首次展开等待搜索防抖、重复发送输入中间词或读取旧页面版本
+// @wu-test type=integration | scope=DashboardApp 编辑页筛选与 HTML 导出 | protects=首次加载等待防抖、重复搜索或导出使用与当前页面不符的数据修订
 it("pins filter loading and HTML export to the displayed revision across refresh", async () => {
   const descriptors = ["ResizeObserver", "NodeFilter", "location", "sessionStorage", "HTMLInputElement"].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: class {
@@ -176,7 +176,7 @@ it("pins filter loading and HTML export to the displayed revision across refresh
     const download = mock(async () => {});
     const filterVersions = () => call.mock.calls.filter(([name]) => name === "dashboard_filter_options")
       .map(([, args]) => [args?.expectedRevision, args?.dataVersion]);
-    render(<TooltipProvider><DashboardApp initial={initial} call={call} download={download} readOnly /></TooltipProvider>);
+    render(<TooltipProvider><DashboardApp initial={initial} call={call} download={download} /></TooltipProvider>);
     fireEvent.click(screen.getByRole("combobox", { name: "区域" }));
     expect(filterVersions()).toEqual([[2, "data-two"]]);
     await screen.findByRole("option", { name: "华东" });

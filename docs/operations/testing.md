@@ -50,9 +50,7 @@ bun run verify:local runtime-ui/src/filter-parameters.test.tsx
 
 测试名与工作流以当前源码为准。不要通过放宽断言、跳过或删除仍有用的行为检查来得到绿色结果。本地全量套件、浏览器自动化和目标宿主验收需要当前任务授权。
 
-完整 Rust 套件包含既有 PostgreSQL 存储兼容场景。运行前启动本机临时 PostgreSQL 17，并将 `CHARTS_TEST_DATABASE_URL` 指向回环地址上的测试管理员连接，例如 `postgresql://postgres:charts-ci-password@127.0.0.1:5432/postgres?sslmode=disable`。每个场景创建独立数据库和受限运行角色，执行正式迁移，再清理测试资产。缺少测试连接时，数据库验证返回失败。无需数据库的定向检查可使用 `--test runtime_authoring` 等单个目标。
-
-获准运行本地全量后，准备好依赖、共享 UI 和测试数据库，在仓库根目录执行 `bun run test`。入口先由 Cargo 编译全部测试目标，再并行运行 Rust 单元、集成和文档测试、根目录 Bun 测试和 UI 组件测试。Bun 用例默认使用 Cargo 此次构建的原生程序，包含 Rust→Parquet→网页的数据校验。任一组失败都会保留诊断并使完整命令以非零状态退出。
+获准运行本地全量后，准备好依赖和共享 UI，在仓库根目录执行 `bun run test`。入口先由 Cargo 编译全部测试目标，再并行运行 Rust 单元、集成和文档测试、根目录 Bun 测试和 UI 组件测试。Bun 用例默认使用 Cargo 此次构建的原生程序，包含 Rust→Parquet→网页的数据校验。任一组失败都会保留诊断并使完整命令以非零状态退出。
 
 在 macOS 或 Linux 上，用 `/usr/bin/time -p bun run test` 的 `real` 值记录完整耗时。Rust 编译、测试进程启动、等待和退出都计入。对比时记录改动的文件类型和编译缓存状态；服务准备或首次安装依赖的时间另记。
 
@@ -91,15 +89,13 @@ Rust 编译依赖与 Docker 层使用独立缓存。工作区镜像使用 Debian
 
 后端行覆盖率使用 `cargo-llvm-cov` 测量。Cargo 用例和使用同次构建的端到端用例共同生成报告，保留 84% 硬门槛。覆盖率报告包含所有运行时模块；单元测试正文统一放在 `runtime-core/tests/unit/`，由源模块通过 `#[cfg(test)]` 引用，避免把测试代码本身计入运行时覆盖率。更换实现后，用新版本重新测量，并继续检查行为用例。
 
-主 CI 的原生测试与覆盖率作业各自启动独立 PostgreSQL 服务。覆盖率作业在执行门槛前输出逐文件摘要，并将 `coverage-summary.txt` 与 `coverage.lcov` 一起上传，失败时可直接定位未覆盖路径。
+覆盖率作业在执行门槛前输出逐文件摘要，并将 `coverage-summary.txt` 与 `coverage.lcov` 一起上传，失败时可直接定位未覆盖路径。
 
-PR 的自动测试在 Linux 执行。产品版本 `vX.Y.Z` 的发布工作流编译和打包 Apple Silicon macOS 程序，发布 ZIP、原生程序和 SHA-256 校验文件。原生程序与 npm 包使用同一产品版本。发布工作区镜像使用独立标签 `server-vX.Y.Z`，包含镜像归档、工作区配置模板与校验文件。主分支也会上传已通过冒烟检查的镜像，并通过 `production` 环境的 SSH 配置部署。部署模板见[工作区预览服务](self-hosted-server.md)。
+PR 的自动测试在 Linux 执行。产品版本 `vX.Y.Z` 的发布工作流编译和打包 Apple Silicon macOS 程序，发布 ZIP、原生程序和 SHA-256 校验文件。原生程序与 npm 包使用同一产品版本。发布工作区镜像使用独立标签 `server-vX.Y.Z`，包含镜像归档、工作区配置模板与校验文件。主分支也会上传已通过冒烟检查的镜像。生产工作区配置完成后，发布服务通过 `publication-production` 环境的 SSH 配置部署。部署模板见[工作区预览服务](self-hosted-server.md)。
 
 `main` 上的 Rust 清单、锁文件或工具链变化会触发 Apple Silicon 缓存预热。缓存键忽略产品版本号，保留依赖、编译配置和工具链。已有对应缓存时跳过编译。新键先恢复可用的构建文件，再编译并保存到 `main`。产品标签发布读取同一缓存，继续构建和校验对应版本的程序与安装包。
 
 ## 测试维护
-
-使用 `bun test tests/integration/neon-workspace.test.mjs` 检查已有 Neon 工作区的版本保存。提供 `CHARTS_CORE_BIN` 和指向已迁移、可丢弃 PostgreSQL 测试库的 `CHARTS_TEST_NEON_DATABASE_URL`。用例使用测试库的运行账号并创建独立的测试项目。
 
 新增用例优先保护真实失败后果：修订冲突、数据丢失、权限越界、查询范围、传输完整性和渲染声明。每个用例在定义前保留 `@wu-test type=<类型> | scope=<范围> | protects=<失败后果>`。可逆文字改动不另写镜像实现的测试。
 

@@ -27,15 +27,11 @@ async function run(label, command, cwd) {
   return status;
 }
 
-// PostgreSQL cases serialize changes to their process environment. Run that target
-// alongside the other integration binaries and discover their names from Cargo.
 const integration = artifacts.filter(message => message.profile.test && message.target.kind.includes('test'))
   .map(message => message.target.name);
-const groups = [integration.filter(name => name === 'runtime_cloud'), integration.filter(name => name !== 'runtime_cloud')];
 const results = await Promise.allSettled([
   run('Rust 单元', ['cargo', 'test', '--locked', '--no-fail-fast', '--lib', '--bins'], native),
-  ...groups.filter(names => names.length).map(names => run(names.join(', '),
-    ['cargo', 'test', '--locked', '--no-fail-fast', ...names.flatMap(name => ['--test', name])], native)),
+  run('Rust 集成', ['cargo', 'test', '--locked', '--no-fail-fast', ...integration.flatMap(name => ['--test', name])], native),
   run('Rust 文档', ['cargo', 'test', '--locked', '--doc'], native),
   run('Bun', [process.execPath, 'run', 'test:js'], root),
   run('UI', [process.execPath, 'run', 'test:components', ...process.argv.slice(2)], root),

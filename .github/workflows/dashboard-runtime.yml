@@ -100,16 +100,6 @@ jobs:
     env:
       # Each test executable links the runtime; reserve cross-crate LTO for shipped binaries.
       CARGO_PROFILE_RELEASE_LTO: 'off'
-      CHARTS_TEST_DATABASE_URL: postgresql://postgres:charts-ci-password@127.0.0.1:5432/postgres?sslmode=disable
-    services:
-      postgres:
-        image: postgres:17-bookworm
-        env:
-          POSTGRES_PASSWORD: charts-ci-password
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/ci-environment
@@ -171,16 +161,6 @@ jobs:
     env:
       # Each test executable links the runtime; reserve cross-crate LTO for shipped binaries.
       CARGO_PROFILE_RELEASE_LTO: 'off'
-      CHARTS_TEST_DATABASE_URL: postgresql://postgres:charts-ci-password@127.0.0.1:5432/postgres?sslmode=disable
-    services:
-      postgres:
-        image: postgres:17-bookworm
-        env:
-          POSTGRES_PASSWORD: charts-ci-password
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/ci-environment

@@ -1,8 +1,6 @@
 //! Native, transport-independent command service; all mutations are explicit.
 use super::{
-    assets, contract,
-    data::LocalData,
-    dataset_authoring, discovery, doctor,
+    assets, contract, dataset_authoring, discovery, doctor,
     error::{require, Error, Result},
     exports, model, statistics,
     store::Store,

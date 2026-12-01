@@ -674,7 +674,7 @@ fn project_configuration_and_checkpoint_boundaries_preserve_existing_state() {
     assert_eq!(
         service
             .store
-            .checkpoint("missing", 1, "Name", false)
+            .checkpoint("missing", 1, "Name", false, None)
             .unwrap_err()
             .code,
         "REVISION_CONFLICT"
@@ -693,11 +693,11 @@ fn project_configuration_and_checkpoint_boundaries_preserve_existing_state() {
             &old["manifest"]["datasets"]["sales"]["fields"],
         )
         .unwrap();
-    let changed = service.store.mutate("board", revision, Some(&[json!({"op":"put_dataset_ref","id":"sales","meta":old["manifest"]["datasets"]["sales"],"ref":new_data})]), None, false).unwrap();
+    let changed = service.store.mutate("board", revision, Some(&[json!({"op":"put_dataset_ref","id":"sales","meta":old["manifest"]["datasets"]["sales"],"ref":new_data})]), None, false, None).unwrap();
     let next = changed["revision"].as_i64().unwrap();
     let restored = service
         .store
-        .mutate("board", next, None, Some(revision), true)
+        .mutate("board", next, None, Some(revision), true, None)
         .unwrap();
     assert_eq!(
         restored["snapshot"]["datasetRefs"]["sales"]["version"],
@@ -705,7 +705,7 @@ fn project_configuration_and_checkpoint_boundaries_preserve_existing_state() {
     );
     let original = service
         .store
-        .mutate("board", next, None, Some(revision), false)
+        .mutate("board", next, None, Some(revision), false, None)
         .unwrap();
     assert_eq!(
         original["snapshot"]["datasetRefs"]["sales"]["version"],

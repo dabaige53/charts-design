@@ -3,7 +3,6 @@ use super::{
     assets, contract, discovery,
     error::{require, Error, Result},
     service::Service,
-    view::LocalView,
 };
 use rmcp::{model::*, service::RequestContext, ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::{json, Value};

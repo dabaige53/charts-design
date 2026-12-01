@@ -5,7 +5,6 @@ use charts_design_core::runtime::{
 };
 use serde_json::{json, Value};
 use std::{
-    fs,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc, Barrier,

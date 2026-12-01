@@ -7,7 +7,6 @@ use super::{
     model,
     service::{string, Service},
     versions::Versions,
-    view::LocalView,
 };
 use axum::{
     body::Body,
