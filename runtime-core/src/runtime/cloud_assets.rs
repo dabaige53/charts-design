@@ -66,7 +66,7 @@ impl CloudAssets {
             .ok_or_else(|| Error::new("CLOUD_FILE_MISSING", "Cloud object is missing"))?;
         require(
             raw.len() as u64 == bytes
-                && hex::encode(Sha256::digest(&raw)) == entry["sha256"].as_str().unwrap_or(""),
+                && format!("{:x}", Sha256::digest(&raw)) == entry["sha256"].as_str().unwrap_or(""),
             "Cloud object checksum mismatch",
             "CLOUD_FILE_CORRUPT",
         )?;
@@ -107,7 +107,7 @@ impl CloudAssets {
         storage.put(&format!("{prefix}{name}"), raw, kind)?;
         files.insert(
             name.into(),
-            json!({"bytes":raw.len(),"sha256":hex::encode(Sha256::digest(raw))}),
+            json!({"bytes":raw.len(),"sha256":format!("{:x}", Sha256::digest(raw))}),
         );
         Ok(())
     }
@@ -267,9 +267,8 @@ impl CloudAssets {
         }
         let build = super::assets::backend_build_id();
         let identity = json!({"id":content["id"],"revision":content["revision"],"manifest":content["manifest"],"snapshot":content["snapshot"],"engineBuild":build});
-        let digest = hex::encode(Sha256::digest(
-            python_json(&identity, true, true)?.as_bytes(),
-        ));
+        let identity = python_json(&identity, true, true)?;
+        let digest = format!("{:x}", Sha256::digest(identity.as_bytes()));
         let mut object = self.call("object_get", &json!({"kind":"document","version":digest}))?;
         if object.is_null() {
             object=self.call("reserve",&json!({"id":uuid::Uuid::new_v4().simple().to_string(),"kind":"document","version":digest}))?;

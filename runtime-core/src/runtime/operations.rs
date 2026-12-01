@@ -285,7 +285,7 @@ pub fn migrate_cos(
             continue;
         }
         let doc = store.compact(&assets.hydrate_document(&entry["document"])?)?;
-        let digest = hex::encode(Sha256::digest(json_bytes(&doc)?));
+        let digest = format!("{:x}", Sha256::digest(json_bytes(&doc)?));
         if !content.contains_key(&digest) {
             let encoded = store.encode(&doc, None)?;
             let restored = assets.hydrate_document(&encoded)?;

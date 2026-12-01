@@ -34,7 +34,7 @@ impl ToolCaller for Destination {
                 if let Some(rows) = self.parts.lock().unwrap().get(&part.as_u64().unwrap()) {
                     received.insert(
                         part.to_string(),
-                        json!(hex::encode(Sha256::digest(json_bytes(&json!(rows))?))),
+                        json!(format!("{:x}", Sha256::digest(json_bytes(&json!(rows))?))),
                     );
                 }
             }

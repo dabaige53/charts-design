@@ -113,7 +113,7 @@ pub fn file_digest(path: &Path) -> Result<(u64, String)> {
         digest.update(&buffer[..count]);
         size += count as u64;
     }
-    Ok((size, hex::encode(digest.finalize())))
+    Ok((size, format!("{:x}", digest.finalize())))
 }
 fn copy_verified(
     mut reader: impl Read,
@@ -155,7 +155,7 @@ fn copy_verified(
     }
     require(
         expected_bytes.is_none_or(|expected| size == expected)
-            && hex::encode(digest.finalize()) == expected_hash,
+            && format!("{:x}", digest.finalize()) == expected_hash,
         "Cloud object checksum mismatch",
         "CLOUD_FILE_CORRUPT",
     )?;
@@ -499,7 +499,7 @@ fn encode(value: &str) -> String {
 fn sha1_hmac(key: &[u8], value: &str) -> String {
     let mut mac = Hmac::<Sha1>::new_from_slice(key).expect("HMAC accepts arbitrary keys");
     mac.update(value.as_bytes());
-    hex::encode(mac.finalize().into_bytes())
+    format!("{:x}", mac.finalize().into_bytes())
 }
 struct Entry {
     key: String,
@@ -798,7 +798,7 @@ impl CosConnection {
         let sign_key = sha1_hmac(credentials.key.as_bytes(), &times);
         let text = format!(
             "sha1\n{times}\n{}\n",
-            hex::encode(Sha1::digest(http.as_bytes()))
+            format!("{:x}", Sha1::digest(http.as_bytes()))
         );
         let signature = sha1_hmac(sign_key.as_bytes(), &text);
         let authorization=format!("q-sign-algorithm=sha1&q-ak={}&q-sign-time={times}&q-key-time={times}&q-header-list={}&q-url-param-list={}&q-signature={signature}",credentials.id,hs.iter().map(|(k,_)|k.as_str()).collect::<Vec<_>>().join(";"),query.iter().map(|(k,_)|k.as_str()).collect::<Vec<_>>().join(";"));
@@ -959,6 +959,20 @@ fn parse_listing(
     )?;
     Ok((entries, Some((next, next_version))))
 }
+fn push_delete_xml_text(xml: &mut String, text: &str) {
+    for character in text.chars() {
+        match character {
+            '<' => xml.push_str("&lt;"),
+            '>' => xml.push_str("&gt;"),
+            '&' => xml.push_str("&amp;"),
+            '"' => xml.push_str("&quot;"),
+            '\'' => xml.push_str("&apos;"),
+            '\r' => xml.push_str("&#13;"),
+            other => xml.push(other),
+        }
+    }
+}
+
 fn delete_body(entries: &[Entry]) -> Result<Vec<u8>> {
     require(
         !entries.is_empty() && entries.len() <= 1000,
@@ -968,7 +982,7 @@ fn delete_body(entries: &[Entry]) -> Result<Vec<u8>> {
     let mut xml = String::from("<Delete><Quiet>true</Quiet>");
     for entry in entries {
         xml.push_str("<Object><Key>");
-        xml.push_str(&quick_xml::escape::escape(&entry.key));
+        push_delete_xml_text(&mut xml, &entry.key);
         xml.push_str("</Key>");
         if let Some(version) = &entry.version {
             require(
@@ -977,7 +991,7 @@ fn delete_body(entries: &[Entry]) -> Result<Vec<u8>> {
                 "COS_DELETE_FAILED",
             )?;
             xml.push_str("<VersionId>");
-            xml.push_str(&quick_xml::escape::escape(version));
+            push_delete_xml_text(&mut xml, version);
             xml.push_str("</VersionId>");
         }
         xml.push_str("</Object>");

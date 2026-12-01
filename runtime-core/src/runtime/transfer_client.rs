@@ -11,7 +11,6 @@ use crate::runtime::{
     service::string,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use fs2::FileExt;
 use reqwest::blocking::{Client, Response};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{json, Map, Value};
@@ -595,15 +594,14 @@ impl TransferClient {
             .truncate(false)
             .open(&lock_path)?;
         private_file(&lock_path)?;
-        lock.try_lock_exclusive().map_err(|_| {
+        lock.try_lock().map_err(|_| {
             Error::new(
                 "TRANSFER_IN_USE",
                 "Another transfer is using this state file",
             )
         })?;
-        let identity = hex::encode(Sha256::digest(
-            format!("{endpoint}\0{project}\0{}", root.display()).as_bytes(),
-        ));
+        let state_key = format!("{endpoint}\0{project}\0{}", root.display());
+        let identity = format!("{:x}", Sha256::digest(state_key.as_bytes()));
         let mut state = if path.is_file() {
             load_json(&path)?
         } else {
@@ -853,7 +851,7 @@ impl TransferClient {
         for (part, rows) in block {
             let raw = json_bytes(&json!(rows))?;
             encoded_bytes += raw.len();
-            let digest = hex::encode(Sha256::digest(&raw));
+            let digest = format!("{:x}", Sha256::digest(&raw));
             if let Some(remote) = received.get(&part.to_string()) {
                 require(
                     remote == &digest,

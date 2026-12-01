@@ -8,7 +8,6 @@ use super::{
     store::Store,
 };
 use flate2::{write::GzEncoder, Compression};
-use fs2::FileExt;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -286,7 +285,7 @@ pub fn copy_parquet_package(
         .read(true)
         .write(true)
         .open(cache.join(format!("{key}.lock")))?;
-    lock.lock_exclusive()?;
+    lock.lock()?;
     let mut receipt = valid_receipt(&directory, reference, partition, options, single);
     let mut reused = receipt.is_some();
     for _ in 0..2 {
@@ -384,7 +383,7 @@ fn prepare_archive(site: &Path, archive: &Path, cache_root: &Path) -> Result<()>
         .read(true)
         .write(true)
         .open(cache_root.join(format!("{key}.lock")))?;
-    lock.lock_exclusive()?;
+    lock.lock()?;
     if let Ok(expected) = fs::read_to_string(directory.join("sha256")) {
         if directory.join("ui.zip").is_file() {
             fs::copy(directory.join("ui.zip"), archive)?;

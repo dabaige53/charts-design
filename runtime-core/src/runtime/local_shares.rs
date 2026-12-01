@@ -7,7 +7,6 @@ use super::{
     shares::{checked_annotation_mode, checked_id},
     versions::Versions,
 };
-use fs2::FileExt;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -183,9 +182,9 @@ impl<'a> LocalShares<'a> {
             .write(true)
             .truncate(false)
             .open(root.join(format!("{id}.lock")))?;
-        lock.lock_exclusive()?;
+        lock.lock()?;
         let result = operation();
-        FileExt::unlock(&lock)?;
+        lock.unlock()?;
         result
     }
     fn row(db: &Connection, id: &str) -> Result<Option<Value>> {
@@ -254,15 +253,18 @@ impl<'a> LocalShares<'a> {
         )?;
         checked_annotation_mode(mode)?;
         let versions = Versions::new(&self.service.store)?;
-        let fingerprint = hex::encode(Sha256::digest(json_bytes(&json!([
-            board,
-            revision,
-            null,
-            expiration,
-            mode,
-            self.url,
-            self.project
-        ]))?));
+        let fingerprint = format!(
+            "{:x}",
+            Sha256::digest(json_bytes(&json!([
+                board,
+                revision,
+                null,
+                expiration,
+                mode,
+                self.url,
+                self.project
+            ]))?)
+        );
         self.with_lock(request_id,||{let db=self.connect()?;let mut row=Self::row(&db,request_id)?;drop(db);if let Some(previous)=&row{require(previous["fingerprint"]==fingerprint,"This request ID was used for different share options","IDEMPOTENCY_CONFLICT")?;if let Some(receipt)=previous["receipt"].as_str(){let receipt:Value=serde_json::from_str(receipt)?;self.feedback(board,super::service::string(&receipt,"shareId")?)?;return Ok(receipt);}}else{let doc=versions.read(board,revision)?;require(super::model::live_datasets(&doc).as_object().is_none_or(|m|m.is_empty()),"实时 SQL 看板请通过运行服务查看","LIVE_DATA_REQUIRES_RUNTIME")?;require(self.service.doctor(&doc,"full",true)?["passed"]==true,"Saved version checks failed.","DOCTOR_FAILED")?;let db=self.connect()?;db.execute("INSERT INTO requests(id,board,fingerprint,revision,service_url,project,state,created_at) VALUES(?,?,?,?,?,?,?,?)",params![request_id,board,fingerprint,revision,self.url,self.project,"uploading",chrono::Utc::now().timestamp_millis()as f64/1000.0])?;row=Self::row(&db,request_id)?;}let row=row.ok_or_else(||Error::new("SHARE_SERVICE_FAILED","Publication retry record is missing"))?;
             let archive=if let Some(path)=row["archive"].as_str(){let path=PathBuf::from(path);require(path.is_file()&&checksum(&path).ok().as_deref()==row["archive_sha"].as_str(),"The pending publication copy is missing or changed; inspect the existing request before creating another share","SHARE_RETRY_ASSET_MISSING")?;path}else{let exported=super::deployment::export_site(&self.service.store,board,None,Some(&versions.read(board,revision)?),"parquet",self.parquet_layout=="single")?;let archive=PathBuf::from(super::service::string(&exported["export"],"path")?);self.connect()?.execute("UPDATE requests SET archive=?,archive_sha=? WHERE id=?",params![archive.to_string_lossy(),checksum(&archive)?,request_id])?;archive};
             let receipt=self.request("POST","/api/v1/publications",&[("Content-Type","application/zip"),("X-Charts-Source",&self.source),("X-Charts-Project",&self.project),("X-Charts-Request",request_id),("X-Charts-Expiration",expiration),("X-Charts-Annotation-Mode",mode)],Some(&archive))?;let valid_share=receipt["shareId"].as_str().is_some_and(|id|checked_id(id).is_ok());let valid_key=receipt["accessKey"].as_str().is_some_and(|key|key.len()==8&&key.bytes().all(|b|b.is_ascii_digit()));require(valid_share&&valid_key&&receipt["url"].as_str().is_some_and(|s|!s.is_empty())&&receipt["revision"]==revision&&receipt.get("annotationMode").and_then(Value::as_str).unwrap_or("view")==mode,"Share service returned a different publication","SHARE_SERVICE_FAILED")?;self.connect()?.execute("UPDATE requests SET receipt=?,state=? WHERE id=?",params![serde_json::to_string(&receipt)?,"active",request_id])?;Ok(receipt)})
@@ -431,7 +433,7 @@ fn checksum(path: &Path) -> Result<String> {
         }
         hash.update(&buffer[..count]);
     }
-    Ok(hex::encode(hash.finalize()))
+    Ok(format!("{:x}", hash.finalize()))
 }
 fn request_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     Ok(

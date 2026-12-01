@@ -53,16 +53,17 @@ fn valid_key(key: &str) -> bool {
     key.len() == 8 && key.bytes().all(|b| b.is_ascii_digit())
 }
 pub fn key_digest(key: &str, salt: &str) -> Result<String> {
-    let salt = hex::decode(salt)
-        .map_err(|_| Error::new("SHARE_UNAVAILABLE", "Invalid publication credential"))?;
     require(
-        salt.len() == 16,
+        salt.len() == 32 && !salt.starts_with('+'),
         "Invalid publication credential",
         "SHARE_UNAVAILABLE",
     )?;
-    let mut output = [0u8; 32];
+    let salt = u128::from_str_radix(salt, 16)
+        .map_err(|_| Error::new("SHARE_UNAVAILABLE", "Invalid publication credential"))?
+        .to_be_bytes();
+    let mut output = sha2::digest::Output::<Sha256>::default();
     pbkdf2_hmac::<Sha256>(key.as_bytes(), &salt, 200_000, &mut output);
-    Ok(hex::encode(output))
+    Ok(format!("{output:x}"))
 }
 fn equal(a: &str, b: &str) -> bool {
     bool::from(a.as_bytes().ct_eq(b.as_bytes()))
@@ -72,7 +73,7 @@ fn salt() -> String {
     for chunk in bytes.chunks_exact_mut(4) {
         chunk.copy_from_slice(&uuid::Uuid::new_v4().as_bytes()[..4]);
     }
-    hex::encode(bytes)
+    format!("{:032x}", u128::from_be_bytes(bytes))
 }
 fn access_key() -> String {
     loop {
@@ -145,9 +146,10 @@ fn owner(store: &Store) -> Result<String> {
         .as_deref()
         .unwrap_or(&store.root)
         .canonicalize()?;
-    Ok(hex::encode(Sha256::digest(
-        path.to_string_lossy().as_bytes(),
-    )))
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(path.to_string_lossy().as_bytes())
+    ))
 }
 pub fn retire_id(storage: &Storage, share_id: &str) -> Result<()> {
     storage.put(
@@ -543,7 +545,7 @@ impl CloudShares {
         if documents.len() > 1 {
             let mut shards = BTreeMap::new();
             for path in walk_files(&site.join("data"))? {
-                shards.insert(hex::encode(Sha256::digest(fs::read(&path)?)), path);
+                shards.insert(format!("{:x}", Sha256::digest(fs::read(&path)?)), path);
             }
             for (id, doc) in documents.iter().skip(1) {
                 let exported = deployment::export_site(
@@ -572,7 +574,7 @@ impl CloudShares {
                             Error::new("INVALID_DOCUMENT", "Invalid static file name")
                         })?;
                         let raw = fs::read(page_site.join(name))?;
-                        let digest = hex::encode(Sha256::digest(&raw));
+                        let digest = format!("{:x}", Sha256::digest(&raw));
                         let destination = if let Some(existing) = shards.get(&digest) {
                             existing.clone()
                         } else {
@@ -893,7 +895,7 @@ impl CloudShares {
             .map_err(|_| Error::new("INVALID_CONFIG", "Invalid server secret"))?;
         signed.update(b"local-publication:");
         signed.update(&identity);
-        let share = hex::encode(signed.finalize().into_bytes())[..32].to_owned();
+        let share = format!("{:x}", signed.finalize().into_bytes())[..32].to_owned();
         self.not_retired(&share)?;
         let mut signed = Hmac::<Sha256>::new_from_slice(secret)
             .map_err(|_| Error::new("INVALID_CONFIG", "Invalid server secret"))?;
@@ -1003,9 +1005,12 @@ impl CloudShares {
                 "Publication file size differs",
                 "INVALID_ARGUMENT",
             )?;
-            fingerprint.update(json_bytes(&json!([name, hex::encode(hash.finalize())]))?);
+            fingerprint.update(json_bytes(&json!([
+                name,
+                format!("{:x}", hash.finalize())
+            ]))?);
         }
-        let digest = hex::encode(fingerprint.finalize());
+        let digest = format!("{:x}", fingerprint.finalize());
         let mut document: Value =
             serde_json::from_slice(&zip_read(&mut package, files["document.json"])?)?;
         let manifest: Value =
@@ -1269,7 +1274,7 @@ impl CloudShares {
         )?;
         let author = author_name.unwrap_or("").trim();
         clean["author"] = json!({"name":if author.is_empty(){"访客"}else{author},"verified":false});
-        let fingerprint = hex::encode(Sha256::digest(canonical_json(&clean)?.as_bytes()));
+        let fingerprint = format!("{:x}", Sha256::digest(canonical_json(&clean)?.as_bytes()));
         clean["context"] = json!({"shareId":share,"designRevision":page["revision"],"filters":view.get("filters").cloned().unwrap_or(json!([]))});
         clean["receivedAt"] = json!(utcnow());
         let saved=self.annotation_store()?.call("append",&json!({"shareId":share,"dashboardId":page["id"],"annotation":clean,"fingerprint":fingerprint}))?;

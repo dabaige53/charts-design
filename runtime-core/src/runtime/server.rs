@@ -1461,7 +1461,7 @@ impl LocalState {
         mac.update(encoded.as_bytes());
         Ok(format!(
             "view.{encoded}.{}",
-            hex::encode(mac.finalize().into_bytes())
+            format!("{:x}", mac.finalize().into_bytes())
         ))
     }
     fn browser_links(&self, board: &str) -> Result<Value> {
@@ -1882,9 +1882,8 @@ impl RemoteServer {
             "A stable local project UUID is required",
             "INVALID_ARGUMENT",
         )?;
-        Ok(hex::encode(Sha256::digest(
-            format!("local-publication:{project}:{source}").as_bytes(),
-        )))
+        let name = format!("local-publication:{project}:{source}");
+        Ok(format!("{:x}", Sha256::digest(name.as_bytes())))
     }
     fn feedback(
         &self,
