@@ -316,8 +316,6 @@ fn csv_is_complete_safe_and_cannot_overwrite_database() {
     assert_eq!(d.all_rows(&r).unwrap().len(), 2);
 }
 
-
-
 // @wu-test type=unit | scope=native statistical mathematics | protects=equal-width counts, linear quartiles and stable large-offset OLS remain unchanged
 #[test]
 fn statistical_math_matches_declared_methods() {

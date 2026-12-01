@@ -918,7 +918,8 @@ impl RemoteServer {
                 }
             }
         }
-        if ["dashboard_get", "dashboard_preview"].contains(&name) && result["document"].is_object() {
+        if ["dashboard_get", "dashboard_preview"].contains(&name) && result["document"].is_object()
+        {
             result["document"]["publicationAvailable"] = json!(principal.admin);
         }
         if !principal.admin {
@@ -972,7 +973,8 @@ impl Gateway for RemoteServer {
         service: &Arc<Service>,
     ) -> Result<Value> {
         let mut result = self.decorate_result(name, result, service, true)?;
-        if ["dashboard_get", "dashboard_preview"].contains(&name) && result["document"].is_object() {
+        if ["dashboard_get", "dashboard_preview"].contains(&name) && result["document"].is_object()
+        {
             result["document"]["publicationAvailable"] = json!(true);
         }
         Ok(result)

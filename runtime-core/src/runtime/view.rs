@@ -838,6 +838,7 @@ impl LocalView {
             }
         }
         let field = filter["field"].as_str().unwrap_or("");
-        self.data.option_page(&consumers, field, search, offset, limit)
+        self.data
+            .option_page(&consumers, field, search, offset, limit)
     }
 }

@@ -77,7 +77,12 @@ fn publication_availability_follows_remote_principal() {
         )
         .is_ok());
     let result = server
-        .decorate("dashboard_get", &json!({}), json!({"document":{}}), &service)
+        .decorate(
+            "dashboard_get",
+            &json!({}),
+            json!({"document":{}}),
+            &service,
+        )
         .unwrap();
     assert_eq!(result["document"]["publicationAvailable"], true);
 }
