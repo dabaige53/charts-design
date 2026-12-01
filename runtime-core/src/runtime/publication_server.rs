@@ -552,7 +552,8 @@ pub fn serve(config: &Path) -> Result<()> {
             listener.local_addr()?
         );
         let scheduler = ws.clone();
-        tokio::spawn(async move {
+        let shutdown = super::server::shutdown_signal()?;
+        let scheduler_task = tokio::spawn(async move {
             loop {
                 let workspace = scheduler.clone();
                 let result = tokio::task::spawn_blocking(move || {
@@ -570,9 +571,11 @@ pub fn serve(config: &Path) -> Result<()> {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
-        axum::serve(listener, Router::new().fallback(handle).with_state(ws))
-            .await
-            .map_err(Error::from)
+        let result = axum::serve(listener, Router::new().fallback(handle).with_state(ws))
+            .with_graceful_shutdown(shutdown)
+            .await;
+        scheduler_task.abort();
+        result.map_err(Error::from)
     })
 }
 

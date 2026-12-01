@@ -76,12 +76,12 @@ it("embeds read-only links and limits inspection and collection to manageable en
   await screen.findByText("只读页面");
   expect(screen.getByText("无法读取工作区 C")).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "管理" })).toHaveLength(1);
-  fireEvent.click(screen.getAllByRole("button", { name: "查看页面" })[0]);
-  const frame = screen.getByTitle("只读页面只读页面");
-  expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
   expect(screen.getByRole("heading", { name: "A" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "B" })).toBeTruthy();
   expect(screen.getAllByRole("heading", { name: "dashboard" })).toHaveLength(2);
+  fireEvent.click(screen.getAllByRole("button", { name: "查看页面" })[0]);
+  const frame = screen.getByTitle("只读页面只读页面");
+  expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
   expect(screen.queryByRole("button", { name: "更新数据" })).toBeNull();
   fireEvent.keyDown(document, { key: "Escape" });
   await waitFor(() => expect(screen.queryByTitle("只读页面只读页面")).toBeNull());

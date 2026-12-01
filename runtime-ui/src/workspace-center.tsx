@@ -166,12 +166,14 @@ export function WorkspaceCatalog({ call, onOpenBrowser }: { call: ToolCall; onOp
           {canEmbed && <iframe title={`${selected.title}只读页面`} src={url} sandbox="allow-scripts allow-same-origin"
             referrerPolicy="no-referrer" className="min-h-[50vh] w-full border" />}</>}
         {selected?.canManage && inspection && <section className="space-y-3">
-          <Button disabled={busy} onClick={() => void run(async () => {
+          {inspection.collector && <Button disabled={busy} onClick={() => void run(async () => {
             await call("workspace_collect", { targetWorkspace: selected.targetWorkspace, dashboardId: selected.dashboardId });
             await inspect(selected);
-          })}>更新数据</Button>
-          <h3 className="font-medium">采集配置</h3>
-          <pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify(inspection.collector, null, 2)}</pre>
+          })}>更新数据</Button>}
+          {inspection.collector && <details><summary>采集配置</summary>
+            <pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify(inspection.collector, null, 2)}</pre></details>}
+          {inspection.sources && <details><summary>数据来源</summary>
+            <pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify(inspection.sources, null, 2)}</pre></details>}
           <h3 className="font-medium">文件</h3>
           {Object.entries(inspection.files as Record<string, string>).map(([path, text]) =>
             <details key={path}><summary>{path}</summary><pre className="overflow-auto whitespace-pre-wrap">{text}</pre></details>)}

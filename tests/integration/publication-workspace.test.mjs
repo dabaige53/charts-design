@@ -83,6 +83,10 @@ test('publish, replace and collect through two independent publication services'
     const west=publish(preview.previewToken,'west');
     expect((await read(east)).snapshot.datasets).toEqual(preview.document.snapshot.datasets);
     expect((await fetch(east.viewUrl)).status).toBe(200);
+    for (const asset of ['app.js','app.css','static-worker.js']) {
+      expect((await fetch(east.viewUrl+asset,{method:'GET'})).status).toBe(200);
+    }
+    expect(call('workspace_inspect',{targetWorkspace:'east',dashboardId:east.dashboardId}).logs).toEqual([]);
     const catalog=call('workspace_catalog',{});
     expect(catalog.dashboards.map(d=>d.targetWorkspace).sort()).toEqual(['east','west']);
     expect(catalog.unavailable).toEqual([]);
@@ -111,6 +115,11 @@ test('publish, replace and collect through two independent publication services'
     const lastGood=await read(failing);
     expect((await fetch(manage+'/collect',{method:'POST',headers:auth(env.TEST_PUBLISH)})).ok).toBe(false);
     expect(await read(failing)).toEqual(lastGood);
+    writeFileSync(script,"printf '%s' '{}' > /output/datasets.json\n");
+    const invalidData=publish(call('workspace_preview',draft).previewToken,'east');
+    const beforeInvalid=await read(invalidData);
+    expect(refused('workspace_collect',{targetWorkspace:'east',dashboardId:east.dashboardId})).toBe(true);
+    expect(await read(invalidData)).toEqual(beforeInvalid);
     writeFileSync(script,collectScript);
     put(path.join(sourceFiles,'publication.json'),{product:'Analytics',files:['collect.sh'],
       collector:{entry:'collect.sh',interpreter:'sh',intervalSeconds:2}});

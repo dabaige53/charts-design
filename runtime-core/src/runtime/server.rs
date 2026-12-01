@@ -1799,7 +1799,7 @@ pub fn start_local(service: Arc<Service>, port: u16, lifetime: Lifetime) -> Resu
         thread: Some(thread),
     })
 }
-fn shutdown_signal() -> std::io::Result<impl Future<Output = ()>> {
+pub(super) fn shutdown_signal() -> std::io::Result<impl Future<Output = ()>> {
     #[cfg(unix)]
     let (mut interrupt, mut terminate) = {
         use tokio::signal::unix::{signal, SignalKind};
