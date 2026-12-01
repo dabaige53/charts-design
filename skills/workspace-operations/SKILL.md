@@ -22,4 +22,4 @@ description: 通过 Charts Design MCP 查找已配置的发布工作区地址、
 
 用户明确要求修改地址时，先从 `workspace_targets` 核对目标名称。仅当当前环境能访问 **MCP 进程实际使用**、且获授权修改的 `CHARTS_PUBLICATION_TARGETS` 配置文件时，更新对应 `workspaces.<名称>.url`，保留其他目标、`defaultWorkspace` 和 `tokenEnv`。远端用 HTTPS，回环地址可用 HTTP。重新调用 `workspace_targets` 确认新地址。无法访问该配置时，报告工作区名称和需要由部署者更新的字段。
 
-如果用户要更改**读者预览链接的域名**，对应的是发布服务的 `publicUrl`，以及该服务的代理和 TLS 配置。[工作区配置与部署](../../docs/operations/publication-workspace.md)
+如果用户要更改**读者预览链接的域名**，需要更新发布服务的 `publicUrl`，并让新域名的 HTTPS 代理指向该服务。配置生效后，用 `workspace_catalog` 查询对应看板的 `viewUrl`，核对返回的域名。

@@ -14,7 +14,8 @@ const hostSkills = path.join(primaryRoot, '.agents', 'skills');
 const repoSkills = path.join(root, 'skills');
 const destination = path.join(root, '.agents', 'skills');
 const sources = new Map();
-for (const directory of [repoSkills, hostSkills].filter(file => fs.existsSync(file))) {
+// Project-owned skills use this worktree's source even when the host has a namesake.
+for (const directory of [hostSkills, repoSkills].filter(file => fs.existsSync(file))) {
   for (const entry of fs.readdirSync(directory, {withFileTypes: true})) {
     if (entry.name.startsWith('.') || (!entry.isDirectory() && !entry.isSymbolicLink())) continue;
     sources.set(entry.name, path.join(directory, entry.name));

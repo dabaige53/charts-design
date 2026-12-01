@@ -1,6 +1,6 @@
 {
   "name": "charts-design",
-  "version": "1.2.47",
+  "version": "1.2.50",
   "description": "Versioned dashboard data, metrics and MCP runtime with shared React UI components.",
   "bin": {
     "charts-design": "./bin/cli.js",
@@ -21,20 +21,17 @@
     "verify:local": "bun bin/verify-local.mjs",
     "test": "bun bin/verify-local.mjs --related",
     "test:full": "bun bin/test-local.mjs",
-    "test:unit": "bun run native:test && bun run test:js",
     "test:js": "bun test ./tests/runtime ./tests/development ./tests/deploy",
     "test:components": "bun run --cwd runtime-ui test:components",
     "test:container": "docker build -f deploy/Dockerfile -t charts-design:local . && bun tests/deploy/container-smoke.mjs --image charts-design:local",
     "check": "bun run check:skills && bun run check:docs && bun bin/check-js-syntax.mjs",
     "check:skills": "bun bin/check-skill-links.js",
     "check:docs": "bun bin/check-doc-links.js",
-    "runtime:test": "cargo test --locked --manifest-path runtime-core/Cargo.toml && bun test ./tests/runtime",
     "runtime:serve": "bun bin/dashboard-runtime.js serve",
     "runtime:mcp": "bun bin/dashboard-runtime.js mcp",
     "deploy:init": "bun deploy/init.mjs",
     "test:function": "bun test tests/integration/publication-workspace.test.mjs",
     "native:check": "cargo fmt --manifest-path runtime-core/Cargo.toml --check && cargo clippy --locked --manifest-path runtime-core/Cargo.toml --all-targets -- -D warnings",
-    "native:test": "cargo test --locked --manifest-path runtime-core/Cargo.toml",
     "postinstall": "node bin/postinstall.mjs"
   },
   "files": [

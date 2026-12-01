@@ -70,7 +70,6 @@ Maintenance commands:
   cleanup                                      Process configured cloud cleanup jobs
   cleanup-server                               Serve scheduled cleanup events using CHARTS_PORT
   healthcheck [--wait-seconds 60]               Check the local CHARTS_PORT endpoint
-  migrate-neon                                 Apply migrations using DATABASE_URL and CHARTS_NEON_RUNTIME_ROLE
   migrate-cos --project NAME --workspace PATH [--partition-field FIELD] [--apply]
   export-parquet --database PATH --version SHA256 --output DIRECTORY [--single-file | --partition-field FIELD --include-options]
   inspect-parquet --input FILE

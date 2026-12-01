@@ -348,7 +348,7 @@ impl Settings {
         let role = get(
             "role",
             "CHARTS_SERVER_ROLE",
-            if ["cloudbase", "cloudflare"].contains(&backend.as_str()) {
+            if backend == "cloudflare" {
                 "sharing"
             } else {
                 "workspace"
@@ -356,9 +356,8 @@ impl Settings {
         );
         require(
             ["workspace", "sharing"].contains(&role.as_str())
-                && !(role == "workspace"
-                    && ["cloudbase", "cloudflare"].contains(&backend.as_str())),
-            "CloudBase and Cloudflare run in the sharing role",
+                && !(role == "workspace" && backend == "cloudflare"),
+            "Cloudflare runs in the sharing role",
             "INVALID_CONFIG",
         )?;
         let supplied_secret = get("secret", "CHARTS_SERVER_SECRET", "");

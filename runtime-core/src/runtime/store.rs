@@ -668,11 +668,7 @@ impl Store {
     pub fn display_revision(&self, board: &str) -> Result<Option<i64>> {
         model::check_identifier(board)?;
         if let Some(db) = &self.database {
-            let r = if db.uses_postgres() {
-                db.call("display_revision", &self.project, &json!({"board":board}))?
-            } else {
-                db.call("readable", &self.project, &json!({"board":board}))?["revision"].clone()
-            };
+            let r = db.call("display_revision", &self.project, &json!({"board":board}))?;
             require(r.as_i64().is_some(), "暂无已保存版本", "NO_SAVED_VERSION")?;
             return Ok(r.as_i64());
         }
@@ -795,16 +791,10 @@ impl Store {
     pub fn annotation_state(&self, board: &str, include_targets: bool) -> Result<Value> {
         model::check_identifier(board)?;
         if let Some(db) = &self.database {
-            if db.uses_postgres() {
-                return db.call(
-                    "annotation_read",
-                    &self.project,
-                    &json!({"board":board,"includeTargets":include_targets}),
-                );
-            }
-            let doc = db.call("get", &self.project, &json!({"board":board}))?;
-            return Ok(
-                json!({"id":board,"revision":doc["revision"],"title":doc["manifest"]["title"],"annotations":notes(&doc),"components":if include_targets{doc["manifest"]["components"].clone()}else{Value::Null},"viewMode":doc["manifest"]["viewMode"],"filters":doc["manifest"]["filters"],"datasetRefs":doc["snapshot"].get("datasetRefs").cloned().unwrap_or_else(||json!({}))}),
+            return db.call(
+                "annotation_read",
+                &self.project,
+                &json!({"board":board,"includeTargets":include_targets}),
             );
         }
         let mut db = self.connect()?;
@@ -829,18 +819,10 @@ impl Store {
             if equivalent_json(&notes, previous) {
                 return Ok(json!({"dashboardId":board,"revision":expected,"annotations":notes}));
             }
-            let mut args =
-                json!({"board":board,"expected":expected,"previousNotes":previous,"at":utcnow()});
-            if db.uses_postgres() {
-                args["notes"] = notes;
-                return db.call("annotation_write", &self.project, &args);
-            }
-            let mut stored = db.call("get", &self.project, &json!({"board":board}))?;
-            stored["manifest"]["annotations"] = notes;
-            args["document"] = stored;
-            let saved = db.call("commit", &self.project, &args)?;
-            return Ok(
-                json!({"dashboardId":board,"revision":saved["revision"],"annotations":saved["manifest"]["annotations"]}),
+            return db.call(
+                "annotation_write",
+                &self.project,
+                &json!({"board":board,"expected":expected,"previousNotes":previous,"at":utcnow(),"notes":notes}),
             );
         }
         let mut db = self.connect()?;
@@ -888,7 +870,7 @@ impl Store {
             model::validate_annotations(&json!([note]), context["manifest"].get("components"))?;
         }
         if let Some(db) = &self.database {
-            if db.uses_postgres() && context_document.is_none() {
+            if context_document.is_none() {
                 let mut result = db.call(
                     "annotation_append",
                     &self.project,

@@ -60,7 +60,7 @@ charts-design-runtime --runtime-root /absolute/path/cache mcp
 
 修改已有成果先读 `dashboard_get`，用返回的 `revision` 作为 `expectedRevision`。`dashboard_submit` 写入相关修改、检查完整草稿并保存一个检查点；可省略 `operations`，只检查和保存导入后的草稿。检查失败返回 `DOCTOR_FAILED`，保留草稿供修正。数据库、计算和对象存储分阶段执行。回执不明确时，先读取实际状态。
 
-`dashboard_get` 读取可编辑草稿，`dashboard_view` 读取计算结果。用 `responseMode: "patch"`、必要的 `componentIds` 和 `includeEvidence: true` 一次核对结果、口径与来源；完成后打开 `dashboard_preview` 查看保存版。逐项设计规则见[共享交付](../../skills/executive-charts/references/mcp-delivery.md)。
+`dashboard_get` 读取可编辑草稿，`dashboard_view` 读取计算结果，`dashboard_preview` 返回原项目预览入口。按改动选用[共享交付流程](../../skills/executive-charts/references/mcp-delivery.md)。
 
 MCP 文档写入默认 `responseMode: "summary"`，返回看板 ID、顶层修订、受影响组件、数量和操作元信息。数据写入另含字段、来源、模式、按实际 ID 索引的指标定义，以及可直接执行的 `nextCalls`。重用返回的指标 ID；自动推断的求和指标仍为 `unverified`。
 

@@ -25,10 +25,10 @@ it("shows the returned page before publishing its token to the selected workspac
   await waitFor(() => expect((screen.getByLabelText("发布工作区") as HTMLSelectElement).value).toBe("A"));
   fireEvent.change(screen.getByLabelText("发布工作区"), { target: { value: "B" } });
   fireEvent.click(screen.getByRole("button", { name: "预览当前内容" }));
+  expect(await screen.findByRole("dialog", { name: "发布到 B" })).toBeTruthy();
   await screen.findByText("核对内容");
   expect(call.mock.calls.some(([name]) => name === "workspace_publish")).toBe(false);
-  fireEvent.keyDown(document, { key: "Escape" });
-  fireEvent.click(await screen.findByRole("button", { name: "确认发布" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认发布" }));
   expect(await screen.findByRole("link", { name: "https://example.com/view" })).toBeTruthy();
   expect(call).toHaveBeenCalledWith("workspace_publish", {
     dashboardId: "board", expectedRevision: 3, previewToken: "token", targetWorkspace: "B",
@@ -52,8 +52,7 @@ it("reports a missing publication link after publishing", async () => {
   await waitFor(() => expect((screen.getByLabelText("发布工作区") as HTMLSelectElement).value).toBe("A"));
   fireEvent.click(screen.getByRole("button", { name: "预览当前内容" }));
   await screen.findByText("内容");
-  fireEvent.keyDown(document, { key: "Escape" });
-  fireEvent.click(await screen.findByRole("button", { name: "确认发布" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认发布" }));
   expect((await screen.findByRole("alert")).textContent).toContain("发布成功，但服务未返回有效的预览链接。");
   expect(screen.queryByRole("link")).toBeNull();
 });

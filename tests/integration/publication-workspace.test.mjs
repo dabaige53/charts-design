@@ -6,6 +6,7 @@ import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
 import nativeRuntime from '../../bin/native-runtime.js';
 
 const binary = process.env.CHARTS_CORE_BIN || nativeRuntime.nativeRuntime().binary;
@@ -16,6 +17,20 @@ async function freePort() {
   const {port} = server.address();
   await new Promise(resolve => server.close(resolve));
   return port;
+}
+function collectorEnvironment(folder) {
+  if (process.env.CHARTS_TEST_REAL_CONTAINER === '1') return {};
+  const commands = path.join(folder, 'commands');
+  const containers = path.join(folder, 'containers');
+  mkdirSync(commands);
+  mkdirSync(containers);
+  writeFileSync(path.join(commands, 'docker'), '#!/bin/sh\nexec "$CHARTS_TEST_BUN" "$CHARTS_TEST_CONTAINER_FIXTURE" "$@"\n', {mode: 0o700});
+  return {
+    PATH: commands + path.delimiter + process.env.PATH,
+    CHARTS_TEST_BUN: process.execPath,
+    CHARTS_TEST_CONTAINER_DIR: containers,
+    CHARTS_TEST_CONTAINER_FIXTURE: fileURLToPath(new URL('./fixtures/publication-container.mjs', import.meta.url)),
+  };
 }
 async function start(folder, name, env) {
   const port = await freePort();
@@ -43,13 +58,14 @@ async function start(folder, name, env) {
   } catch(error) {await stop(); throw error;}
 }
 
-// @wu-test type=integration | scope=工作区发布、目录与独立采集 | protects=草稿外改动未经验证上线、读者越权、跨工作区互相覆盖、批注越权或重复、刷新时间失真、原项目离线后无法执行已发布的辅助脚本或工作区查询给出错误地址和预览链接
+// @wu-test type=integration | scope=工作区发布与手动、定时采集 | protects=未验证就上线、读者越权、目标互相覆盖、批注重复、原项目离线后采集失败、失败后覆盖数据或停用后继续调度
 test('publish, replace and collect through two independent publication services',async()=>{
   const folder=mkdtempSync(path.join(tmpdir(),'charts-publication-'));
   const project=path.join(folder,'author'), runtime=path.join(folder,'author-runtime');
   const targets=path.join(folder,'targets.json');
   const env={...process.env,CHARTS_STORAGE_BACKEND:'local',CHARTS_PUBLICATION_TARGETS:targets,
     TEST_PUBLISH:randomUUID(),TEST_READ:randomUUID()};
+  const workspaceEnv = {...env, ...collectorEnvironment(folder)};
   const servers=[];
   const argsFor=(tool,source)=>['--runtime-root',runtime,'--project-root',source,'call',tool,'--json-file','-'];
   const call=(tool,args,source=project)=>JSON.parse(execFileSync(binary,argsFor(tool,source),
@@ -63,8 +79,8 @@ test('publish, replace and collect through two independent publication services'
     return response.json();
   };
   try {
-    const first=await start(folder,'east',env); servers.push(first);
-    const second=await start(folder,'west',env); servers.push(second);
+    const first=await start(folder,'east',workspaceEnv); servers.push(first);
+    const second=await start(folder,'west',workspaceEnv); servers.push(second);
     put(targets,{defaultWorkspace:'east',workspaces:{east:{url:first.url,tokenEnv:'TEST_PUBLISH'},west:{url:second.url,tokenEnv:'TEST_PUBLISH'}}});
     const saved=call('dashboard_submit',{dashboardId:'sales',createTitle:'Monthly sales',operations:[
       {op:'put_source',id:'input',value:{kind:'fixture',name:'Synthetic sales'}},
@@ -76,7 +92,7 @@ test('publish, replace and collect through two independent publication services'
     const script=path.join(sourceFiles,'collect.sh');
     const helper=path.join(sourceFiles,'helper.sh');
     const collectScript="./helper.sh\n";
-    writeFileSync(helper, `#!/bin/sh\nprintf '%s' '{"sales":[{"amount":23}]}' > /output/datasets.json\n`);
+    writeFileSync(helper, `#!/bin/sh\nprintf '%s' '{"sales":[{"amount":23}]}' > "\${CHARTS_TEST_OUTPUT:-/output}/datasets.json"\n`);
     chmodSync(helper,0o755);
     writeFileSync(script,collectScript);
     put(path.join(sourceFiles,'publication.json'),{product:'Analytics',files:['collect.sh','helper.sh'],collector:{entry:'collect.sh',interpreter:'sh'}});
@@ -144,7 +160,7 @@ test('publish, replace and collect through two independent publication services'
     const history=call('workspace_collection_status',{dashboardId:'sales'});
     expect(history.logs[0]).toMatchObject({trigger:'manual',status:'failed'});
     expect(history.files).toBeUndefined();
-    writeFileSync(script,"printf '%s' '{}' > /output/datasets.json\n");
+    writeFileSync(script,"printf '%s' '{}' > \"${CHARTS_TEST_OUTPUT:-/output}/datasets.json\"\n");
     const invalidData=publish(call('workspace_preview',draft).previewToken,'east');
     const beforeInvalid=await read(invalidData);
     expect(refused('workspace_collect',{targetWorkspace:'east',dashboardId:east.dashboardId})).toBe(true);

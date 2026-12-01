@@ -1711,9 +1711,7 @@ pub fn cleanup_due(storage: &Storage, at: Option<i64>) -> Result<Value> {
     let mut removed = 0usize;
     let mut failed = vec![];
     let mut handled = HashSet::new();
-    let registry_configured = cloud_enabled()?
-        || env::var("CHARTS_STORAGE_BACKEND").as_deref() != Ok("cloudflare")
-            && env::var("CLOUDBASE_API_KEY").is_ok_and(|v| !v.is_empty());
+    let registry_configured = cloud_enabled()?;
     for key in storage.list("publication-intents/")? {
         let result = (|| -> Result<()> {
             let Some(intent) = get_json(storage, &key)? else {

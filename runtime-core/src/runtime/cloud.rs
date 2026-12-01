@@ -6,8 +6,12 @@ use super::error::{require, Error, Result};
 pub use super::shares::{version_delete_checkpoint, version_delete_preview, version_delete_status};
 #[cfg(feature = "postgres-storage")]
 use postgres_native_tls::MakeTlsConnector;
-use serde_json::{json, Value};
-use std::{env, time::Duration};
+#[cfg(feature = "postgres-storage")]
+use serde_json::json;
+use serde_json::Value;
+use std::env;
+#[cfg(feature = "postgres-storage")]
+use std::time::Duration;
 
 pub fn postgres_backend(backend: &str) -> bool {
     matches!(backend, "postgres" | "neon")
@@ -18,23 +22,23 @@ pub fn cloud_enabled() -> Result<bool> {
     require(
         matches!(
             backend.as_str(),
-            "local" | "cloudbase" | "cloudflare" | "postgres" | "neon"
+            "local" | "cloudflare" | "postgres" | "neon"
         ),
         "Unknown CHARTS_STORAGE_BACKEND",
         "INVALID_CONFIG",
     )?;
-    Ok(backend == "cloudbase" || postgres_backend(&backend))
+    Ok(postgres_backend(&backend))
 }
 
 #[derive(Clone)]
 pub struct CloudDatabase {
     pub backend: String,
     pub function: String,
-    pub url: String,
-    key: String,
+    #[cfg(feature = "postgres-storage")]
     database_url: String,
 }
 
+#[cfg(feature = "postgres-storage")]
 fn database_error(code: &str) -> Option<Error> {
     let status = match code {
         "NOT_FOUND" | "NO_SAVED_VERSION" => 404,
@@ -75,56 +79,31 @@ impl CloudDatabase {
             if postgres_backend(&storage) {
                 storage
             } else {
-                "cloudbase".into()
+                "postgres".into()
             }
         });
         require(
-            backend == "cloudbase" || postgres_backend(&backend),
+            postgres_backend(&backend),
             "Unknown CHARTS_DATABASE_BACKEND",
             "INVALID_CONFIG",
         )?;
-        let mut db = Self {
+        require(
+            cfg!(feature = "postgres-storage"),
+            "This build does not include PostgreSQL storage support",
+            "INVALID_CONFIG",
+        )?;
+        let database_url = env::var("DATABASE_URL").unwrap_or_default();
+        require(
+            !database_url.is_empty(),
+            "Configure DATABASE_URL",
+            "INVALID_CONFIG",
+        )?;
+        Ok(Self {
             backend,
             function: "charts_runtime".into(),
-            url: String::new(),
-            key: String::new(),
-            database_url: String::new(),
-        };
-        if db.uses_postgres() {
-            require(
-                cfg!(feature = "postgres-storage"),
-                "This build does not include PostgreSQL storage support",
-                "INVALID_CONFIG",
-            )?;
-            db.database_url = env::var("DATABASE_URL").unwrap_or_default();
-            require(
-                !db.database_url.is_empty(),
-                "Configure DATABASE_URL",
-                "INVALID_CONFIG",
-            )?;
-        } else {
-            let environment = env::var("CLOUDBASE_ENV_ID").unwrap_or_default();
-            require(
-                !environment.is_empty()
-                    && environment
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
-                "Configure CLOUDBASE_ENV_ID",
-                "INVALID_CONFIG",
-            )?;
-            db.key = env::var("CLOUDBASE_API_KEY").unwrap_or_default();
-            require(
-                !db.key.is_empty(),
-                "Configure the server CloudBase API Key",
-                "INVALID_CONFIG",
-            )?;
-            db.url = format!("https://{environment}.api.tcloudbasegateway.com/v1/rdb/rest/rpc");
-        }
-        Ok(db)
-    }
-
-    pub fn uses_postgres(&self) -> bool {
-        postgres_backend(&self.backend)
+            #[cfg(feature = "postgres-storage")]
+            database_url,
+        })
     }
 
     pub fn with_function(&self, function: &str) -> Result<Self> {
@@ -153,52 +132,7 @@ impl CloudDatabase {
             "RPC payload must be an object",
             "INVALID_ARGUMENT",
         )?;
-        if self.uses_postgres() {
-            return self.postgres(action, project, payload);
-        }
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(60))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| {
-                Error::new(
-                    "CLOUD_DATABASE_UNAVAILABLE",
-                    "PostgreSQL gateway is unavailable; no local fallback was used",
-                )
-                .with_status(503)
-            })?;
-        let response = client
-            .post(format!("{}/{}", self.url, self.function))
-            .bearer_auth(&self.key)
-            .json(&json!({"action":action,"project":project,"payload":payload}))
-            .send()
-            .map_err(|_| {
-                Error::new(
-                    "CLOUD_DATABASE_UNAVAILABLE",
-                    "PostgreSQL gateway is unavailable; no local fallback was used",
-                )
-                .with_status(503)
-            })?;
-        let status = response.status();
-        let result: Value = response.json().map_err(|_| {
-            Error::new(
-                "CLOUD_DATABASE_FAILED",
-                "PostgreSQL gateway returned invalid JSON",
-            )
-            .with_status(503)
-        })?;
-        if !status.is_success() {
-            return Err(
-                database_error(result["message"].as_str().unwrap_or("")).unwrap_or_else(|| {
-                    Error::new(
-                        "CLOUD_DATABASE_FAILED",
-                        format!("PostgreSQL gateway returned HTTP {}", status.as_u16()),
-                    )
-                    .with_status(503)
-                }),
-            );
-        }
-        Ok(result)
+        self.postgres(action, project, payload)
     }
 
     #[cfg(feature = "postgres-storage")]
@@ -274,7 +208,3 @@ impl CloudDatabase {
         ))
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/cloud.rs"]
-mod tests;

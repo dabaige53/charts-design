@@ -10,9 +10,7 @@
 
 以下配置用于维护既有项目。默认发布工作区使用其专用 SQLite 存储。
 
-`CHARTS_STORAGE_BACKEND=postgres` 使用 `DATABASE_URL` 中的 PostgreSQL 保存原项目状态，私有数据包和查询缓存保存在原部署的持久卷。已有项目使用命名查询时，检查是否已应用 [共享查询迁移](../../cloudbase/migrations/20261130010000_saved_queries.sql)。
-
-`CHARTS_STORAGE_BACKEND=cloudbase` 使用 原生云端 Store，以服务端 `CLOUDBASE_ENV_ID` 和 `CLOUDBASE_API_KEY` 调用 PostgreSQL HTTP RPC；适用于没有 TCP 直连入口的共享 PostgreSQL。先通过 CLI 应用 `cloudbase/migrations/` 中的迁移。RPC 在函数内部检查 `service_role`，不能只依赖函数执行授权；客户端和网页仍使用 MCP 自己的访问令牌。
+`CHARTS_STORAGE_BACKEND=postgres` 使用 `DATABASE_URL` 中的 PostgreSQL 保存原项目状态，私有数据包和查询缓存保存在原部署的持久卷。
 
 云端存储按项目记录 `storageFormat`。尚未迁移的项目继续将完整配置和业务行分块保存在 PostgreSQL；`cos-v1` 项目把业务行、配置快照、首页计算结果和统计图产物保存在私有 COS。PostgreSQL 保留草稿与版本指针、数据元信息、批注、编辑批次、权限与分享状态、对象登记及删除任务。变更继续在项目级事务中检查修订号和批注状态。
 
@@ -84,7 +82,7 @@ Agent 用 `dashboard_submit` 一次提交相关修改，服务端检查并保存
 
 `dashboard_history` 分页读取检查点，默认每页 50 个、最多 100 个。`dashboard_history_diff` 比较检查点。保存检查点也会关闭当前编辑批次。`dashboard_restore` 默认恢复设计及对应数据引用，可用 `useCurrentData` 明确保留当前数据。批注独立保存，批注变更保存在独立事件记录。
 
-删除项目检查点前，`dashboard_version_delete_preview` 生成确认清单。`dashboard_version_delete` 使用返回的确认标识。项目状态变化或清单过期时重新确认。本地删除影响检查点、关联的旧发布记录及其镜像，原项目数据资产按清单保留。既有 CloudBase 对象清理见 [COS 业务内容迁移与删除任务](#cos-业务内容迁移与删除任务)。
+删除项目检查点前，`dashboard_version_delete_preview` 生成确认清单。`dashboard_version_delete` 使用返回的确认标识。项目状态变化或清单过期时重新确认。本地删除影响检查点、关联的旧发布记录及其镜像，原项目数据资产按清单保留。既有 COS 对象清理见 [COS 业务内容迁移与删除任务](#cos-业务内容迁移与删除任务)。
 
 ## 加载
 
@@ -140,9 +138,7 @@ Agent 用 `dashboard_submit` 一次提交相关修改，服务端检查并保存
 
 ## COS 业务内容迁移与删除任务
 
-本节仅用于既有 CloudBase 项目的资产维护。旧分享副本与作者资产使用独立前缀和引用。
-
-工作区启用时先应用 `20261112020000_cos_assets.sql` 和 `20261112030000_cos_editor.sql`，再部署匹配版本的 Runtime。后一个迁移修复删除预览与确认的 SQL 变量引用，并让新建云端项目默认使用 `cos-v1`。原项目在显式迁移前仍使用 PostgreSQL 业务行；不能直接改格式标记来代替迁移。通过 `dataset_storage_inventory` 的 `cos.format` 检查实际格式，在线编辑接口返回的文档应包含 `storageFormat: "cos-v1"`。
+本节仅用于已有 PostgreSQL 和 COS 存储的项目的资产维护。旧分享副本与作者资产使用独立前缀和引用。
 
 新创建的 COS 数据包使用 Rust 从已校验的 SQLite 表生成 Parquet 行分片和单列候选项分片，保留 `query.sqlite3` 供服务器查询与缓存恢复。包描述新增 `dataFormat: "parquet-v1"`，沿用现有对象登记、数据版本与引用清理协议，不增加数据库迁移。原生程序或匹配的 UI 资源缺失时明确报错，不改写成 JSON 新包；服务器镜像已包含原生程序。旧包继续按原格式读取，元数据和版本声明仍使用 JSON。
 

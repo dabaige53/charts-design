@@ -3,18 +3,19 @@ use super::error::{require, Error, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use hmac::{Hmac, Mac};
 use reqwest::blocking::{Body, Client, Response};
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha1::{Digest, Sha1};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::BTreeMap,
     env, fs,
     io::{Read, Write},
     path::{Component, Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
-    time::{Duration, Instant},
+    sync::OnceLock,
+    time::Duration,
 };
 
-type CredentialCache = Arc<Mutex<Option<(Credentials, Instant)>>>;
+#[cfg(test)]
+use std::sync::Arc;
 fn http_client() -> Result<&'static Client> {
     static CLIENT: OnceLock<Result<Client>> = OnceLock::new();
     CLIENT
@@ -33,28 +34,6 @@ fn http_client() -> Result<&'static Client> {
         .as_ref()
         .map_err(Clone::clone)
 }
-fn credential_cache(identity: String) -> Result<CredentialCache> {
-    static CACHES: OnceLock<Mutex<VecDeque<(String, CredentialCache)>>> = OnceLock::new();
-    let mut caches = CACHES.get_or_init(Mutex::default).lock().map_err(|_| {
-        Error::new(
-            "CLOUD_CREDENTIAL_UNAVAILABLE",
-            "Credential cache unavailable",
-        )
-    })?;
-    if let Some(position) = caches.iter().position(|(key, _)| key == &identity) {
-        let entry = caches.remove(position).unwrap();
-        let cache = entry.1.clone();
-        caches.push_back(entry);
-        return Ok(cache);
-    }
-    let cache = Arc::new(Mutex::new(None));
-    caches.push_back((identity, cache.clone()));
-    while caches.len() > 8 {
-        caches.pop_front();
-    }
-    Ok(cache)
-}
-
 #[derive(Clone)]
 struct Credentials {
     id: String,
@@ -73,7 +52,6 @@ pub struct CosStorage {
     region: String,
     bucket: String,
     pub prefix: String,
-    credentials: CredentialCache,
     #[cfg(test)]
     connection: Option<Arc<CosConnection>>,
 }
@@ -547,22 +525,10 @@ impl CosStorage {
         let prefix = checked_prefix(
             &env::var("CHARTS_COS_SHARE_PREFIX").unwrap_or_else(|_| "charts-shares/".into()),
         )?;
-        let identity = hex::encode(sha2::Sha256::digest(
-            json!([
-                region,
-                bucket,
-                env::var("CLOUDBASE_ENV_ID").unwrap_or_default(),
-                env::var("CLOUDBASE_REGION").unwrap_or_else(|_| region.clone()),
-                env::var("CLOUDBASE_API_KEY").unwrap_or_default()
-            ])
-            .to_string()
-            .as_bytes(),
-        ));
         Ok(Self {
             region,
             bucket,
             prefix,
-            credentials: credential_cache(identity)?,
             #[cfg(test)]
             connection: None,
         })
@@ -580,80 +546,18 @@ impl CosStorage {
         Ok(format!("{}{key}", self.prefix))
     }
     fn credentials(&self) -> Result<Credentials> {
-        let api_key = env::var("CLOUDBASE_API_KEY").unwrap_or_default();
         let id = env::var("TENCENTCLOUD_SECRETID").unwrap_or_default();
-        if api_key.is_empty()
-            || (!id.is_empty() && env::var("CHARTS_COS_AUTH").as_deref() != Ok("cloudbase"))
-        {
-            let key = env::var("TENCENTCLOUD_SECRETKEY").unwrap_or_default();
-            require(
-                !id.is_empty() && !key.is_empty(),
-                "Configure Tencent runtime credentials or CloudBase service credentials",
-                "CLOUD_SHARE_NOT_CONFIGURED",
-            )?;
-            return Ok(Credentials {
-                id,
-                key,
-                token: env::var("TENCENTCLOUD_SESSIONTOKEN").unwrap_or_default(),
-            });
-        }
-        let mut cached = self.credentials.lock().map_err(|_| {
-            Error::new(
-                "CLOUD_CREDENTIAL_UNAVAILABLE",
-                "Credential lock unavailable",
-            )
-        })?;
-        if let Some((credentials, expires)) = cached.as_ref() {
-            if Instant::now() < *expires {
-                return Ok(credentials.clone());
-            }
-        }
-        let environment = env::var("CLOUDBASE_ENV_ID").unwrap_or_default();
-        let region = env::var("CLOUDBASE_REGION").unwrap_or_else(|_| self.region.clone());
+        let key = env::var("TENCENTCLOUD_SECRETKEY").unwrap_or_default();
         require(
-            !environment.is_empty()
-                && environment
-                    .bytes()
-                    .chain(region.bytes())
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
-            "Configure CloudBase environment and region",
-            "INVALID_CONFIG",
+            !id.is_empty() && !key.is_empty(),
+            "Configure Tencent COS credentials",
+            "CLOUD_SHARE_NOT_CONFIGURED",
         )?;
-        let response = http_client()?
-            .post(format!(
-                "https://{environment}.{region}.tcb-api.tencentcloudapi.com/capi/credential"
-            ))
-            .bearer_auth(api_key)
-            .timeout(Duration::from_secs(20))
-            .json(&json!({"env":environment}))
-            .send()
-            .and_then(|r| r.error_for_status())
-            .map_err(|_| {
-                Error::new(
-                    "CLOUD_CREDENTIAL_UNAVAILABLE",
-                    "CloudBase credential exchange failed",
-                )
-                .with_status(503)
-            })?;
-        let mut raw = Vec::new();
-        response
-            .take(1024 * 1024 + 1)
-            .read_to_end(&mut raw)
-            .map_err(|_| {
-                Error::new(
-                    "CLOUD_CREDENTIAL_UNAVAILABLE",
-                    "CloudBase credential exchange failed",
-                )
-                .with_status(503)
-            })?;
-        require(
-            raw.len() <= 1024 * 1024,
-            "CloudBase credential response is too large",
-            "CLOUD_CREDENTIAL_UNAVAILABLE",
-        )?;
-        let (credentials, lifetime) = parse_credentials(&raw, chrono::Utc::now().timestamp())?;
-        *cached = Some((credentials.clone(), Instant::now() + lifetime));
-        Ok(credentials)
+        Ok(Credentials {
+            id,
+            key,
+            token: env::var("TENCENTCLOUD_SESSIONTOKEN").unwrap_or_default(),
+        })
     }
     fn request(
         &self,
@@ -848,56 +752,6 @@ impl CosStorage {
             "COS_DELETE_FAILED",
         )
     }
-}
-
-fn parse_credentials(raw: &[u8], now: i64) -> Result<(Credentials, Duration)> {
-    let response: Value = serde_json::from_slice(raw).map_err(|_| {
-        Error::new(
-            "CLOUD_CREDENTIAL_UNAVAILABLE",
-            "CloudBase credential exchange returned invalid JSON",
-        )
-    })?;
-    require(
-        response["code"] == 0,
-        "CloudBase credential exchange was rejected",
-        "CLOUD_CREDENTIAL_UNAVAILABLE",
-    )?;
-    let c = &response["data"];
-    let credentials = Credentials {
-        id: c["TmpSecretId"].as_str().unwrap_or("").into(),
-        key: c["TmpSecretKey"].as_str().unwrap_or("").into(),
-        token: c["Token"].as_str().unwrap_or("").into(),
-    };
-    require(
-        !credentials.id.is_empty() && !credentials.key.is_empty() && !credentials.token.is_empty(),
-        "CloudBase credential exchange returned incomplete credentials",
-        "CLOUD_CREDENTIAL_UNAVAILABLE",
-    )?;
-    let expires = ["ExpiredTime", "expiredTime", "Expiration", "expiration"]
-        .into_iter()
-        .find_map(|key| {
-            c.get(key).and_then(|value| {
-                value.as_i64().or_else(|| {
-                    value.as_str().and_then(|value| {
-                        value.parse::<i64>().ok().or_else(|| {
-                            chrono::DateTime::parse_from_rfc3339(value)
-                                .ok()
-                                .map(|time| time.timestamp())
-                        })
-                    })
-                })
-            })
-        });
-    let lifetime = expires.map(|expiry| expiry - now - 60).unwrap_or(1200);
-    require(
-        lifetime > 0,
-        "CloudBase returned expired credentials",
-        "CLOUD_CREDENTIAL_UNAVAILABLE",
-    )?;
-    Ok((
-        credentials,
-        Duration::from_secs((lifetime as u64).min(1200)),
-    ))
 }
 
 impl CosConnection {

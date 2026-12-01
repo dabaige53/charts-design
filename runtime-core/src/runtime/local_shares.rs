@@ -46,15 +46,6 @@ impl<'a> LocalShares<'a> {
             "Configure CHARTS_SHARE_SERVICE_URL on the author workspace",
             "CLOUD_SHARE_NOT_CONFIGURED",
         )?;
-        require(
-            service
-                .store
-                .database
-                .as_ref()
-                .is_none_or(|db| db.backend != "cloudbase"),
-            "Use a local or self-hosted workspace to publish a new share",
-            "INVALID_CONFIG",
-        )?;
         let token = env::var("CHARTS_SHARE_SERVICE_TOKEN").unwrap_or_default();
         let project = env::var("CHARTS_SHARE_SERVICE_PROJECT").unwrap_or_else(|_| "default".into());
         let parquet_layout =

@@ -40,20 +40,17 @@ impl Drop for TestEnvironment {
     }
 }
 
-// @wu-test type=boundary | scope=cloud backend configuration | protects=invalid backend or credentials are accepted, or CloudBase uses the wrong RPC endpoint
+// @wu-test type=boundary | scope=cloud backend configuration | protects=invalid backend or database configuration can start the storage backend
 #[test]
 fn cloud_backend_configuration_rejects_invalid_settings() {
     let _environment = TestEnvironment::preserve(&[
         "CHARTS_STORAGE_BACKEND",
         "CHARTS_DATABASE_BACKEND",
         "DATABASE_URL",
-        "CLOUDBASE_ENV_ID",
-        "CLOUDBASE_API_KEY",
     ]);
     for (backend, enabled) in [
         ("local", false),
         ("cloudflare", false),
-        ("cloudbase", true),
         ("postgres", true),
         ("neon", true),
     ] {
@@ -78,28 +75,6 @@ fn cloud_backend_configuration_rejects_invalid_settings() {
                 .code,
             "INVALID_CONFIG"
         );
-    }
-    env::set_var("CHARTS_DATABASE_BACKEND", "cloudbase");
-    env::set_var("CLOUDBASE_ENV_ID", "invalid/id");
-    assert_eq!(CloudDatabase::new().err().unwrap().code, "INVALID_CONFIG");
-    env::set_var("CLOUDBASE_ENV_ID", "test-environment");
-    env::set_var("CLOUDBASE_API_KEY", "");
-    assert_eq!(CloudDatabase::new().err().unwrap().code, "INVALID_CONFIG");
-    env::set_var("CLOUDBASE_API_KEY", "synthetic-test-key");
-    let gateway = CloudDatabase::new().unwrap();
-    assert_eq!(
-        gateway.url,
-        "https://test-environment.api.tcloudbasegateway.com/v1/rdb/rest/rpc"
-    );
-    for function in [
-        "charts_runtime",
-        "charts_assets",
-        "charts_release",
-        "charts_delete_checkpoint",
-        "charts_data_inventory",
-        "charts_share_annotations",
-    ] {
-        assert_eq!(gateway.with_function(function).unwrap().function, function);
     }
 }
 

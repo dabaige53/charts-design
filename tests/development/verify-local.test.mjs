@@ -7,14 +7,14 @@ import { fileURLToPath } from 'node:url';
 
 const entry = fileURLToPath(new URL('../../bin/verify-local.mjs', import.meta.url));
 
-// @wu-test type=integration | scope=本地快速检查 | protects=漏查暂存或新建文件，或将语法错误报告为通过
+// @wu-test type=integration | scope=本地快速检查 | protects=漏报暂存或新文件的语法错误，或让无关改动阻塞指定测试
 test('checks staged and untracked working files and reports the broken path', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'charts-local-check-'));
   const git = (...args) => execFileSync('git', args, {
     cwd,
     env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
   });
-  const verify = () => spawnSync(process.execPath, [entry], { cwd, encoding: 'utf8' });
+    const verify = (...args) => spawnSync(process.execPath, [entry, ...args], { cwd, encoding: 'utf8' });
   try {
     git('init', '--quiet');
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgSign=false',
@@ -30,6 +30,11 @@ test('checks staged and untracked working files and reports the broken path', ()
     const invalid = verify();
     expect(invalid.status).toBe(1);
     expect(invalid.stderr).toContain('new config.json');
+
+    writeFileSync(path.join(cwd, 'target.test.mjs'), 'import { test } from "bun:test"; test("selected target", () => {});');
+    const selected = verify('--related', 'target.test.mjs');
+    expect(selected.status).toBe(0);
+    expect(selected.stderr).toContain('selected target');
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

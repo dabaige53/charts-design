@@ -1,6 +1,5 @@
 // Validate local links and heading anchors in every maintained Markdown file.
-// AGENTS.md asks documentation changes to keep local links and section anchors
-// working; check-skill-links.js only covers the two skill entry points.
+// Skill isolation is checked separately by check-skill-links.js.
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');

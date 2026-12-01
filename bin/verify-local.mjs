@@ -22,11 +22,27 @@ function gitPaths(args) {
   return execFileSync('git', args, { encoding: 'utf8' }).split('\0').filter(Boolean);
 }
 
+const run = (command, args, cwd = root) => execFileSync(command, args, { cwd, stdio: 'inherit' });
+function runTest(file) {
+  const target = rustTest.exec(file);
+  console.log(`运行测试文件：${file}`);
+  if (target) {
+    run('cargo', ['test', '--locked', '--test', target[1]], path.join(root, 'runtime-core'));
+  } else {
+    const cwd = file.startsWith('runtime-ui/') ? path.join(root, 'runtime-ui') : root;
+    run(process.execPath, ['test', path.resolve(file)], cwd);
+  }
+}
+
+if (testFile) {
+  runTest(testFile);
+  process.exit(0);
+}
+
 const files = new Set([
   ...gitPaths(['diff', '--name-only', '--no-renames', '-z', '--end-of-options', values.base, '--']),
   ...gitPaths(['ls-files', '--others', '--exclude-standard', '-z']),
 ]);
-const run = (command, args, cwd = root) => execFileSync(command, args, { cwd, stdio: 'inherit' });
 const textOf = file => readFileSync(file, 'utf8');
 const uiRequire = createRequire(path.join(root, 'runtime-ui/package.json'));
 const parseFile = {
@@ -80,8 +96,7 @@ if (rust) run('cargo', ['fmt', '--check'], path.join(root, 'runtime-core'));
 if (skipped.length) console.log('需按改动另选检查：', skipped.join('、'));
 if (!files.size) console.log(`工作区相对 ${values.base} 没有改动。`);
 const selected = new Set();
-if (testFile) selected.add(testFile);
-else if (values.related) {
+if (values.related) {
   for (const file of files) {
     if (!existsSync(file)) continue;
     if (bunTest.test(file) || rustTest.test(file)) {
@@ -95,19 +110,10 @@ else if (values.related) {
     }
   }
 }
-for (const file of selected) {
-  const target = rustTest.exec(file);
-  console.log(`运行测试文件：${file}`);
-  if (target) {
-    run('cargo', ['test', '--locked', '--test', target[1]], path.join(root, 'runtime-core'));
-  } else {
-    const cwd = file.startsWith('runtime-ui/') ? path.join(root, 'runtime-ui') : root;
-    run(process.execPath, ['test', path.resolve(file)], cwd);
-  }
-}
+for (const file of selected) runTest(file);
 if (values.related && files.size && !selected.size) {
   console.log('未匹配到测试文件，本次仅做静态检查。若改动影响行为，请指定相关用例。');
-} else if (values.related && !testFile && [...files].some(file => file.endsWith('.rs') && !rustTest.test(file))) {
+} else if (values.related && [...files].some(file => file.endsWith('.rs') && !rustTest.test(file))) {
   console.log('Rust 源码或共享测试模块有改动，请另选覆盖该行为的 Cargo 用例。');
 }
 console.log(`本地检查耗时 ${(performance.now() / 1000).toFixed(2)} 秒。`);

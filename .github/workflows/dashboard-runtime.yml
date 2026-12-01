@@ -25,7 +25,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      scripts: ${{ steps.scope.outputs.scripts }}
       tests: ${{ steps.scope.outputs.tests }}
+      container: ${{ steps.scope.outputs.container }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -37,7 +39,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           if [ "$EVENT" = workflow_dispatch ] || [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
-            echo 'tests=true' >> "$GITHUB_OUTPUT"
+            printf '%s\n' scripts=true tests=true container=true >> "$GITHUB_OUTPUT"
           else
             git diff --name-only --no-renames -z "$BASE" HEAD | node bin/ci-scope.mjs >> "$GITHUB_OUTPUT"
           fi
@@ -56,17 +58,20 @@ jobs:
 
   checks:
     name: Static checks
-    needs: environment
+    needs: [changes, environment]
     if: ${{ !inputs.acceptance_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/ci-environment
-      - name: Syntax, skill links and documentation links
-        run: bun run check
+      - name: Skill and documentation links
+        run: bun run check:skills && bun run check:docs
       - name: Development and deployment contracts
-        run: bun test ./tests/development ./tests/deploy
+        if: needs.changes.outputs.scripts == 'true'
+        run: |
+          bun bin/check-js-syntax.mjs
+          bun test ./tests/development ./tests/deploy
 
   ui:
     name: Build shared UI once
@@ -155,7 +160,7 @@ jobs:
   container:
     name: Container image smoke test
     needs: [changes, environment]
-    if: ${{ needs.changes.outputs.tests == 'true' && !inputs.acceptance_only }}
+    if: ${{ needs.changes.outputs.tests == 'true' && !inputs.acceptance_only && (github.event_name == 'push' || needs.changes.outputs.container == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -217,13 +222,11 @@ jobs:
         with:
           name: shared-ui-${{ github.sha }}
           path: runtime-ui/dist/
-      - run: bun run ui:package
       - name: Publish to two configured workspaces and verify links, annotations and collection
         env:
-          CHARTS_CORE_BIN: ${{ github.workspace }}/runtime-core/native/charts-design-core
-          CHARTS_TEST_REAL_CONTAINER: '1'
+          CHARTS_TEST_REAL_CONTAINER: ${{ (github.event_name == 'push' || needs.changes.outputs.container == 'true') && '1' || '0' }}
         run: |
-          docker pull busybox:1.37.0
+          if [ "$CHARTS_TEST_REAL_CONTAINER" = 1 ]; then docker pull busybox:1.37.0; fi
           bun run test:function
 
   deploy:

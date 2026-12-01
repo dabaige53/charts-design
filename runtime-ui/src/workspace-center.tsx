@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Button } from "./ui";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./components/ui/dialog";
 import { PreviewPage } from "./preview-page";
 import type { Config, Document, ToolCall } from "./types";
 
@@ -21,7 +21,7 @@ export function WorkspacePublish({ document, call, onOpenBrowser }: {
   const [target, setTarget] = useState("");
   const [preview, setPreview] = useState<Config | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [published, setPublished] = useState<Config | null>(null);
+  const [publishedUrl, setPublishedUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -42,7 +42,6 @@ export function WorkspacePublish({ document, call, onOpenBrowser }: {
     catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
     finally { setBusy(false); }
   };
-  const url = published && webUrl(published.viewUrl);
   return <div className="space-y-4">
     {error && <p role="alert" className="text-destructive">{error}</p>}
     <label className="flex flex-col gap-2">
@@ -53,34 +52,43 @@ export function WorkspacePublish({ document, call, onOpenBrowser }: {
         {targets.map((name) => <option key={name} value={name}>{name}</option>)}
       </select>
     </label>
-    <Button disabled={busy || !target} onClick={() => void run(async () => {
-      setPreview(null);
-      setPublished(null);
-      const result = await call("workspace_preview", { dashboardId: document.id, expectedRevision: document.revision });
-      setPreview(result);
-      setPreviewOpen(true);
-    })}>预览当前内容</Button>
-    {preview && <div className="flex flex-wrap items-center gap-2">
-      <Button variant="outline" onClick={() => setPreviewOpen(true)}>查看预览</Button>
-      <Button disabled={busy || !target} onClick={() => void run(async () => {
-        const result = await call("workspace_publish", {
-          dashboardId: document.id, expectedRevision: document.revision,
-          previewToken: preview.previewToken, targetWorkspace: target,
-        });
-        setPublished(result);
-        setPreview(null);
-        if (!webUrl(result.viewUrl)) throw Error("发布成功，但服务未返回有效的预览链接。");
-      })}>确认发布</Button>
-    </div>}
-    {url && <p>预览链接 <a className="break-all text-primary underline" href={url}
+    <Button disabled={busy || !target} onClick={() => {
+      if (preview) {
+        setPreviewOpen(true);
+        return;
+      }
+      void run(async () => {
+        setPublishedUrl(null);
+        setPreview(await call("workspace_preview", { dashboardId: document.id, expectedRevision: document.revision }));
+        setPreviewOpen(true);
+      });
+    }}>预览当前内容</Button>
+    {publishedUrl && <p>预览链接 <a className="break-all text-primary underline" href={publishedUrl}
       target="_blank" rel="noreferrer" onClick={onOpenBrowser ? (event) => {
         event.preventDefault();
-        void onOpenBrowser(url).catch(e => setError(String(e.message || e)));
-      } : undefined}>{url}</a></p>}
-    <Dialog open={previewOpen && !!preview} onOpenChange={setPreviewOpen}>
-      <DialogContent className="h-[92vh] max-w-[96vw] overflow-y-auto sm:max-w-[96vw]">
-        <DialogHeader><DialogTitle>发布预览</DialogTitle></DialogHeader>
-        {preview && <PreviewPage document={preview.document as Document} />}
+        void onOpenBrowser(publishedUrl).catch(e => setError(String(e.message || e)));
+      } : undefined}>{publishedUrl}</a></p>}
+    <Dialog open={previewOpen && !!preview} onOpenChange={(open) => { if (!busy) setPreviewOpen(open); }}>
+      <DialogContent aria-describedby={undefined} showCloseButton={!busy}
+        className="h-[92vh] max-w-[96vw] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-[96vw]">
+        <DialogHeader><DialogTitle className="font-medium tracking-normal normal-case">发布到 {target}</DialogTitle></DialogHeader>
+        <div className="overflow-y-auto">{preview && <PreviewPage document={preview.document as Document} />}</div>
+        <DialogFooter>
+          {preview && <Button disabled={busy || !target} onClick={() => void run(async () => {
+            try {
+              const result = await call("workspace_publish", {
+                dashboardId: document.id, expectedRevision: document.revision,
+                previewToken: preview.previewToken, targetWorkspace: target,
+              });
+              const url = webUrl(result.viewUrl);
+              if (!url) throw Error("发布成功，但服务未返回有效的预览链接。");
+              setPublishedUrl(url);
+            } finally {
+              setPreviewOpen(false);
+              setPreview(null);
+            }
+          })}>{busy ? "正在发布…" : "确认发布"}</Button>}
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   </div>;

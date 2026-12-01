@@ -21,8 +21,8 @@ npm 首次安装会下载并校验对应平台的 Rust 程序；已有同版本�
 1. **找到项目与数据。** 修改已有成果先用 `dashboard_get` 读取草稿。新成果在数据和声明已经明确时，可直接用 `dashboard_submit` 的 `createTitle + operations` 初始化；需要先看数据时，创建空容器后调用 `dataset_import`。
 2. **检查数据。** 导入回执包含字段、来源、实际指标 ID、修订号和 `nextCalls`。直接执行其中的 `dataset_preview`，无需先创建组件。样本保留空值与字段类型，明确标识完整行数、分页和读取范围。
 3. **选择呈现。** 用 `chart_recommend` 的数据形态、绑定要求与设计提示确定候选，再用 `chart_declarations` 批量获取所选图表/KPI 的结构与示例。推荐保留未知条件，自动生成的指标标记为待核实。
-4. **提交并核对。** 将相关来源、指标、组件、筛选、布局或报告 Markdown 一起交给 `dashboard_submit`。服务校验并保存同一修订；检查失败保留可修正的草稿。用 `dashboard_view` 一次核对受影响组件与来源，再打开 `dashboard_preview`。
-5. **按需要交付。** 在原项目编辑页选择「发布」，确认预览后发布到默认或指定工作区。各产品使用固定预览链接。
+4. **保存。** 用一次 `dashboard_submit` 提交相关改动。文案修改确认保存回执即可交付，指标或筛选改变时查看受影响结果。
+5. **按需交付。** 在原项目选择「发布」，在预览里确认工作区并发布，获取固定链接。也可以按需提供临时预览或导出文件。
 
 JSON 对象直接作为 MCP 参数，文件不是创作前提。完整示例和恢复规则见[原生创作](skills/executive-charts/references/mcp-authoring.md)与[共享交付](skills/executive-charts/references/mcp-delivery.md)。
 
@@ -70,7 +70,7 @@ charts-design-runtime --project-root /absolute/path/project export overview --fo
 - [文档目录](docs/README.md)：按产品、实现和运维查找说明。
 - [开发入口](AGENTS.md)：源码职责、变更边界与验证要求。
 
-源码开发执行 `bun run setup` 准备锁定依赖。日常修改后运行 `bun run test`，也可以在命令末尾指定一个 Bun 测试文件或 Rust 集成测试文件。需要预览时用 `bun run native:build` 和 `bun run ui:prepare` 准备运行时和网页。PR 和 `main` 的验证由 GitHub Actions 执行，见[开发检查](docs/operations/testing.md)。
+首次开发用 `bun run setup`。已知受影响的用例时用 `bun run test <测试文件>`。需要本地预览时，前端用 `bun run ui:prepare`，改过 Rust 再用 `bun run native:dev`。按需选用[快速开发命令](docs/operations/testing.md)。
 
 ## 开源协议
 

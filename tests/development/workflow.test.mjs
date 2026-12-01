@@ -5,7 +5,7 @@ afterEach(() => { for (const dir of temporaryDirectories.splice(0)) rmSync(dir, 
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { requiresTests } from '../../bin/ci-scope.mjs';
+import { checkScope } from '../../bin/ci-scope.mjs';
 import { isCurrent, recordBuild } from '../../runtime-ui/scripts/build-state.mjs';
 
 function fixture() {
@@ -20,14 +20,19 @@ function fixture() {
   return root;
 }
 
-// @wu-test type=behavior | scope=CI范围 | protects=维护文件触发原生构建或混合改动漏跑产品验证
-test('maintenance changes skip product jobs and mixed changes retain them', () => {
-  const maintenance = ['docs/operations/testing.md', 'README.md', 'skills/analytical-reports/SKILL.md',
-    'bin/setup-worktree-skills.mjs', 'bin/check-doc-links.js', 'tests/development/workflow.test.mjs'];
-  assert.equal(requiresTests(maintenance), false);
-  for (const file of ['runtime-ui/src/app.tsx', 'runtime-core/src/runtime/service.rs', 'skills/executive-charts/scripts/card.py',
-    'bin/install-native.mjs', '.github/workflows/dashboard-runtime.yml', 'new-config.json']) {
-    assert.equal(requiresTests([...maintenance, file]), true, file);
+// @wu-test type=behavior | scope=CI范围 | protects=文档误跑测试、混合改动漏跑产品检查、部署或采集改动漏跑容器
+test('selects jobs for documentation, scripts, product and container changes', () => {
+  const docs = ['docs/operations/testing.md', 'README.md', 'skills/analytical-reports/SKILL.md'];
+  const maintenance = ['bin/setup-worktree-skills.mjs', 'bin/check-doc-links.js', 'tests/development/workflow.test.mjs'];
+  assert.deepEqual(checkScope(docs), { scripts: false, tests: false, container: false });
+  assert.deepEqual(checkScope([...docs, ...maintenance]), { scripts: true, tests: false, container: false });
+  for (const file of ['runtime-ui/src/app.tsx', 'runtime-core/src/runtime/service.rs',
+    'skills/executive-charts/scripts/card.py', 'bin/install-native.mjs', 'new-config.json']) {
+    assert.deepEqual(checkScope([...docs, file]), { scripts: true, tests: true, container: false }, file);
+  }
+  for (const file of ['deploy/Dockerfile', '.github/workflows/dashboard-runtime.yml',
+    'runtime-core/src/runtime/publication_collector.rs', 'tests/integration/fixtures/publication-container.mjs']) {
+    assert.deepEqual(checkScope([...docs, file]), { scripts: true, tests: true, container: true }, file);
   }
 });
 

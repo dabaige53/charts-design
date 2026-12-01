@@ -1,7 +1,12 @@
 use super::*;
+use serde_json::json;
 use std::{
+    collections::VecDeque,
     net::{TcpListener, TcpStream},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     thread::JoinHandle,
 };
 
@@ -115,7 +120,6 @@ impl CosFixture {
             region: "test-region".into(),
             bucket: "private-bucket".into(),
             prefix: "shares/".into(),
-            credentials: Arc::new(Mutex::new(None)),
             connection: Some(Arc::new(CosConnection {
                 client: Client::builder()
                     .no_proxy()
@@ -304,68 +308,6 @@ fn cos_privacy_and_physical_deletion_fail_closed() {
     assert!(fixture.replies.lock().unwrap().is_empty());
 }
 
-// @wu-test type=boundary | scope=temporary storage credentials | protects=malformed or expired credentials cannot be cached and all supported expiry representations keep the safety margin
-#[test]
-fn temporary_credentials_validate_content_and_expiration_before_caching() {
-    let epoch = 1_800_000_000;
-    let credentials = json!({"code":0,"data":{"TmpSecretId":"temporary-id","TmpSecretKey":"temporary-key","Token":"temporary-token"}});
-    let (parsed, lifetime) =
-        parse_credentials(&serde_json::to_vec(&credentials).unwrap(), epoch).unwrap();
-    assert_eq!(parsed.id, "temporary-id");
-    assert_eq!(parsed.key, "temporary-key");
-    assert_eq!(parsed.token, "temporary-token");
-    assert_eq!(lifetime, Duration::from_secs(1200));
-    for (key, value) in [
-        ("ExpiredTime", json!(epoch + 300)),
-        ("expiredTime", json!((epoch + 300).to_string())),
-        (
-            "Expiration",
-            json!(chrono::DateTime::from_timestamp(epoch + 300, 0)
-                .unwrap()
-                .to_rfc3339()),
-        ),
-        ("expiration", json!(epoch + 300)),
-    ] {
-        let mut response = credentials.clone();
-        response["data"][key] = value;
-        assert_eq!(
-            parse_credentials(&serde_json::to_vec(&response).unwrap(), epoch)
-                .unwrap()
-                .1,
-            Duration::from_secs(240)
-        );
-    }
-    let mut expired = credentials.clone();
-    expired["data"]["ExpiredTime"] = json!(epoch + 60);
-    assert_eq!(
-        parse_credentials(&serde_json::to_vec(&expired).unwrap(), epoch)
-            .err()
-            .unwrap()
-            .code,
-        "CLOUD_CREDENTIAL_UNAVAILABLE"
-    );
-    for invalid in [
-        json!({"code":403}),
-        json!({"code":0,"data":{}}),
-        json!({"code":0,"data":{"TmpSecretId":"id","TmpSecretKey":"key","Token":""}}),
-    ] {
-        assert_eq!(
-            parse_credentials(&serde_json::to_vec(&invalid).unwrap(), epoch)
-                .err()
-                .unwrap()
-                .code,
-            "CLOUD_CREDENTIAL_UNAVAILABLE"
-        );
-    }
-    assert_eq!(
-        parse_credentials(b"invalid-json", epoch)
-            .err()
-            .unwrap()
-            .code,
-        "CLOUD_CREDENTIAL_UNAVAILABLE"
-    );
-}
-
 // @wu-test type=integration | scope=streamed private object files | protects=large query files keep bounded memory and failed checksum or byte-count validation cannot replace valid cached data
 #[test]
 fn streamed_files_commit_only_after_integrity_verification() {
@@ -437,19 +379,14 @@ fn cos_pages_preserve_version_ids_and_reject_stalled_or_escaped_markers() {
     assert!(delete_body(&[]).is_err());
 }
 
-// @wu-test type=unit | scope=COS signing and credential cache | protects=canonical escaping and HMAC primitives stay stable while credential caches remain isolated by configuration
+// @wu-test type=behavior | scope=COS signing | protects=mis-encoded object keys or invalid signatures break private storage access
 #[test]
-fn signing_primitives_and_shared_credentials_are_stable() {
+fn signing_primitives_are_stable() {
     assert_eq!(
         sha1_hmac(&[0x0b; 20], "Hi There"),
         "b617318655057264e28bc0b6fb378c8ef146be00"
     );
     assert_eq!(encode("中文 /%+"), "%E4%B8%AD%E6%96%87%20%2F%25%2B");
-    let first = credential_cache("test-identity-one".into()).unwrap();
-    let same = credential_cache("test-identity-one".into()).unwrap();
-    let other = credential_cache("test-identity-two".into()).unwrap();
-    assert!(Arc::ptr_eq(&first, &same));
-    assert!(!Arc::ptr_eq(&first, &other));
     assert!(checked_prefix("../outside/").is_err());
     assert!(checked_prefix("a\\..\\outside").is_err());
     assert!(checked_prefix("path\ninvalid").is_err());

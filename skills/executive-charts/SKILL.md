@@ -1,7 +1,6 @@
 ---
 name: executive-charts
-description: 使用 Charts Design MCP 或 CLI 创建、修改、刷新和迁移经营看板、KPI 记分卡及交互式图表。叙述性分析报告使用 analytical-reports。
-argument-hint: "<best|read|write|deliver|migrate> [任务或文件]"
+description: 使用 Charts Design MCP 或 CLI 创建、修改、刷新、迁移和发布经营看板、KPI 记分卡及交互式图表。
 ---
 
 # Executive Charts
@@ -43,7 +42,7 @@ python3 scripts/card.py mc02 --info
 python3 scripts/card.py --list
 ```
 
-`--info` 同时给出用途、所需数据、字段和可绑定目标。名称片段只在唯一匹配时返回组件。把操作中的演示值、来源、数据集和指标 ID 换成项目实际值，再加入 `dashboard_submit.operations`。需要联动时检查 `filterBinding`；`mc07/08/09/10/15` 只支持快照。
+`--info` 同时给出用途、所需数据、字段和可绑定目标。名称片段只在唯一匹配时返回组件。把操作中的演示值、来源、数据集和指标 ID 换成项目实际值，再加入 `dashboard_submit.operations`。需要联动时检查 `filterBinding`。`mc07`、`mc08`、`mc09`、`mc10` 和 `mc15` 只支持快照。
 
 ## 按问题选图表
 
@@ -67,46 +66,22 @@ python3 scripts/card.py --list
 1. **定义指标。** 声明来源、行粒度、统计期间、聚合方式、单位与精度。比率保留分子和分母。用 `put_source`、`put_dataset` 或 `put_dataset_ref`、`put_metric` 建立可追溯的引用。
 2. **选图选卡。** 新增图表或 KPI 时，用 `chart_recommend` 传业务问题和数据形态；需随筛选重算时传 `requiresFilterBinding: true`。对选定 code 调用 `chart_declarations`，核对所需字段和绑定能力。迁移时按原图查声明，保留系列、单位及交互。仅在预设确有能力缺口时使用工具支持的自定义组件。
 3. **写入看板。** 在 `dashboard_submit.operations` 中用 `put_component` 写卡、图、表，用 `set_filters` 指定筛选字段及受影响组件，用 `set_layout` 写各屏布局。这些是提交操作。组件和筛选采用整体替换，更新时带齐已有绑定、详情和未改的筛选条件。
-4. **核对保存结果。** 从成功回执取修订。用 `dashboard_view` 对受影响组件传 `responseMode: "patch"` 和 `includeEvidence: true`，对照数据复算主值与比较值。筛选改动要核对选择和清除后的结果，以及哪些组件应保持原值。若返回 `DOCTOR_FAILED`，按返回修订修正草稿并重新提交。
 
 ## 交付
 
-在原项目用 `dashboard_preview` 预览已保存版本。需要产品固定预览链接时，使用 `workspace_preview` 和 `workspace_publish` 发布到配置的本机或云端工作区。后续调整回到原项目并重新发布。用户要求 HTML 时，用 `dashboard_export` 指定已核对的修订和筛选状态，直接交付返回的文件或下载链接。**禁止手改导出 HTML、CSS、JS 或另套页面。**
+按[共享交付](references/mcp-delivery.md)选择保存回执、结果核对、临时预览、导出或工作区固定链接。修改导出成果时回到原项目保存并重新导出。
 
 ## MCP 工具速查
 
-当前连接用 `tools/list` 查可调用工具及参数，用 `charts://contract` 查提交操作和字段。下表覆盖本地 MCP 向 Agent 提供的创作工具。
-
-| 环节 | 工具 | 何时使用 |
-| --- | --- | --- |
-| 查找 | `dashboard_list` | 列出当前项目的看板和报告，取得 ID。 |
-| 读取 | `dashboard_get` | 读可编辑草稿、修订、组件和数据引用，作为修改起点。 |
-| 创建 | `dashboard_create` | 建空看板，或导入已检查的完整 v2 声明。 |
-| 保存 | `dashboard_submit` | 一次应用相关操作、检查组件并保存一个版本。 |
-| 导入 | `dataset_import` | 用 JSON 行或 CSV 文本替换目标数据集，两种输入择一。 |
-| 查样本 | `dataset_preview` | 查字段、原始样本和总行数；读取范围独立于页面筛选。 |
-| 分区 | `dataset_repartition` | 已确认需调整私有 COS 数据分区时生成候选版本；检查后显式绑定。 |
-| 选型 | `chart_recommend` | 按业务问题、数据形态和联动要求返回候选、适用条件及限制。 |
-| 查声明 | `chart_declarations` | 查图表和卡型的字段、可绑定项及示例，支持按 code 批查。 |
-| 统计图 | `statistical_render` | 把已声明的统计组件从原始观测渲染为 SVG 或 PNG，取得来源信息。 |
-| 算结果 | `dashboard_view` | 按指定筛选计算图表汇总和表格分页；临时筛选仅用于此次读取。 |
-| 查明细 | `component_data` | 查绑定组件筛选后的底层记录，支持搜索、排序和分页。 |
-| 查选项 | `dashboard_filter_options` | 搜索或分页读取某个筛选器的候选值。 |
-| 读批注 | `dashboard_annotations` | 查原始批注及其指向的组件或选区。 |
-| 改批注 | `dashboard_annotations_update` | 按稳定 ID 追加；编辑或删除时提交原列表和替换列表。 |
-| 预览 | `dashboard_preview` | 打开最近一次成功保存的看板，获取预览入口。 |
-| 导出配置或网页 | `dashboard_export` | 导出指定修订的 JSON 配置或当前阅读状态的 HTML 快照。 |
-| 导出数据 | `dataset_export` | 按筛选、列和排序导出全部匹配行的 CSV。 |
-| 导出站点 | `dashboard_export_site` | 打包独立静态站点 ZIP，包含使用的数据分片。 |
-| 发布前预览 | `workspace_preview` | 验证当前草稿，取得确认令牌。 |
-| 发布到工作区 | `workspace_publish` | 提交确认令牌，默认使用项目配置的工作区，返回固定预览链接。 |
-| 查已发布看板 | `workspace_catalog` | 按工作区与产品浏览。 |
+已有工具可直接调用。需要查当前连接的工具时用 `tools/list`，需要提交操作和字段时查 `charts://contract`。
 
 ## Save structure diagrams
 
 组件详情中的结构图标注字段、系列与指标的对应关系。随 `put_component` 保存；几何、字段绑定或系列含义变化时同步更新。[结构图字段](references/mcp-authoring.md#组件结构图)
 
 ## 专项命令
+
+在命令后附上任务说明或文件路径。
 
 | 命令 | 进一步查阅 |
 | --- | --- |

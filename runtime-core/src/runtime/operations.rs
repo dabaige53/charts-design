@@ -1,6 +1,5 @@
 //! Deployment operations use the same native storage and validation code.
 use super::{
-    assets,
     cloud::{self, CloudAssets},
     error::{require, Error, Result},
     object_storage::Storage,
@@ -22,10 +21,7 @@ use std::{
 pub fn cleanup() -> Result<Value> {
     let storage = Storage::publication()?;
     let mut result = shares::cleanup_due(&storage, None)?;
-    if cloud::cloud_enabled()?
-        || (std::env::var("CHARTS_STORAGE_BACKEND").as_deref() != Ok("cloudflare")
-            && std::env::var("CLOUDBASE_API_KEY").is_ok_and(|value| !value.is_empty()))
-    {
+    if cloud::cloud_enabled()? {
         let assets = shares::cleanup_asset_jobs()?;
         result["removed"] = json!(
             result["removed"].as_u64().unwrap_or(0) + assets["removed"].as_u64().unwrap_or(0)
@@ -134,124 +130,6 @@ pub fn cleanup_server() -> Result<()> {
             .await
             .map_err(Error::from)
     })
-}
-#[cfg(any(feature = "postgres-storage", test))]
-pub fn adapt_migration(source: &str, role: &str) -> Result<String> {
-    let valid = role.len() <= 63
-        && !role.is_empty()
-        && role
-            .bytes()
-            .enumerate()
-            .all(|(i, b)| b == b'_' || b.is_ascii_lowercase() || (i > 0 && b.is_ascii_digit()));
-    require(
-        valid
-            && !['\0'].iter().any(|c| role.contains(*c))
-            && !["public", "anon", "authenticated", "service_role"].contains(&role),
-        "CHARTS_NEON_RUNTIME_ROLE must name a separate PostgreSQL login role",
-        "INVALID_CONFIG",
-    )?;
-    let source = source.replace(
-        "auth.role() IS DISTINCT FROM 'service_role'",
-        &format!("session_user IS DISTINCT FROM '{role}'"),
-    );
-    let removed = regex::Regex::new(r",\s*anon,\s*authenticated")
-        .unwrap()
-        .replace_all(&source, "");
-    Ok(regex::Regex::new(r"\bservice_role\b")
-        .unwrap()
-        .replace_all(&removed, role)
-        .into_owned())
-}
-#[cfg(feature = "postgres-storage")]
-pub fn migrate_neon() -> Result<Value> {
-    let role = std::env::var("CHARTS_NEON_RUNTIME_ROLE")
-        .map_err(|_| Error::new("INVALID_CONFIG", "Set CHARTS_NEON_RUNTIME_ROLE"))?;
-    adapt_migration("", &role)?;
-    let dsn = std::env::var("DATABASE_URL").map_err(|_| {
-        Error::new(
-            "INVALID_CONFIG",
-            "Set DATABASE_URL to the migration owner connection",
-        )
-    })?;
-    let config: postgres::Config = dsn
-        .parse()
-        .map_err(|_| Error::new("INVALID_CONFIG", "Invalid migration connection"))?;
-    let tls = postgres_native_tls::MakeTlsConnector::new(
-        native_tls::TlsConnector::new()
-            .map_err(|_| Error::new("TLS_FAILED", "Cannot configure TLS"))?,
-    );
-    let mut client = config.connect(tls).map_err(|_| {
-        Error::new(
-            "DATABASE_UNAVAILABLE",
-            "Cannot connect to migration database",
-        )
-    })?;
-    let mut tx = client
-        .transaction()
-        .map_err(|_| Error::new("MIGRATION_FAILED", "Cannot begin migration"))?;
-    let failed = |_: postgres::Error| {
-        Error::new(
-            "MIGRATION_FAILED",
-            "Database migration failed; transaction rolled back",
-        )
-    };
-    tx.batch_execute("SELECT pg_advisory_xact_lock(hashtextextended('charts:neon:migrations', 0))")
-        .map_err(failed)?;
-    let info=tx.query_opt("SELECT rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,pg_has_role($1,current_user,'MEMBER'),current_user=$1 FROM pg_roles WHERE rolname=$1",&[&role]).map_err(failed)?;
-    require(
-        info.is_some_and(|row| row.get::<_, bool>(0) && (1..6).all(|i| !row.get::<_, bool>(i))),
-        "Runtime role must be an existing unprivileged login, separate from the migration owner",
-        "INVALID_CONFIG",
-    )?;
-    tx.batch_execute("CREATE SCHEMA IF NOT EXISTS charts; REVOKE ALL ON SCHEMA charts FROM PUBLIC; CREATE TABLE IF NOT EXISTS charts.neon_migrations(name text PRIMARY KEY,digest text NOT NULL,runtime_role text NOT NULL); REVOKE ALL ON charts.neon_migrations FROM PUBLIC").map_err(failed)?;
-    let applied: BTreeMap<String, (String, String)> = tx
-        .query(
-            "SELECT name,digest,runtime_role FROM charts.neon_migrations",
-            &[],
-        )
-        .map_err(failed)?
-        .into_iter()
-        .map(|row| (row.get(0), (row.get(1), row.get(2))))
-        .collect();
-    let mut files: BTreeMap<String, String> = BTreeMap::new();
-    for entry in fs::read_dir(assets::package_root().join("cloudbase/migrations"))? {
-        let path = entry?.path();
-        if path.extension().is_some_and(|v| v == "sql") {
-            files.insert(
-                path.file_name().unwrap().to_string_lossy().into_owned(),
-                fs::read_to_string(path)?,
-            );
-        }
-    }
-    require(
-        !files.is_empty() && applied.keys().all(|name| files.contains_key(name)),
-        "Migration files do not match applied history",
-        "MIGRATION_CONFLICT",
-    )?;
-    let mut count = 0;
-    for (name, source) in files {
-        let digest = hex::encode(Sha256::digest(source.as_bytes()));
-        if let Some(previous) = applied.get(&name) {
-            require(
-                previous == &(digest, role.clone()),
-                format!("Migration or runtime role changed: {name}"),
-                "MIGRATION_CONFLICT",
-            )?;
-            continue;
-        }
-        tx.batch_execute(&adapt_migration(&source, &role)?)
-            .map_err(failed)?;
-        tx.execute(
-            "INSERT INTO charts.neon_migrations VALUES($1,$2,$3)",
-            &[&name, &digest, &role],
-        )
-        .map_err(failed)?;
-        count += 1;
-    }
-    tx.batch_execute("REVOKE ALL ON ALL FUNCTIONS IN SCHEMA charts FROM PUBLIC")
-        .map_err(failed)?;
-    tx.commit().map_err(failed)?;
-    Ok(json!({"ok":true,"applied":count,"runtimeRole":role}))
 }
 fn migration_identity(snapshot: &Value) -> Result<String> {
     let mut documents = snapshot["documents"]
@@ -446,7 +324,6 @@ pub fn run(args: &[String]) -> Option<Result<()>> {
         "cleanup",
         "cleanup-server",
         "healthcheck",
-        "migrate-neon",
         "migrate-cos",
     ]
     .contains(&name)
@@ -494,24 +371,6 @@ pub fn run(args: &[String]) -> Option<Result<()>> {
                         .map_err(|_| Error::new("INVALID_ARGUMENT", "Invalid wait duration"))?
                 };
                 healthcheck(wait)?
-            }
-            "migrate-neon" => {
-                require(
-                    args.len() == 1,
-                    "migrate-neon takes configuration from environment",
-                    "INVALID_ARGUMENT",
-                )?;
-                #[cfg(feature = "postgres-storage")]
-                {
-                    migrate_neon()?
-                }
-                #[cfg(not(feature = "postgres-storage"))]
-                {
-                    return Err(Error::new(
-                        "INVALID_CONFIG",
-                        "This build does not include PostgreSQL storage support",
-                    ));
-                }
             }
             _ => {
                 let mut project = None;
