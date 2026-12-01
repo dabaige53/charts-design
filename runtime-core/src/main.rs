@@ -5,17 +5,8 @@ use charts_design_core::{export_parquet_with_options, inspect_parquet, ExportOpt
 const USAGE: &str =
     "Usage: charts-design-core export-parquet --database PATH --version SHA256 --output DIRECTORY [--single-file | [--partition-field FIELD] [--include-options]]\n       charts-design-core inspect-parquet --input FILE";
 
-fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = env::args_os().skip(1);
-    let command = args.next().ok_or(USAGE)?;
-    if command == "--version" {
-        println!("charts-design-core {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
-    }
-    if command == "--help" || command == "-h" {
-        println!("{USAGE}");
-        return Ok(());
-    }
+fn run_parquet(command: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = env::args_os().skip(2);
     if command == "inspect-parquet" {
         if args.next().as_deref() != Some(std::ffi::OsStr::new("--input")) {
             return Err(USAGE.into());
@@ -26,9 +17,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         println!("{}", serde_json::to_string(&inspect_parquet(&input)?)?);
         return Ok(());
-    }
-    if command != "export-parquet" {
-        return Err(USAGE.into());
     }
     let (mut database, mut version, mut output) = (None, None, None);
     let mut partition_field = None;
@@ -94,13 +82,11 @@ fn main() -> ExitCode {
     let result: Result<(), Box<dyn std::error::Error>> =
         if let Some(result) = charts_design_core::runtime::operations::run(&args) {
             result.map_err(Into::into)
-        } else if args
-            .first()
-            .is_some_and(|s| matches!(s.as_str(), "export-parquet" | "inspect-parquet"))
-        {
-            run()
         } else {
-            charts_design_core::runtime::cli::run(&args).map_err(Into::into)
+            match args.first().map(String::as_str) {
+                Some(command @ ("export-parquet" | "inspect-parquet")) => run_parquet(command),
+                _ => charts_design_core::runtime::cli::run(&args).map_err(Into::into),
+            }
         };
     match result {
         Ok(()) => ExitCode::SUCCESS,
