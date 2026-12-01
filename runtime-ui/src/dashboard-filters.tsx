@@ -182,6 +182,9 @@ export function FilterBar({
         ? [{ id: JSON.stringify([f.id, -1]), label: `${f.label}：${f.values.join(" — ")}` }]
         : [],
   );
+  const renderFilter = (filter: Filter) => (
+    <FilterControl key={filter.id} filter={filter} document={doc} call={call} onChange={onChange} />
+  );
   return (
     <section
       aria-label="看板筛选"
@@ -189,9 +192,7 @@ export function FilterBar({
     >
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-1">
-          {primary.map((f) => (
-            <FilterControl key={f.id} filter={f} document={doc} call={call} onChange={onChange} />
-          ))}
+          {primary.map(renderFilter)}
           {!!advanced.length && (
             <Button
               variant={expanded ? "secondary" : "outline"}
@@ -216,9 +217,7 @@ export function FilterBar({
         <div className="filter-advanced-row" data-expanded={expanded} inert={!expanded}>
           <div className="min-h-0 overflow-hidden">
             <div id={advancedId} aria-label="更多筛选条件" className="flex flex-wrap items-center gap-2">
-              {advanced.map((f) => (
-                <FilterControl key={f.id} filter={f} document={doc} call={call} onChange={onChange} />
-              ))}
+              {advanced.map(renderFilter)}
             </div>
           </div>
         </div>
