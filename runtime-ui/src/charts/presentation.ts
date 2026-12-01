@@ -1,4 +1,5 @@
 import type { Config } from "../types";
+import type { ChartDefinition } from "./types";
 
 type OptionPresentation = {
   axisLabels: Config;
@@ -128,4 +129,34 @@ export function applyPresetPresentation(
       return `${heading ? `<div class="font-bold text-primary-strong mb-1">${heading}</div>` : ""}${items.map((item: any, index: any) => `<div class="flex items-center justify-between gap-4 py-0.5"><span class="text-ink-muted">${tooltipLabels[index] || seriesLabels[index] || item.seriesName || "数值"}:</span><span class="font-mono font-bold text-primary">${item.value}${units[index] || units[0] || ""}</span></div>`).join("")}`;
     };
   return option;
+}
+
+type TablePresentation = {
+  axisLabels: Config;
+  seriesLabels: string[];
+  tooltipLabels: string[];
+  units: string[];
+};
+
+export function applyPresetTablePresentation(
+  table: ReturnType<ChartDefinition["tableDataExtractor"]>,
+  presentation: Config,
+  { axisLabels, seriesLabels, tooltipLabels, units }: TablePresentation,
+) {
+  const configuredHeaders = presentation.tableHeaders || [
+    axisLabels.y || axisLabels.x,
+    ...(tooltipLabels.length ? tooltipLabels : seriesLabels),
+  ];
+  table.headers = table.headers.map(
+    (header: any, index: any) => configuredHeaders[index] || header,
+  );
+  table.rows = table.rows.map((row: any) =>
+    row.map((value: any, index: any) => {
+      if (!units[index - 1] || index === 0 || typeof value !== "string")
+        return value;
+      const numeric = value.match(/[+-]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)/);
+      return numeric ? `${numeric[0]} ${units[index - 1]}`.trim() : value;
+    }),
+  );
+  return table;
 }

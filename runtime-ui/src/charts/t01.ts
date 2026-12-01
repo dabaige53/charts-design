@@ -1,6 +1,6 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
 import * as echarts from "echarts";
-import { applyPresetPresentation } from "./presentation";
+import { applyPresetPresentation, applyPresetTablePresentation } from "./presentation";
 import type { ChartDefinition } from "./types";
 import type { Config } from "../types";
 const definition: ChartDefinition = {
@@ -81,22 +81,9 @@ const definition: ChartDefinition = {
           : `${d.rpk[i] >= d.rpk[i - 1] ? "+" : ""}${d.rpk[i] - d.rpk[i - 1]} 亿`,
       ]),
     };
-    const configuredHeaders = presentation.tableHeaders || [
-      axisLabels.y || axisLabels.x,
-      ...(tooltipLabels.length ? tooltipLabels : seriesLabels),
-    ];
-    table.headers = table.headers.map(
-      (header: any, index: any) => configuredHeaders[index] || header,
-    );
-    table.rows = table.rows.map((row: any) =>
-      row.map((value: any, index: any) => {
-        if (!units[index - 1] || index === 0 || typeof value !== "string")
-          return value;
-        const numeric = value.match(/[+-]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)/);
-        return numeric ? `${numeric[0]} ${units[index - 1]}`.trim() : value;
-      }),
-    );
-    return table;
+    return applyPresetTablePresentation(table, presentation, {
+      axisLabels, seriesLabels, tooltipLabels, units,
+    });
   },
 };
 export default definition;
