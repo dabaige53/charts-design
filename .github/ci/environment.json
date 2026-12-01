@@ -1,5 +1,4 @@
 {
   "revision": 1,
-  "node": "24",
-  "cargoLlvmCov": "0.6.21"
+  "node": "24"
 }

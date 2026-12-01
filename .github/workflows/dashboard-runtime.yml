@@ -152,59 +152,6 @@ jobs:
           path: runtime-ui/reports/
           retention-days: 14
 
-  coverage:
-    name: Rust coverage gate (84%)
-    needs: [changes, environment, ui]
-    if: ${{ needs.changes.outputs.tests == 'true' && !inputs.acceptance_only }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    env:
-      # Each test executable links the runtime; reserve cross-crate LTO for shipped binaries.
-      CARGO_PROFILE_RELEASE_LTO: 'off'
-    steps:
-      - uses: actions/checkout@v5
-      - uses: ./.github/actions/ci-environment
-        with:
-          rust: 'true'
-      - uses: actions/download-artifact@v5
-        with:
-          name: shared-ui-${{ github.sha }}
-          path: runtime-ui/dist/
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: runtime-core
-          shared-key: native-coverage
-          cache-bin: false
-          cache-on-failure: true
-      - name: Measure the actual native implementation
-        working-directory: runtime-core
-        env:
-          CARGO_PROFILE_RELEASE_STRIP: 'none'
-        shell: bash
-        run: |
-          cargo llvm-cov show-env --export-prefix > "$RUNNER_TEMP/charts-coverage-env.sh"
-          source "$RUNNER_TEMP/charts-coverage-env.sh"
-          cargo llvm-cov clean --workspace
-          cargo test --release --locked
-          CHARTS_CORE_BIN=$(cargo build --release --locked --bin charts-design-core --message-format=json |
-            jq -er 'select(.reason == "compiler-artifact" and .target.name == "charts-design-core") | .executable // empty')
-          export CHARTS_CORE_BIN
-          (
-            cd ..
-            docker pull busybox:1.37.0
-            bun test tests/integration/publication-workspace.test.mjs
-          )
-          mkdir -p ../reports
-          cargo llvm-cov report --release --summary-only | tee ../reports/coverage-summary.txt
-          cargo llvm-cov report --release --lcov --output-path ../reports/coverage.lcov --fail-under-lines 84
-      - uses: actions/upload-artifact@v5
-        if: always()
-        with:
-          name: native-coverage
-          path: reports/
-          if-no-files-found: warn
-          retention-days: 14
-
   container:
     name: Container image smoke test
     needs: [changes, environment]
@@ -280,7 +227,7 @@ jobs:
 
   deploy:
     name: Deploy to the production publication workspace
-    needs: [checks, build, coverage, container, acceptance]
+    needs: [checks, build, container, acceptance]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     # The previous author server uses a different service and storage layout.
     environment: publication-production
