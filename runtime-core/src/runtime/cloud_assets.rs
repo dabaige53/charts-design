@@ -50,7 +50,7 @@ impl CloudAssets {
     pub fn delete_prefix(&self, prefix: &str) -> Result<()> {
         self.storage()?.delete_prefix(prefix)
     }
-    pub fn read_file(&self, object: &Value, name: &str) -> Result<Vec<u8>> {
+    fn registered_file<'a>(object: &'a Value, name: &str) -> Result<(&'a str, u64, &'a str)> {
         let entry = object["descriptor"]["files"]
             .get(name)
             .ok_or_else(|| Error::new("NOT_FOUND", "Object file is not registered"))?;
@@ -60,34 +60,29 @@ impl CloudAssets {
         let bytes = entry["bytes"]
             .as_u64()
             .ok_or_else(|| Error::new("DATA_CONFLICT", "Object byte count is missing"))?;
+        Ok((prefix, bytes, entry["sha256"].as_str().unwrap_or("")))
+    }
+    pub fn read_file(&self, object: &Value, name: &str) -> Result<Vec<u8>> {
+        let (prefix, bytes, sha256) = Self::registered_file(object, name)?;
         let raw = self
             .storage()?
             .get_bounded(&format!("{prefix}{name}"), bytes)?
             .ok_or_else(|| Error::new("CLOUD_FILE_MISSING", "Cloud object is missing"))?;
         require(
-            raw.len() as u64 == bytes
-                && hex::encode(Sha256::digest(&raw)) == entry["sha256"].as_str().unwrap_or(""),
+            raw.len() as u64 == bytes && hex::encode(Sha256::digest(&raw)) == sha256,
             "Cloud object checksum mismatch",
             "CLOUD_FILE_CORRUPT",
         )?;
         Ok(raw)
     }
     pub fn download_file(&self, object: &Value, name: &str, target: &Path) -> Result<()> {
-        let entry = object["descriptor"]["files"]
-            .get(name)
-            .ok_or_else(|| Error::new("NOT_FOUND", "Object file is not registered"))?;
-        let prefix = object["prefix"]
-            .as_str()
-            .ok_or_else(|| Error::new("DATA_CONFLICT", "Object prefix is missing"))?;
-        let bytes = entry["bytes"]
-            .as_u64()
-            .ok_or_else(|| Error::new("DATA_CONFLICT", "Object byte count is missing"))?;
+        let (prefix, bytes, sha256) = Self::registered_file(object, name)?;
         require(
             self.storage()?.download_file(
                 &format!("{prefix}{name}"),
                 target,
                 Some(bytes),
-                entry["sha256"].as_str().unwrap_or(""),
+                sha256,
             )?,
             "Cloud object is missing",
             "CLOUD_FILE_MISSING",
@@ -361,3 +356,7 @@ pub fn restore_file(project: &str, relative: &str, target: &Path) -> Result<bool
     )?;
     Ok(true)
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/cloud_assets.rs"]
+mod tests;
