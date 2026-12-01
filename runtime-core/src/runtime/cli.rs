@@ -42,6 +42,9 @@ pub fn help() {
 
 Usage: charts-design-core [--project-root PATH] [--runtime-root PATH] [--sources FILE] COMMAND
 
+Publication workspace service:
+  publication-server --config FILE
+
 Authoring:
   init ID [--title TITLE] [--mode dashboard|report] [--demo]
   list | get ID | validate ID | history ID

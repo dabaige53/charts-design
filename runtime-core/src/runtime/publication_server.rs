@@ -1,0 +1,581 @@
+//! Dedicated publication service. Only the current package and reader document occupy a slot.
+use super::{
+    assets, cloud,
+    error::{require, Error, Result},
+    exports,
+    publication::{self, Bundle},
+    publication_collector::{self as collector, RunnerConfig},
+    serialization::utcnow,
+    service::{has_live, string, Service},
+};
+use axum::{
+    body::{to_bytes, Body},
+    extract::{Request, State},
+    http::{header, Method, StatusCode},
+    response::{IntoResponse, Response},
+    Json, Router,
+};
+use fs2::FileExt;
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::HashSet,
+    env,
+    fs::{self, File},
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use subtle::ConstantTimeEq;
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Settings {
+    root: PathBuf,
+    run_root: PathBuf,
+    service_uid: u32,
+    listen: SocketAddr,
+    public_url: String,
+    manager_token_env: String,
+    reader_token_env: Option<String>,
+    runner: Option<RunnerConfig>,
+}
+pub struct Workspace {
+    root: PathBuf,
+    run_root: PathBuf,
+    public_url: String,
+    manager: String,
+    reader: Option<String>,
+    runner: Option<RunnerConfig>,
+    collecting: Mutex<HashSet<String>>,
+    _lock: File,
+}
+fn invalid(msg: &str) -> Error {
+    Error::new("INVALID_CONFIG", msg)
+}
+fn not_found() -> Error {
+    Error::new("NOT_FOUND", "页面不存在或没有访问权限").with_status(404)
+}
+fn secret(key: &str) -> Result<String> {
+    let value = env::var(key).map_err(|_| invalid("工作区访问凭据未配置"))?;
+    require(
+        value.len() >= 24,
+        "工作区令牌至少需要 24 个字符",
+        "INVALID_CONFIG",
+    )?;
+    Ok(value)
+}
+fn private_root(path: &Path, uid: u32, marker: &str) -> Result<PathBuf> {
+    require(
+        path.is_absolute(),
+        "工作区目录必须是绝对路径",
+        "INVALID_CONFIG",
+    )?;
+    if !path.exists() {
+        exports::private_directory(path)?;
+    }
+    let path = path.canonicalize()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = fs::metadata(&path)?;
+        require(
+            meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0,
+            "工作区目录必须由配置的服务账户持有，权限为 0700",
+            "INVALID_CONFIG",
+        )?;
+    }
+    let sentinel = path.join(marker);
+    if !sentinel.is_file() {
+        require(
+            fs::read_dir(&path)?.next().is_none(),
+            "工作区初始化需要专用空目录",
+            "INVALID_CONFIG",
+        )?;
+        File::create_new(&sentinel)?;
+    }
+    Ok(path)
+}
+impl Workspace {
+    fn open(settings: Settings) -> Result<Self> {
+        super::local_shares::validate_service_url(&settings.public_url)?;
+        require(
+            !cloud::cloud_enabled()?,
+            "发布服务使用独立本机存储",
+            "INVALID_CONFIG",
+        )?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let proof = tempfile::tempfile()?;
+            require(
+                settings.service_uid != 0 && proof.metadata()?.uid() == settings.service_uid,
+                "请使用指定的非 root 发布服务账户启动",
+                "INVALID_CONFIG",
+            )?;
+        }
+        let root = super::server::absolute_path(&settings.root)?;
+        let run_root = super::server::absolute_path(&settings.run_root)?;
+        require(
+            !root.starts_with(&run_root)
+                && !run_root.starts_with(&root)
+                && !root
+                    .ancestors()
+                    .chain(run_root.ancestors())
+                    .any(|p| p.join("charts-project.json").exists()),
+            "正式区、运行区和原项目必须使用独立目录",
+            "INVALID_CONFIG",
+        )?;
+        let root = private_root(&root, settings.service_uid, publication::MARKER)?;
+        let run_root = private_root(&run_root, settings.service_uid, ".charts-publication-run")?;
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(root.join("service.lock"))?;
+        lock.try_lock_exclusive()
+            .map_err(|_| invalid("已有发布进程管理此目录"))?;
+        let manager = secret(&settings.manager_token_env)?;
+        let reader = settings
+            .reader_token_env
+            .as_deref()
+            .map(secret)
+            .transpose()?;
+        require(
+            reader.as_ref() != Some(&manager),
+            "读者和管理令牌必须分开配置",
+            "INVALID_CONFIG",
+        )?;
+        if let Some(runner) = &settings.runner {
+            require(
+                runner.environment.iter().all(|name| {
+                    name != &settings.manager_token_env
+                        && Some(name) != settings.reader_token_env.as_ref()
+                }),
+                "采集脚本不能接收工作区访问令牌",
+                "INVALID_CONFIG",
+            )?;
+            require(
+                super::server::absolute_path(&runner.run_root)? == run_root,
+                "采集运行目录必须匹配服务配置",
+                "INVALID_CONFIG",
+            )?;
+        }
+        let value = Self {
+            root,
+            run_root,
+            public_url: settings.public_url.trim_end_matches('/').into(),
+            manager,
+            reader,
+            runner: settings.runner,
+            collecting: Mutex::new(HashSet::new()),
+            _lock: lock,
+        };
+        value.db()?.execute_batch("CREATE TABLE IF NOT EXISTS current_boards(
+          id TEXT PRIMARY KEY,access_key TEXT NOT NULL,generation TEXT NOT NULL, product TEXT NOT NULL,title TEXT NOT NULL,
+          preview TEXT NOT NULL,updated TEXT NOT NULL,bundle BLOB NOT NULL,page BLOB NOT NULL, due INTEGER)")?;
+        value.logs()?.execute_batch("CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY,board TEXT NOT NULL,started TEXT NOT NULL,
+          duration_ms INTEGER NOT NULL,status TEXT NOT NULL,error TEXT);CREATE INDEX IF NOT EXISTS runs_board ON runs(board,id)")?;
+        for entry in fs::read_dir(&value.run_root)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir()
+                && entry.file_name().to_string_lossy().starts_with("validate-")
+            {
+                fs::remove_dir_all(entry.path())?;
+            }
+        }
+        Ok(value)
+    }
+    fn db(&self) -> Result<Connection> {
+        let db = Connection::open(self.root.join("current.sqlite3"))?;
+        db.busy_timeout(Duration::from_secs(15))?;
+        db.execute_batch("PRAGMA secure_delete=ON;PRAGMA synchronous=FULL")?;
+        Ok(db)
+    }
+    fn logs(&self) -> Result<Connection> {
+        let db = Connection::open(self.run_root.join("operations.sqlite3"))?;
+        db.busy_timeout(Duration::from_secs(15))?;
+        Ok(db)
+    }
+    fn role(&self, auth: &str) -> Result<bool> {
+        let token = auth.strip_prefix("Bearer ").unwrap_or("");
+        if self.manager.as_bytes().ct_eq(token.as_bytes()).into() {
+            return Ok(true);
+        }
+        if self
+            .reader
+            .as_ref()
+            .is_some_and(|s| bool::from(s.as_bytes().ct_eq(token.as_bytes())))
+        {
+            return Ok(false);
+        }
+        Err(Error::new("UNAUTHORIZED", "需要工作区访问权限").with_status(401))
+    }
+    fn view_url(&self, id: &str, key: &str) -> String {
+        format!("{}/view/{id}/{key}/", self.public_url)
+    }
+    fn list(&self, manager: bool) -> Result<Value> {
+        let db = self.db()?;
+        let mut stmt=db.prepare("SELECT id,access_key,product,title,preview,updated FROM current_boards ORDER BY product,title,id")?;
+        let mut rows = stmt.query([])?;
+        let mut dashboards = Vec::new();
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let preview: Value = serde_json::from_str(&row.get::<_, String>(4)?)?;
+            dashboards.push(json!({"dashboardId":id,"viewUrl":self.view_url(&id,&row.get::<_,String>(1)?),
+                "product":row.get::<_,String>(2)?,"title":row.get::<_,String>(3)?,"preview":preview,"updatedAt":row.get::<_,String>(5)?,"canManage":manager}));
+        }
+        Ok(json!({"dashboards":dashboards}))
+    }
+    fn current(&self, id: &str) -> Result<(Bundle, String)> {
+        let (bytes, generation): (Vec<u8>, String) = self
+            .db()?
+            .query_row(
+                "SELECT bundle,generation FROM current_boards WHERE id=?",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(not_found)?;
+        Ok((serde_json::from_slice(&bytes)?, generation))
+    }
+    fn publish(&self, id: &str, bundle: &Bundle, expected: Option<&str>) -> Result<Value> {
+        require(bundle.key()? == id, "看板身份不一致", "INVALID_ARGUMENT")?;
+        require(
+            !bundle.product.trim().is_empty() && bundle.product.chars().count() <= 240,
+            "产品名称无效",
+            "INVALID_ARGUMENT",
+        )?;
+        if let Some(spec) = &bundle.collector {
+            collector::validate(
+                &bundle.files,
+                spec,
+                self.runner
+                    .as_ref()
+                    .ok_or_else(|| invalid("目标工作区尚未配置采集环境"))?,
+            )?;
+        }
+        let doc = &bundle.document;
+        require(
+            !has_live(doc)
+                && doc["snapshot"]["datasets"].is_object()
+                && doc["manifest"]["components"].is_object()
+                && doc["snapshot"].get("datasetRefs").is_none()
+                && doc["snapshot"].get("componentDataRefs").is_none(),
+            "发布内容必须包含完整本地数据",
+            "INVALID_DOCUMENT",
+        )?;
+        assets::require_preview()?;
+        let candidate = tempfile::Builder::new()
+            .prefix("validate-")
+            .tempdir_in(&self.run_root)?;
+        let service = Service::new(candidate.path(), None, None)?;
+        let compact = service.store.compact(doc)?;
+        publication::check_dashboard(&service, &compact)?;
+        let page = publication::reader_document(&service, bundle, &compact)?;
+        let preview: Vec<_> = doc["manifest"]["components"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter_map(|v| v["title"].as_str())
+            .collect();
+        let updated = utcnow();
+        let due = bundle
+            .collector
+            .as_ref()
+            .and_then(|c| c.interval_seconds)
+            .map(next_due)
+            .transpose()?;
+        let packed = serde_json::to_vec(bundle)?;
+        require(
+            packed.len() <= publication::MAX_BODY,
+            "发布包超过 256 MiB",
+            "PAYLOAD_TOO_LARGE",
+        )?;
+        let page = serde_json::to_vec(&page)?;
+        let mut db = self.db()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(expected) = expected {
+            let current: Option<String> = tx
+                .query_row(
+                    "SELECT generation FROM current_boards WHERE id=?",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            require(
+                current.as_deref() == Some(expected),
+                "采集期间看板已更新，本次结果已丢弃",
+                "PUBLICATION_CHANGED",
+            )?;
+        }
+        let key:String=tx.query_row("INSERT INTO current_boards(id,access_key,generation,product,title,preview,updated,bundle,page,due)
+            VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET generation=excluded.generation,product=excluded.product,
+            title=excluded.title,preview=excluded.preview,updated=excluded.updated,bundle=excluded.bundle,page=excluded.page,due=excluded.due
+            RETURNING access_key",params![id,Uuid::new_v4().simple().to_string(),Uuid::new_v4().to_string(),bundle.product,
+            string(&doc["manifest"],"title")?,serde_json::to_string(&preview)?,updated,packed,page,due],|r|r.get(0))?;
+        tx.commit()?;
+        Ok(json!({"ok":true,"dashboardId":id,"viewUrl":self.view_url(id,&key),"updatedAt":updated}))
+    }
+    fn inspect(&self, id: &str) -> Result<Value> {
+        let (bundle, _) = self.current(id)?;
+        let db = self.logs()?;
+        let mut stmt=db.prepare("SELECT started,duration_ms,status,error FROM runs WHERE board=? ORDER BY id DESC LIMIT 100")?;
+        let logs = stmt
+            .query_map([id], |r| {
+                Ok(
+                    json!({"startedAt":r.get::<_,String>(0)?,"durationMs":r.get::<_,i64>(1)?,
+            "status":r.get::<_,String>(2)?,"error":r.get::<_,Option<String>>(3)?}),
+                )
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(
+            json!({"files":bundle.files,"collector":bundle.collector,"sources":bundle.document["manifest"]["sources"],"logs":logs}),
+        )
+    }
+    fn collect(&self, id: &str, scheduled: bool) -> Result<Value> {
+        {
+            let mut running = self
+                .collecting
+                .lock()
+                .map_err(|_| invalid("采集锁不可用"))?;
+            require(
+                running.insert(id.to_owned()),
+                "该看板正在采集",
+                "COLLECTOR_BUSY",
+            )?;
+        }
+        let start = Instant::now();
+        let at = utcnow();
+        let result = (|| {
+            let (mut bundle, generation) = self.current(id)?;
+            if scheduled {
+                let due:bool=self.db()?.query_row("SELECT EXISTS(SELECT 1 FROM current_boards WHERE id=? AND generation=? AND due<=?)",params![id,generation,chrono::Utc::now().timestamp()],|r|r.get(0))?;
+                if !due {
+                    return Ok(json!({"skipped":true}));
+                }
+            }
+            let spec = bundle
+                .collector
+                .as_ref()
+                .ok_or_else(|| Error::new("NO_COLLECTOR", "此看板未配置采集脚本"))?;
+            if let Some(interval) = spec.interval_seconds {
+                self.db()?.execute(
+                    "UPDATE current_boards SET due=? WHERE id=? AND generation=?",
+                    params![next_due(interval)?, id, generation],
+                )?;
+            }
+            let data = collector::collect(
+                &bundle.files,
+                spec,
+                self.runner
+                    .as_ref()
+                    .ok_or_else(|| invalid("缺少采集环境"))?,
+            )?;
+            replace_datasets(&mut bundle, data)?;
+            self.publish(id, &bundle, Some(&generation))
+        })();
+        self.collecting
+            .lock()
+            .map_err(|_| invalid("采集锁不可用"))?
+            .remove(id);
+        if result.as_ref().is_ok_and(|v| v["skipped"] == true) {
+            return result;
+        }
+        self.logs()?.execute(
+            "INSERT INTO runs(board,started,duration_ms,status,error) VALUES(?,?,?,?,?)",
+            params![
+                id,
+                at,
+                start.elapsed().as_millis() as i64,
+                if result.is_ok() { "success" } else { "failed" },
+                result.as_ref().err().map(|e| &e.code)
+            ],
+        )?;
+        result
+    }
+    fn due(&self) -> Result<Vec<String>> {
+        let db = self.db()?;
+        let mut stmt = db.prepare("SELECT id FROM current_boards WHERE due<=? ORDER BY due")?;
+        let rows = stmt
+            .query_map([chrono::Utc::now().timestamp()], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
+    }
+}
+fn next_due(interval: u64) -> Result<i64> {
+    i64::try_from(interval)
+        .ok()
+        .and_then(|s| chrono::Utc::now().timestamp().checked_add(s))
+        .ok_or_else(|| invalid("采集时间间隔无效"))
+}
+fn replace_datasets(bundle: &mut Bundle, data: Value) -> Result<()> {
+    let expected = bundle.document["manifest"]["datasets"]
+        .as_object()
+        .ok_or_else(|| invalid("缺少数据集声明"))?;
+    let values = data
+        .as_object()
+        .ok_or_else(|| Error::new("INVALID_DATASETS", "采集器必须返回数据集映射"))?;
+    require(
+        values.len() == expected.len() && values.keys().all(|k| expected.contains_key(k)),
+        "采集必须返回声明的全部数据集",
+        "INVALID_DATASETS",
+    )?;
+    bundle.document["snapshot"]["datasets"] = data;
+    bundle.document["snapshot"]["updatedAt"] = json!(utcnow());
+    Ok(())
+}
+fn bytes(body: Vec<u8>, mime: &str) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::REFERRER_POLICY, "no-referrer"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        body,
+    )
+        .into_response()
+}
+fn json_response(value: Value) -> Response {
+    ([(header::CACHE_CONTROL, "private, no-store")], Json(value)).into_response()
+}
+fn route(
+    ws: &Workspace,
+    method: Method,
+    path: &str,
+    role: Option<bool>,
+    body: &[u8],
+) -> Result<Response> {
+    let segments: Vec<_> = path.trim_matches('/').split('/').collect();
+    if let ["view", id, key, rest @ ..] = segments.as_slice() {
+        require(method == Method::GET, "需要 GET", "INVALID_REQUEST")?;
+        if rest.is_empty() && !path.ends_with('/') {
+            return Err(not_found());
+        }
+        // Read access is scoped to this dashboard. The service never maps URL paths to project files.
+        let db = ws.db()?;
+        let valid: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM current_boards WHERE id=? AND access_key=?)",
+            params![id, key],
+            |r| r.get(0),
+        )?;
+        if !valid {
+            return Err(not_found());
+        }
+        return match rest{
+            []=>Ok(bytes(format!("<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Charts Design</title>{}<link rel=\"stylesheet\" href=\"app.css\"><div id=\"root\"></div><script>window.__chartsBoot={{mode:'static'}}</script><script src=\"app.js\"></script></html>",assets::favicon_link()).into_bytes(),"text/html; charset=utf-8")),
+            ["document.json"]=>Ok(bytes(db.query_row("SELECT page FROM current_boards WHERE id=? AND access_key=?",params![id,key],|r|r.get(0))?,"application/json")),
+            [name] if assets::UI_RESOURCES.contains(name) => published_asset(name),
+            ["fonts",name] => published_asset(&format!("fonts/{name}")),
+            _=>Err(not_found()),
+        };
+    }
+    let manager = role.ok_or_else(not_found)?;
+    let answer = match (method, segments.as_slice()) {
+        (Method::GET, ["api", "boards"]) => ws.list(manager)?,
+        (_, _) if !manager => {
+            return Err(Error::new("FORBIDDEN", "需要工作区管理权限").with_status(403))
+        }
+        (Method::PUT, ["api", "boards", id]) => {
+            ws.publish(id, &serde_json::from_slice(body)?, None)?
+        }
+        (Method::GET, ["api", "boards", id, "management"]) => ws.inspect(id)?,
+        (Method::POST, ["api", "boards", id, "collect"]) => ws.collect(id, false)?,
+        _ => return Err(not_found()),
+    };
+    Ok(json_response(answer))
+}
+
+fn published_asset(name: &str) -> Result<Response> {
+    let build: Value = serde_json::from_slice(&fs::read(assets::dist().join("build.json"))?)?;
+    let (file, mime) = assets::web_asset(
+        build["webId"]
+            .as_str()
+            .or(build["id"].as_str())
+            .unwrap_or(""),
+        name,
+    )?;
+    Ok(bytes(fs::read(file)?, mime))
+}
+fn failure(e: Error) -> Response {
+    (
+        StatusCode::from_u16(e.status).unwrap_or(StatusCode::BAD_REQUEST),
+        Json(e.json()),
+    )
+        .into_response()
+}
+async fn handle(State(ws): State<Arc<Workspace>>, req: Request<Body>) -> Response {
+    let path = req.uri().path().to_owned();
+    let method = req.method().clone();
+    let role = if path.starts_with("/api/") {
+        match ws.role(
+            req.headers()
+                .get(header::AUTHORIZATION)
+                .and_then(|s| s.to_str().ok())
+                .unwrap_or(""),
+        ) {
+            Ok(manage) => Some(manage),
+            Err(e) => return failure(e),
+        }
+    } else {
+        None
+    };
+    let body = if method == Method::PUT && role == Some(true) {
+        match to_bytes(req.into_body(), publication::MAX_BODY).await {
+            Ok(b) => b,
+            Err(_) => {
+                return failure(Error::new("PAYLOAD_TOO_LARGE", "发布包超过限制").with_status(413))
+            }
+        }
+    } else {
+        Default::default()
+    };
+    match tokio::task::spawn_blocking(move || route(&ws, method, &path, role, &body)).await {
+        Ok(Ok(res)) => res,
+        Ok(Err(e)) => failure(e),
+        Err(_) => failure(Error::new("INTERNAL_ERROR", "工作区请求失败").with_status(500)),
+    }
+}
+pub fn serve(config: &Path) -> Result<()> {
+    let settings: Settings = serde_json::from_slice(&fs::read(config)?)?;
+    let listen = settings.listen;
+    let ws = Arc::new(Workspace::open(settings)?);
+    let runtime = tokio::runtime::Runtime::new()?;
+    runtime.block_on(async move {
+        let listener = tokio::net::TcpListener::bind(listen).await?;
+        eprintln!(
+            "Charts Design publication workspace listening on {}",
+            listener.local_addr()?
+        );
+        let scheduler = ws.clone();
+        tokio::spawn(async move {
+            loop {
+                let workspace = scheduler.clone();
+                let result = tokio::task::spawn_blocking(move || {
+                    for id in workspace.due()? {
+                        if let Err(e) = workspace.collect(&id, true) {
+                            eprintln!("scheduled collection: {}", e.code);
+                        }
+                    }
+                    Ok::<_, Error>(())
+                })
+                .await;
+                if !matches!(result, Ok(Ok(()))) {
+                    eprintln!("Publication scheduler unavailable");
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        });
+        axum::serve(listener, Router::new().fallback(handle).with_state(ws))
+            .await
+            .map_err(Error::from)
+    })
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/publication_server.rs"]
+mod tests;

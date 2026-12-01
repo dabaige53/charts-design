@@ -14,6 +14,8 @@ npx --package charts-design charts-design-runtime mcp --runtime-root /absolute/p
 
 npm 首次安装会下载并校验对应平台的 Rust 程序；已有同版本程序直接复用。npm 启动器使用 Node.js，运行 MCP 不需要 Python、Bun 或本地 Rust 工具链。直接使用已下载的二进制时，将命令名换为 `charts-design-core`。本地安装与更新见[安装说明](docs/operations/local-mcp-update.md)，服务器与分享配置见[自托管服务](docs/operations/self-hosted-server.md)。
 
+原项目制作的看板可以发布到指定工作区。每个工作区只保留当前内容，固定链接读取已发布的数据。配置和脚本示例见[发布工作区](docs/operations/publication-workspace.md)。
+
 ## 从数据到可交付成果
 
 1. **找到项目与数据。** 修改已有成果先用 `dashboard_get` 读取草稿。新成果在数据和声明已经明确时，可直接用 `dashboard_submit` 的 `createTitle + operations` 初始化；需要先看数据时，创建空容器后调用 `dataset_import`、`dataset_attach` 或 `query_execute`。

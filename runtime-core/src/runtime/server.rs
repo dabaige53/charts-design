@@ -870,6 +870,14 @@ impl RemoteServer {
         mut args: Value,
         principal: &Principal,
     ) -> Result<Value> {
+        if super::publication::TOOLS.contains(&name) {
+            require(principal.admin, "发布工作区需要作者身份", "FORBIDDEN")
+                .map_err(|e| e.with_status(403))?;
+            args.as_object_mut()
+                .ok_or_else(|| Error::new("INVALID_REQUEST", "Expected object"))?
+                .remove("projectRoot");
+            return self.service(project)?.call(name, &args);
+        }
         require(
             VIEW.contains(&name) || (principal.edit && EDIT.contains(&name)),
             "This link does not allow that operation",

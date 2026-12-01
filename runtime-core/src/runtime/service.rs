@@ -331,6 +331,9 @@ impl Service {
             "INVALID_ARGUMENT",
         )?;
         let start = Instant::now();
+        if super::publication::TOOLS.contains(&tool) {
+            return super::publication::call(self, tool, args);
+        }
         let mut result = self.call_raw(tool, args, pinned)?;
         if self.store.database.is_some() {
             if let Some(exported) = result.get("export").and_then(Value::as_object) {

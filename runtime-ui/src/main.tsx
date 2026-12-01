@@ -12,6 +12,9 @@ import { createToolQueue } from "../../runtime-ui/shared/request-queue.mjs";
 import { browserDownload, type Download } from "./host";
 import { WebAccess } from "./web-access";
 import { createCosTools } from "./cos-client";
+import { WorkspaceCatalog } from "./workspace-center";
+import { Button } from "./ui";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./components/ui/dialog";
 import type { AnnotationAccess, Config, Document, ToolCall } from "./types";
 declare const WEB_BUILD: boolean;
 const boot = window.__chartsBoot || { mode: "mcp" };
@@ -131,7 +134,10 @@ function Root() {
     [accessRequired, setAccessRequired] = useState(false),
     [attempt, setAttempt] = useState(0),
     [fullscreen, setFullscreen] = useState(false),
-    [hostFullscreen, setHostFullscreen] = useState(false);
+    [hostFullscreen, setHostFullscreen] = useState(false),
+    [emptyProject, setEmptyProject] = useState(false),
+    [contextReady, setContextReady] = useState(false),
+    [catalogOpen, setCatalogOpen] = useState(false);
   useEffect(() => {
     if (boot.mode === "snapshot" || boot.mode === "static") return;
     setError("");
@@ -139,6 +145,7 @@ function Root() {
     const receive = async (result: any, preloaded = false) => {
       try {
         context.accept(result);
+        if (live) setContextReady(true);
         const value = await resolveToolResult(
           result,
           (name: string, args: Config) => context.call(name, args),
@@ -200,7 +207,7 @@ function Root() {
             else await receive(await call(boot.readOnly ? "dashboard_preview" : "dashboard_get", { dashboardId: id }));
           }
           else if (live)
-            setError("尚无已保存的看板，请通过本项目 MCP 创建。");
+            setEmptyProject(true);
         })().catch((e) => {
           if (live) {
             if (e instanceof WebAuthError) setAccessRequired(true);
@@ -254,9 +261,20 @@ function Root() {
     );
   if (!doc)
     return (
-      <p role="status" className="p-8 text-muted-foreground">
-        正在等待本项目 MCP 的看板数据…
-      </p>
+      <div className="space-y-4 p-8">
+        <p role="status" className="text-muted-foreground">
+          {emptyProject ? "尚无看板，请通过本项目 MCP 创建。" : "正在等待本项目 MCP 的看板数据…"}
+        </p>
+        {!boot.readOnly && (emptyProject || contextReady) && <>
+          <Button onClick={() => setCatalogOpen(true)}>工作区目录</Button>
+          <Dialog open={catalogOpen} onOpenChange={setCatalogOpen}>
+            <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+              <DialogHeader><DialogTitle>工作区目录</DialogTitle></DialogHeader>
+              <WorkspaceCatalog call={call} onOpenBrowser={openBrowser} />
+            </DialogContent>
+          </Dialog>
+        </>}
+      </div>
     );
   const full = fullscreen
     ? () => {

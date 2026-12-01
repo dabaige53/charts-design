@@ -115,6 +115,10 @@ pub struct Store {
 }
 impl Store {
     pub fn new(root: &Path, project: Option<&Path>) -> Result<Self> {
+        super::publication::check_draft_path(root)?;
+        if let Some(project) = project {
+            super::publication::check_draft_path(project)?;
+        }
         let runtime_root = ensure_dir(root)?;
         let project_root = project.map(ensure_dir).transpose()?;
         if cloud::cloud_enabled()? {
@@ -484,7 +488,7 @@ impl Store {
         Ok(doc)
     }
     pub fn hydrate(&self, document: &Value) -> Result<Value> {
-        let mut doc = document.clone();
+        let doc = document;
         let refs = doc["snapshot"]["datasetRefs"]
             .as_object()
             .cloned()
@@ -503,6 +507,20 @@ impl Store {
             "Large local data cannot be embedded in a snapshot; use dataset_export for full CSV",
             "LOCAL_DATA_REQUIRED",
         )?;
+        let doc = self.embed_publication_rows(document)?;
+        model::validate(&doc)?;
+        Ok(doc)
+    }
+    pub fn embed_publication_rows(&self, document: &Value) -> Result<Value> {
+        let mut doc = document.clone();
+        let refs = doc["snapshot"]["datasetRefs"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let tables = doc["snapshot"]["componentDataRefs"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
         for (key, r) in refs {
             doc["snapshot"]["datasets"][key] = json!(self.data.all_rows(&r)?);
         }
@@ -524,7 +542,6 @@ impl Store {
             .as_object_mut()
             .unwrap()
             .remove("componentDataRefs");
-        model::validate(&doc)?;
         Ok(doc)
     }
     pub fn compatible(&self, doc: &Value) -> Result<Value> {

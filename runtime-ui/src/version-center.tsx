@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DashboardApp } from "./dashboard";
 import { createVersionReader } from "./cos-client";
 import { hasLiveData } from "./types";
+import { WorkspaceCatalog, WorkspacePublish } from "./workspace-center";
 
 export function VersionCenter({ open, onOpenChange, document, call, onRestore, onSaved, publicationApiBase, requestHeaders, browserWorkspaceUrl, onOpenBrowser, shareScope }: {
   open: boolean; onOpenChange: (open: boolean) => void; document: Document;
@@ -30,7 +31,7 @@ export function VersionCenter({ open, onOpenChange, document, call, onRestore, o
   const [deletePlan, setDeletePlan] = useState<Config | null>(null);
   const [deleteResult, setDeleteResult] = useState<Config | null>(null);
   const previewSequence = useRef(0);
-  const [tab, setTab] = useState<"versions" | "shares">("versions");
+  const [tab, setTab] = useState<"versions" | "shares" | "workspace" | "catalog">("versions");
   const [shares, setShares] = useState<Config[]>([]);
   const [selectedShareRevision, setSelectedShareRevision] = useState<number>();
   const [expiration, setExpiration] = useState("7d");
@@ -165,7 +166,11 @@ export function VersionCenter({ open, onOpenChange, document, call, onRestore, o
         <SheetDescription>保存编辑成果，选择一个版本分享，并查看该分享收到的批注。</SheetDescription>
       </SheetHeader>
       <div className="flex flex-col gap-5 px-4 pb-6">
-        <div className="flex gap-2" role="tablist" aria-label="版本与分享">
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label="版本与分享">
+          <Button role="tab" aria-selected={tab === "workspace"} variant={tab === "workspace" ? "default" : "outline"}
+            disabled={busy} onClick={() => setTab("workspace")}>发布到工作区</Button>
+          <Button role="tab" aria-selected={tab === "catalog"} variant={tab === "catalog" ? "default" : "outline"}
+            disabled={busy} onClick={() => setTab("catalog")}>工作区目录</Button>
           <Button role="tab" aria-selected={tab === "versions"} variant={tab === "versions" ? "default" : "outline"}
             onClick={() => setTab("versions")}>版本</Button>
           <Button role="tab" aria-selected={tab === "shares"} variant={tab === "shares" ? "default" : "outline"}
@@ -173,7 +178,7 @@ export function VersionCenter({ open, onOpenChange, document, call, onRestore, o
         </div>
         {error && <p role="alert" className="text-destructive">{error}</p>}
         {pendingAction && <p role="status">{pendingAction}</p>}
-        {newShare && <div className="rounded-lg border p-3">
+        {(tab === "versions" || tab === "shares") && <>{newShare && <div className="rounded-lg border p-3">
           <a className="break-all text-primary underline underline-offset-4" href={newShare.accessUrl || newShare.url}
             target="_blank" rel="noreferrer">{newShare.accessUrl || newShare.url}</a>
           <p className="mt-2">访问密钥：<strong>{newShare.accessKey}</strong></p>
@@ -292,7 +297,10 @@ export function VersionCenter({ open, onOpenChange, document, call, onRestore, o
               : window.open(browserWorkspaceUrl, "_blank", "noopener,noreferrer")}>
             <ExternalLink />在浏览器工作区查看分享反馈
           </Button>}
-        </>}
+        </>}</>}
+        {open && tab === "workspace" && <WorkspacePublish key={`${document.id}:${document.revision}`}
+          document={document} call={call} onOpenBrowser={onOpenBrowser} />}
+        {open && tab === "catalog" && <WorkspaceCatalog call={call} onOpenBrowser={onOpenBrowser} />}
       </div>
     </SheetContent>
   </Sheet>

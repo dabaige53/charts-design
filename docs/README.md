@@ -32,6 +32,8 @@
 
 ## 运行与交付
 
+- [发布工作区](operations/publication-workspace.md)：从原项目发布当前看板，独立采集数据并浏览跨工作区目录。
+
 - [本地安装与更新](operations/local-mcp-update.md)：原生程序、共享 UI、连接与构建标识。
 - [大响应与诊断](operations/mcp-transport-diagnostics.md)：完整资源、分块、过期响应与日志。
 - [静态部署包](operations/static-deployment.md)：完整资源、Parquet、JSON 分片、离线与权限边界。

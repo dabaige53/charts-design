@@ -527,8 +527,13 @@ fn invalid_initial_submission_is_correctable_without_cleanup() {
 #[test]
 fn declarations_and_examples_remain_executable() {
     let definitions = contract::tool_definitions(false, false);
-    assert_eq!(definitions.len(), 24);
-    for name in ["dashboard_submit", "dataset_import", "dataset_preview"] {
+    for name in [
+        "dashboard_submit",
+        "dataset_import",
+        "dataset_preview",
+        "workspace_catalog",
+        "workspace_publish",
+    ] {
         assert!(definitions.iter().any(|tool| tool["name"] == name));
     }
     let selected = discovery::declarations(&json!({"codes":["c01","t01","mc03"]})).unwrap();

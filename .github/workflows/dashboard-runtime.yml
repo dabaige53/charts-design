@@ -150,6 +150,13 @@ jobs:
         run: |
           mkdir -p reports
           bun test ./src --reporter=junit --reporter-outfile=reports/components.xml
+      - name: Verify publication in two workspaces and run the deployed collector
+        if: ${{ !inputs.acceptance_only }}
+        env:
+          CHARTS_CORE_BIN: ${{ github.workspace }}/runtime-core/target/release/charts-design-core
+        run: |
+          docker pull busybox:1.37.0
+          bun test tests/integration/publication-workspace.test.mjs
       - name: Native and browser calculation parity
         if: ${{ !inputs.acceptance_only }}
         env:
@@ -212,6 +219,8 @@ jobs:
           (
             cd ..
             bun test tests/integration/private-sharing.test.mjs
+            docker pull busybox:1.37.0
+            bun test tests/integration/publication-workspace.test.mjs
             bun run test:function --ci-server --samples 1 --output "$RUNNER_TEMP/charts-coverage-functional"
           )
           mkdir -p ../reports

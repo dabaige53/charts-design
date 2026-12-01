@@ -440,6 +440,7 @@ pub fn migrate_cos(
 pub fn run(args: &[String]) -> Option<Result<()>> {
     let name = args.first()?.as_str();
     if ![
+        "publication-server",
         "cleanup",
         "cleanup-server",
         "healthcheck",
@@ -452,6 +453,14 @@ pub fn run(args: &[String]) -> Option<Result<()>> {
     }
     Some((|| {
         let result = match name {
+            "publication-server" => {
+                require(
+                    args.len() == 3 && args[1] == "--config",
+                    "publication-server --config FILE",
+                    "INVALID_ARGUMENT",
+                )?;
+                return super::publication_server::serve(Path::new(&args[2]));
+            }
             "cleanup" => {
                 require(
                     args.len() == 1,
