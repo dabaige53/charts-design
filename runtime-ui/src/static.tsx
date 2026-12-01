@@ -5,6 +5,7 @@ import { DashboardGrid } from "./grid";
 import { ComponentView } from "./component-view";
 import { AnalyticalReportPage, ReportView } from "./report";
 import { Alert, AlertDescription } from "./components/ui/alert";
+import { readVersionTool } from "./cos-client";
 import type { Document, ToolCall } from "./types";
 
 export function SnapshotApp({ document: doc }: { document: Document }) {
@@ -101,22 +102,8 @@ export function StaticSite() {
           const { current, query } = await queryFor(args.dashboardId || doc.id);
           if (name === "runtime_info")
             return { dashboardRevision: current.revision };
-          if (name === "dashboard_view") return query.query(args);
-          if (name === "component_data") return query.query({ ...args, detail: true });
-          if (name === "dashboard_filter_options")
-            return query.query({ ...args, filters: [] });
-          if (name === "semantic_inspect") {
-            const component = current.manifest.components[args.componentId],
-              ids = component.binding
-                ? Object.values(component.binding.measures)
-                : component.measures || [];
-            return {
-              component,
-              metrics: Object.fromEntries(
-                ids.map((id: any) => [id, current.manifest.metrics[id]]),
-              ),
-            };
-          }
+          const read = readVersionTool(name, args, current, (params) => query.query(params));
+          if (read !== undefined) return read;
           if (name === "dataset_export") {
             const result = await query.query({
               ...args,

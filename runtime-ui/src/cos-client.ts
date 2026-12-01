@@ -3,6 +3,19 @@ import { createStaticQuery } from "../../runtime-ui/shared/static-query.mjs";
 import type { Config, Document, ToolCall } from "./types";
 import { hasLiveData } from "./types";
 
+export function readVersionTool(
+  name: string, args: Config, doc: Document, query: (args: Config) => Promise<Config>,
+) {
+  if (name === "dashboard_view") return query(args);
+  if (name === "dashboard_filter_options") return query({ ...args, filters: [] });
+  if (name === "component_data") return query({ ...args, detail: true });
+  if (name === "semantic_inspect") {
+    const component = doc.manifest.components[args.componentId];
+    const ids: string[] = component.binding ? Object.values(component.binding.measures) : component.measures || [];
+    return { component, metrics: Object.fromEntries(ids.map((id) => [id, doc.manifest.metrics[id]])) };
+  }
+}
+
 export function createVersionReader(doc: Document, workerUrl: string, headers: Record<string, string> = {}) {
   const worker = doc.staticFiles
     ? createStaticClient(doc, location.href, workerUrl, Worker, headers)
@@ -15,14 +28,8 @@ export function createVersionReader(doc: Document, workerUrl: string, headers: R
     if (name === "dashboard_list") return { dashboards: [{ id: doc.id, title: doc.manifest.title }] };
     if (name === "dashboard_get" || name === "dashboard_preview" || name === "dashboard_refresh") return { document: doc };
     if (name === "runtime_info") return { dashboardRevision: doc.revision };
-    if (name === "dashboard_view") return query(args);
-    if (name === "dashboard_filter_options") return query({ ...args, filters: [] });
-    if (name === "component_data") return query({ ...args, detail: true });
-    if (name === "semantic_inspect") {
-      const component = doc.manifest.components[args.componentId];
-      const ids: string[] = component.binding ? Object.values(component.binding.measures) : component.measures || [];
-      return { component, metrics: Object.fromEntries(ids.map((id) => [id, doc.manifest.metrics[id]])) };
-    }
+    const read = readVersionTool(name, args, doc, query);
+    if (read !== undefined) return read;
     if (name === "dataset_export") {
       const componentId = args.componentId || Object.keys(doc.manifest.components).find(id => doc.manifest.components[id].datasetId === args.datasetId);
       if (!componentId) throw Error("请选择包含此数据集的组件");
