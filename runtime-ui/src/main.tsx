@@ -9,7 +9,7 @@ import { TooltipProvider } from "./components/ui/tooltip";
 import { createProjectContext } from "../../runtime-ui/shared/project-context.mjs";
 import { resolveToolResult } from "../../runtime-ui/shared/tool-result.mjs";
 import { createToolQueue } from "../../runtime-ui/shared/request-queue.mjs";
-import { browserDownload, type Download } from "./host";
+import { browserDownload, bytesToBase64, type Download } from "./host";
 import { WebAccess } from "./web-access";
 import { createCosTools } from "./cos-client";
 import { WorkspaceCatalog } from "./workspace-center";
@@ -89,9 +89,6 @@ const download: Download = async (file) => {
   if (!app?.getHostCapabilities()?.downloadFile)
     throw Error("当前 MCP 宿主不支持文件下载。文件仍保存在项目导出目录。");
   const bytes = new Uint8Array(await file.blob.arrayBuffer());
-  let content = "";
-  for (let offset = 0; offset < bytes.length; offset += 16384)
-    content += String.fromCharCode(...bytes.subarray(offset, offset + 16384));
   const result = await app.downloadFile({
     contents: [
       {
@@ -99,7 +96,7 @@ const download: Download = async (file) => {
         resource: {
           uri: "file:///" + encodeURIComponent(file.name),
           mimeType: file.mimeType,
-          blob: btoa(content),
+          blob: bytesToBase64(bytes),
         },
       },
     ],

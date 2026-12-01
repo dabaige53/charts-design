@@ -6,6 +6,7 @@ import { ComponentView } from "./component-view";
 import { AnalyticalReportPage, ReportView } from "./report";
 import { Alert, AlertDescription } from "./components/ui/alert";
 import { readVersionTool } from "./cos-client";
+import { bytesToBase64 } from "./host";
 import type { Document, ToolCall } from "./types";
 
 export function SnapshotApp({ document: doc }: { document: Document }) {
@@ -118,16 +119,11 @@ export function StaticSite() {
               },
             });
             const bytes = new TextEncoder().encode("\ufeff" + result.csv);
-            let text = "";
-            for (let offset = 0; offset < bytes.length; offset += 16384)
-              text += String.fromCharCode(
-                ...bytes.subarray(offset, offset + 16384),
-              );
             return {
               export: {
                 filename: args.componentId + ".csv",
                 mimeType: "text/csv",
-                content: btoa(text),
+                content: bytesToBase64(bytes),
               },
             };
           }

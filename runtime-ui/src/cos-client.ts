@@ -1,5 +1,6 @@
 import { createStaticClient } from "../../runtime-ui/shared/static-client.mjs";
 import { createStaticQuery } from "../../runtime-ui/shared/static-query.mjs";
+import { bytesToBase64 } from "./host";
 import type { Config, Document, ToolCall } from "./types";
 import { hasLiveData } from "./types";
 
@@ -40,10 +41,7 @@ export function createVersionReader(doc: Document, workerUrl: string, headers: R
             tableStates: { [componentId]: { keyword: args.search, sortCol: args.sort?.[0]?.field, sortDir: args.sort?.[0]?.direction } } })
         : await query({ ...args, componentId, detail: true, export: true });
       const bytes = new TextEncoder().encode(result.csv);
-      let binary = "";
-      for (let offset = 0; offset < bytes.length; offset += 16384)
-        binary += String.fromCharCode(...bytes.subarray(offset, offset + 16384));
-      return { export: { filename: (componentId || "data") + ".csv", mimeType: "text/csv", content: btoa(binary) } };
+      return { export: { filename: (componentId || "data") + ".csv", mimeType: "text/csv", content: bytesToBase64(bytes) } };
     }
     throw Error("当前预览不支持此操作");
   };
