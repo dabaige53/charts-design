@@ -1,5 +1,5 @@
 import {resolveOriginal} from './bindings.mjs';
-import {visibleRows,csv,calculateTableRows,filterSignature,grouped} from './engine.mjs';
+import {activeComponentFilter,visibleRows,csv,calculateTableRows,filterSignature,grouped} from './engine.mjs';
 import {createRequestQueue} from './request-queue.mjs';
 const compareValue=(a,b)=>a==null?(b==null?0:-1):b==null?1:a<b?-1:a>b?1:0;
 function sortNumber(value){
@@ -51,7 +51,7 @@ export function createStaticQuery(document,read){
     snapshot:{...document.snapshot,datasets:{[datasetFor(id)]:rows}}});
   async function rowsFor(id,filters){
     const key=datasetFor(id),partition=document.staticPartitions?.[key];
-    const active=filters.filter(f=>f.componentIds.includes(id)&&f.values.length);
+    const active=filters.filter(activeComponentFilter(id));
     if(!document.staticFiles?.[key])return document.snapshot.datasets[key]||[];
     let urls=document.staticFiles[key];
     const index=document.staticPartitionIndexes?.[key];
@@ -178,7 +178,7 @@ export function createStaticQuery(document,read){
       const rows=await rowsFor(id,filters);
       const doc=scopedDocument(id,rows,filters);
       const fields=fieldsFor(datasetFor(id));
-      const signature=JSON.stringify([filterSignature(filters.filter(f=>f.componentIds.includes(id)&&f.values.length)),args.search||'',args.sort||[],fields]);
+      const signature=JSON.stringify([filterSignature(filters.filter(activeComponentFilter(id))),args.search||'',args.sort||[],fields]);
       const result=cachedRows(rows,'detail:'+id,signature,()=>({rows:sortRows(searchRows(visibleRows(doc,id),args.search,fields),args.sort,fields)}));
       if(args.export)return {csv:csv(result.map(row=>Object.fromEntries((args.columns||Object.keys(fields)).map(key=>[key,row[key]])))),rowCount:result.length};
       const offset=args.offset||0,limit=args.limit||10;
@@ -195,7 +195,7 @@ export function createStaticQuery(document,read){
       }
       const rows=await rowsFor(id,filters);
       const doc=scopedDocument(id,rows,filters);
-      const active=filters.some(f=>f.componentIds.includes(id)&&f.values.length);
+      const active=filters.some(activeComponentFilter(id));
       computed.filterUnavailable[id]=active&&visibleRows(doc,id).length===0;
       if(c.kind==='table'||c.family==='table'){
         const state={page:1,pageSize:10,sortCol:null,sortDir:'asc',keyword:'',...c.presentation?.tableState,...c.config?.tableState,...args.tableStates?.[id]};
@@ -208,7 +208,7 @@ export function createStaticQuery(document,read){
         // paging only calculates its returned rows, preserving both numeric and
         // display passes (including calculated-column dependency order).
         const calculate=targets.size>0&&!!(args.export||state.keyword||targets.has(sortField));
-        const signature=JSON.stringify([filterSignature(filters.filter(f=>f.componentIds.includes(id)&&f.values.length)),calculate,state.keyword,state.sortCol,state.sortDir,
+        const signature=JSON.stringify([filterSignature(filters.filter(activeComponentFilter(id))),calculate,state.keyword,state.sortCol,state.sortDir,
           fields,presentation.groupBy,presentation.sumFields,presentation.calculatedColumns]);
         const result=cachedRows(rows,'table:'+id,signature,()=>({
           rows:sortRows(searchRows(tableRows(doc,id,calculate),state.keyword,fields),state.sortCol?[{field:state.sortCol,direction:state.sortDir}]:[],fields),

@@ -4,6 +4,7 @@ export const chartTypes = ['bar','line','area','pie','scatter','heatmap','funnel
 const filteredCache=new WeakMap(),aggregateCache=new WeakMap(),groupCache=new WeakMap();
 const MAX_AGGREGATE_ENTRIES=256,MAX_GROUP_ENTRIES=8,MAX_GROUP_BYTES=8*1024*1024;
 const scalarKey=value=>value===null?'null':typeof value==='number'?(Number.isNaN(value)?'number:NaN':'number:'+value):typeof value+':'+JSON.stringify(value);
+export const activeComponentFilter = id => filter => filter.componentIds.includes(id) && filter.values.length;
 export function filterSignature(filters){
   // AND order, labels and consumer IDs do not change the selected rows. Keep
   // scalar types (including missing versus null) distinct in membership tests.
@@ -22,7 +23,7 @@ function remember(cache,key,value){
 }
 export function visibleRows(doc,id){
   const c=doc.manifest.components[id],rows=doc.snapshot.datasets[c.datasetId]||[];
-  const filters=doc.manifest.filters.filter(f=>f.componentIds.includes(id)&&f.values.length);
+  const filters=doc.manifest.filters.filter(activeComponentFilter(id));
   if(!filters.length)return rows;
   const key=JSON.stringify([doc.dataVersion,filterSignature(filters)]);
   const cached=filteredCache.get(rows);if(cached?.key===key)return cached.rows;

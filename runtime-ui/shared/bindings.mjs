@@ -1,5 +1,5 @@
 import {encodingRecords} from './encoding.mjs';
-import {aggregate,aggregateGroups,visibleRows,format,formatComparison} from './engine.mjs';
+import {activeComponentFilter,aggregate,aggregateGroups,visibleRows,format,formatComparison} from './engine.mjs';
 // Metric precision is part of the metric definition: round once here so labels, tooltips and tables agree.
 function rounded(value,metric){return value==null?null:Number(value.toFixed(metric?.decimals??2));}
 // Geometry targets (ring, bullet, paired bars) stay numeric; others are formatted text.
@@ -8,7 +8,7 @@ export function resolveOriginal(doc,id,granularity='month'){
   if(doc.computed?.components?.[id])return structuredClone(doc.computed.components[id]);
   const c=doc.manifest.components[id],b=c.binding,raw=structuredClone(c.config||c.presentation||{});
   if(c.kind==='kpi'){
-    const metric=doc.manifest.metrics[c.measures[0]],rows=visibleRows(doc,id),active=doc.manifest.filters.some(f=>f.componentIds.includes(id)&&f.values.length);
+    const metric=doc.manifest.metrics[c.measures[0]],rows=visibleRows(doc,id),active=doc.manifest.filters.some(activeComponentFilter(id));
     raw.type=raw.type||'mc01';raw.label=c.title;raw.value=format(aggregate(rows,metric),metric);
     if(active){for(const target of ['yoy','mom','subVal','leftVal','rightVal','trendLabel','gaugeSub'])if(target in raw)raw[target]='—';for(const target of ['percent','actual','target','currentValue','priorValue','stats','items'])delete raw[target];}
     if(['mc03','mc12'].includes(raw.type)&&raw.timeField){
