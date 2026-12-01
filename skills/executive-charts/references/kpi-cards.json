@@ -1,0 +1,875 @@
+{
+  "mc01": {
+    "name": "基础数值卡",
+    "useWhen": "只需快速读出一个常规指标，可附一个比较值。",
+    "dataNeeded": "有清晰单位、聚合口径和统计期间的单项数值。",
+    "configFields": {
+      "label": "指标卡名称，运行时标题取组件 title",
+      "value": "主值显示文本，含单位",
+      "yoy": "有符号的同比变化；mc14 为相对指定基期的变化",
+      "subLabel": "辅助值的短标签",
+      "subVal": "对应辅助值及单位"
+    },
+    "requiredConfigFields": [
+      "type",
+      "label",
+      "value"
+    ],
+    "filterBinding": true,
+    "bindableTargets": [
+      "value",
+      "yoy",
+      "subVal"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "card-mc01",
+      "value": {
+        "kind": "legacy",
+        "family": "kpi",
+        "title": "完成量",
+        "sourceId": "card-source",
+        "config": {
+          "type": "mc01",
+          "label": "完成量",
+          "value": "72 件"
+        },
+        "datasetId": "periods",
+        "measures": [
+          "current"
+        ],
+        "binding": {
+          "datasetId": "periods",
+          "measures": {
+            "value": "current"
+          }
+        }
+      }
+    }
+  },
+  "mc02": {
+    "name": "同环比波动卡",
+    "useWhen": "判断同比与环比的方向是否一致。需要看两期绝对量时选 mc14。",
+    "dataNeeded": "本期、上年同期、上一等长期间的同口径数值。",
+    "configFields": {
+      "label": "指标卡名称，运行时标题取组件 title",
+      "value": "主值显示文本，含单位",
+      "yoy": "有符号的同比变化；mc14 为相对指定基期的变化",
+      "subLabel": "辅助值的短标签",
+      "subVal": "对应辅助值及单位",
+      "mom": "有符号的环比变化"
+    },
+    "requiredConfigFields": [
+      "type",
+      "label",
+      "value"
+    ],
+    "filterBinding": true,
+    "bindableTargets": [
+      "value",
+      "yoy",
+      "mom",
+      "subVal"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "card-mc02",
+      "value": {
+        "kind": "legacy",
+        "family": "kpi",
+        "title": "完成量",
+        "sourceId": "card-source",
+        "config": {
+          "type": "mc02",
+          "label": "完成量",
+          "value": "72 件",
+          "yoy": "+20.0%",
+          "mom": "+12.5%"
+        },
+        "datasetId": "periods",
+        "measures": [
+          "current",
+          "year-base",
+          "period-base"
+        ],
+        "binding": {
+          "datasetId": "periods",
+          "measures": {
+            "value": "current",
+            "yoy": "year-base",
+            "mom": "period-base"
+          },
+          "comparisons": {
+            "yoy": {
+              "current": "value",
+              "baseline": "yoy",
+              "mode": "relative"
+            },
+            "mom": {
+              "current": "value",
+              "baseline": "mom",
+              "mode": "relative"
+            }
+          }
+        }
+      }
+    }
+  },
+  "mc03": {
+    "name": "微走势迷你面积卡",
+    "useWhen": "从连续走势识别上升、回落和转折。",
+    "dataNeeded": "多个有序期间及每期数值；明确主值是期间合计还是期末值。",
+    "configFields": {
+      "label": "指标卡名称，运行时标题取组件 title",
+      "value": "主值显示文本，含单位",
+      "yoy": "声明包含此字段；当前卡面没有独立同比标签",
+      "subLabel": "辅助值的短标签",
+      "subVal": "对应辅助值及单位",
+      "sparkMonths": "按时间排序的期间标签数组",
+      "sparkData": "与期间标签等长的有限数值数组"
+    },
+    "requiredConfigFields": [
+      "type",
+      "label",
+      "value",
+      "sparkData"
+    ],
+    "filterBinding": true,
+    "bindableTargets": [
+      "value",
+      "yoy",
+      "subVal",
+      "timeField → sparkMonths/sparkData"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "card-mc03",
+      "value": {
+        "kind": "legacy",
+        "family": "kpi",
+        "title": "完成量走势",
+        "sourceId": "card-source",
+        "config": {
+          "type": "mc03",
+          "label": "完成量走势",
+          "value": "72 件",
+          "sparkMonths": [
+            "01",
+            "02",
+            "03"
+          ],
+          "sparkData": [
+            20,
+            24,
+            28
+          ]
+        },
+        "datasetId": "periods",
+        "measures": [
+          "current"
+        ],
+        "binding": {
+          "datasetId": "periods",
+          "measures": {
+            "value": "current"
+          },
+          "timeField": "period"
+        }
+      }
+    }
+  },
+  "mc04": {
+    "name": "目标进度条形卡",
+    "useWhen": "阅读完成百分比；横条适合同排扫读多项目标进度。",
+    "dataNeeded": "同口径的实际量和有效目标，或经过定义的完成率。",
+    "configFields": {
+      "label": "指标卡名称，运行时标题取组件 title",
+      "value": "主值显示文本，含单位",
+      "yoy": "声明包含此字段；当前卡面没有独立同比标签",
+      "subLabel": "辅助值的短标签",
+      "subVal": "对应辅助值及单位",
+      "percent": "进度或刻度数值，以 80 表示 80%"
+    },
+    "requiredConfigFields": [
+      "type",
+      "label",
+      "value"
+    ],
+    "filterBinding": true,
+    "bindableTargets": [
+      "value",
+      "percent",
+      "subVal"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "card-mc04",
+      "value": {
+        "kind": "legacy",
+        "family": "kpi",
+        "title": "完成率",
+        "sourceId": "card-source",
+        "config": {
+          "type": "mc04",
+          "label": "完成率",
+          "value": "80%",
+          "percent": 80
+        },
+        "datasetId": "periods",
+        "measures": [
+          "completion"
+        ],
+        "binding": {
+          "datasetId": "periods",
+          "measures": {
+            "value": "completion",
+            "percent": "completion"
+          },
+          "scale": {
+            "percent": 100
+          }
+        }
+      }
+    }
+  },
+  "mc05": {
+    "name": "迷你半环仪表卡",
+    "useWhen": "读出评分在固定量程中的位置。",
+    "dataNeeded": "有明确上下限的评分或百分比；表盘使用 0–100 刻度。",
+    "configFields": {
+      "label": "指标卡名称，运行时标题取组件 title",
+      "value": "主值显示文本，含单位",
+      "yoy": "声明包含此字段；当前卡面没有独立同比标签",
+      "subLabel": "辅助值的短标签",
+      "subVal": "对应辅助值及单位",
+      "percent": "进度或刻度数值，以 80 表示 80%"
+    },
+    "requiredConfigFields": [
+      "type",
+      "label",
+      "value"
+    ],
+    "filterBinding": true,
+    "bindableTargets": [
+      "value",
+      "percent",
+      "subVal"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "card-mc05",
+      "value": {
+        "kind": "legacy",
+        "family": "kpi",
+        "title": "质量得分",
+        "sourceId": "card-source",
+        "config": {
+          "type": "mc05",
+          "label": "质量得分",
+          "value": "80 分",
+          "percent": 80
+        },
+        "datasetId": "periods",
+        "measures": [
+          "score"
+        ],
+        "binding": {
+          "datasetId": "periods",
+          "measures": {
+            "value": "score",
+            "percent": "score"
+          }
+        }
+      }
+    }
+  },
+  "mc06": {
+    "name": "双指标并列卡",
+    "useWhen": "同时读两个地位相同、各有名称的指标。",
+    "dataNeeded": "两个已定义指标；分别给出单位。左右同比只能作为固定文本，需联动的比较另选支持该绑定的卡型。",
+    "configFields": {
+      "label": "指标卡名称，运行时标题取组件 title",
+      "leftTitle": "左侧指标名称",
+      "leftVal": "左侧显示值及单位",
+      "leftYoy": "左侧同比文本，固定值",
+      "rightTitle": "右侧指标名称",
+      "rightVal": "右侧显示值及单位",
+      "rightYoy": "右侧同比文本，固定值",
+      "subLabel": "辅助值的短标签",
+      "subVal": "对应辅助值及单位"
+    },
+    "requiredConfigFields": [
+      "type",
+      "label",
+      "leftVal",
+      "rightVal"
+    ],
+    "filterBinding": true,
+    "bindableTargets": [
+      "leftVal",
+      "rightVal",
+      "subVal"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "card-mc06",
+      "value": {
+        "kind": "legacy",
+        "family": "kpi",
+        "title": "完成与验收",
+        "sourceId": "card-source",
+        "config": {
+          "type": "mc06",
+          "label": "完成与验收",
+          "leftTitle": "完成",
+          "leftVal": "72 件",
+          "rightTitle": "验收",
+          "rightVal": "60 件"
+        },
+        "datasetId": "periods",
+        "measures": [
+          "current",
+          "accepted"
+        ],
+        "binding": {
+          "datasetId": "periods",
+          "measures": {
+            "leftVal": "current",
+            "rightVal": "accepted"
+          }
+        }
+      }
+    }
+  },
+  "mc07": {
+    "name": "排位梯队徽章卡",
+    "useWhen": "说明某对象在指定人群中的名次或梯队。",
+    "dataNeeded": "同一期间的比较对象、排序指标、名次及并列规则。",
+    "configFields": {
+      "label": "指标卡名称，运行时标题取组件 title",
+      "value": "主值显示文本，含单位",
+      "yoy": "声明包含此字段；当前卡面没有独立同比标签",
+      "subLabel": "辅助值的短标签",
+      "subVal": "对应辅助值及单位",
+      "rankBadge": "名次或梯队标签，注明比较范围"
+    },
+    "requiredConfigFields": [
+      "type",
+      "label",
+      "value"
+    ],
+    "filterBinding": false,
+    "bindableTargets": [],
+    "operation": {
+      "op": "put_component",
+      "id": "card-mc07",
+      "value": {
+        "kind": "legacy",
+        "family": "kpi",
+        "title": "处理量排名",
+        "sourceId": "card-source",
+        "config": {
+          "type": "mc07",
+          "label": "处理量排名",
+          "value": "第 2 名",
+          "rankBadge": "2 / 12",
+          "subLabel": "比较范围",
+          "subVal": "12 个小组"
+        }
+      }
+    }
+  },
+  "mc08": {
+    "name": "阈值预警卡",
+    "useWhen": "报告已经触发的预警和判定依据。",
+    "dataNeeded": "业务阈值、触发方向和观测值；预先判定状态。",
+    "configFields": {
+      "label": "指标卡名称，运行时标题取组件 title",
+      "value": "主值显示文本，含单位",
+      "yoy": "声明包含此字段；当前卡面没有独立同比标签",
+      "subLabel": "辅助值的短标签",
+      "subVal": "对应辅助值及单位",
+      "alertLabel": "已触发的业务阈值及方向"
+    },
+    "requiredConfigFields": [
+      "type",
+      "label",
+      "value"
+    ],
+    "filterBinding": false,
+    "bindableTargets": [],
+    "operation": {
+      "op": "put_component",
+      "id": "card-mc08",
+      "value": {
+        "kind": "legacy",
+        "family": "kpi",
+        "title": "超时率",
+        "sourceId": "card-source",
+        "config": {
+          "type": "mc08",
+          "label": "超时率",
+          "value": "6%",
+          "alertLabel": "超过 5% 上限"
+        }
+      }
+    }
+  },
+  "mc09": {
+    "name": "结构分段卡",
+    "useWhen": "在一张卡内读总量和两个互斥部分的构成。",
+    "dataNeeded": "两项同口径非负值及共同总量；两段占比合计 100%。",
+    "configFields": {
+      "label": "指标卡名称，运行时标题取组件 title",
+      "value": "主值显示文本，含单位",
+      "yoy": "声明包含此字段；当前卡面没有独立同比标签",
+      "subLabel": "左段名称与数值",
+      "subVal": "右段名称与数值",
+      "segLeftWidth": "左段百分比字符串",
+      "segRightWidth": "右段百分比字符串，两段合计 100%"
+    },
+    "requiredConfigFields": [
+      "type",
+      "label",
+      "value"
+    ],
+    "filterBinding": false,
+    "bindableTargets": [],
+    "operation": {
+      "op": "put_component",
+      "id": "card-mc09",
+      "value": {
+        "kind": "legacy",
+        "family": "kpi",
+        "title": "处理量构成",
+        "sourceId": "card-source",
+        "config": {
+          "type": "mc09",
+          "label": "处理量构成",
+          "value": "100 件",
+          "segLeftWidth": "60%",
+          "segRightWidth": "40%",
+          "subLabel": "自动 60 件",
+          "subVal": "人工 40 件"
+        }
+      }
+    }
+  },
+  "mc10": {
+    "name": "中位数极差分布卡",
+    "useWhen": "用中位数、四分位和极值说明典型水平与离散程度。",
+    "dataNeeded": "同一批样本或已核对的五数概括；五个值按升序排列。",
+    "configFields": {
+      "label": "指标卡名称，运行时标题取组件 title",
+      "value": "主值显示文本，含单位",
+      "valueLabel": "主值对应的短标签",
+      "stats": "同一批样本的五数概括，依次为 min、p25、median、p75、max",
+      "meanText": "均值文本及单位",
+      "sampleText": "样本量文本"
+    },
+    "requiredConfigFields": [
+      "type",
+      "label",
+      "value",
+      "stats"
+    ],
+    "filterBinding": false,
+    "bindableTargets": [],
+    "operation": {
+      "op": "put_component",
+      "id": "card-mc10",
+      "value": {
+        "kind": "legacy",
+        "family": "kpi",
+        "title": "处理时长",
+        "sourceId": "card-source",
+        "config": {
+          "type": "mc10",
+          "label": "处理时长",
+          "value": "8 分钟",
+          "valueLabel": "中位数",
+          "stats": {
+            "min": 2,
+            "p25": 5,
+            "median": 8,
+            "p75": 12,
+            "max": 20
+          },
+          "meanText": "均值 9 分钟",
+          "sampleText": "100 次"
+        }
+      }
+    }
+  },
+  "mc11": {
+    "name": "环形进度卡",
+    "useWhen": "同时保留实际数量主值和目标达成百分比。",
+    "dataNeeded": "实际量、同口径目标和完成率。超额完成时保留真实百分比，环的弧长在 100% 封顶。",
+    "configFields": {
+      "label": "指标卡名称，运行时标题取组件 title",
+      "value": "主值显示文本，含单位",
+      "yoy": "声明包含此字段；当前卡面没有独立同比标签",
+      "subLabel": "辅助值的短标签",
+      "subVal": "对应辅助值及单位",
+      "percent": "进度或刻度数值，以 80 表示 80%"
+    },
+    "requiredConfigFields": [
+      "type",
+      "label",
+      "value",
+      "percent"
+    ],
+    "filterBinding": true,
+    "bindableTargets": [
+      "value",
+      "percent",
+      "subVal"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "card-mc11",
+      "value": {
+        "kind": "legacy",
+        "family": "kpi",
+        "title": "目标完成量",
+        "sourceId": "card-source",
+        "config": {
+          "type": "mc11",
+          "label": "目标完成量",
+          "value": "72 件",
+          "percent": 80,
+          "subLabel": "目标",
+          "subVal": "90 件"
+        },
+        "datasetId": "periods",
+        "measures": [
+          "current",
+          "completion",
+          "goal"
+        ],
+        "binding": {
+          "datasetId": "periods",
+          "measures": {
+            "value": "current",
+            "percent": "completion",
+            "subVal": "goal"
+          },
+          "scale": {
+            "percent": 100
+          }
+        }
+      }
+    }
+  },
+  "mc12": {
+    "name": "迷你柱趋势卡",
+    "useWhen": "逐期比较离散数量，兼看期间总量和短期起伏。",
+    "dataNeeded": "有序期间、每期数值；需要同比时提供可比基数。",
+    "configFields": {
+      "label": "指标卡名称，运行时标题取组件 title",
+      "value": "主值显示文本，含单位",
+      "yoy": "有符号的同比变化；mc14 为相对指定基期的变化",
+      "subLabel": "辅助值的短标签",
+      "subVal": "对应辅助值及单位",
+      "sparkMonths": "按时间排序的期间标签数组",
+      "sparkData": "与期间标签等长的有限数值数组"
+    },
+    "requiredConfigFields": [
+      "type",
+      "label",
+      "value",
+      "sparkMonths",
+      "sparkData"
+    ],
+    "filterBinding": true,
+    "bindableTargets": [
+      "value",
+      "yoy",
+      "subVal",
+      "timeField → sparkMonths/sparkData"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "card-mc12",
+      "value": {
+        "kind": "legacy",
+        "family": "kpi",
+        "title": "分期完成量",
+        "sourceId": "card-source",
+        "config": {
+          "type": "mc12",
+          "label": "分期完成量",
+          "value": "72 件",
+          "sparkMonths": [
+            "01",
+            "02",
+            "03"
+          ],
+          "sparkData": [
+            20,
+            24,
+            28
+          ],
+          "yoy": "+20.0%"
+        },
+        "datasetId": "periods",
+        "measures": [
+          "current",
+          "year-base"
+        ],
+        "binding": {
+          "datasetId": "periods",
+          "measures": {
+            "value": "current",
+            "yoy": "year-base"
+          },
+          "timeField": "period",
+          "comparisons": {
+            "yoy": {
+              "current": "value",
+              "baseline": "yoy",
+              "mode": "relative"
+            }
+          }
+        }
+      }
+    }
+  },
+  "mc13": {
+    "name": "子弹目标卡",
+    "useWhen": "定位实际量与目标线的差距，可叠加有依据的业务分档。",
+    "dataNeeded": "同单位实际量和目标量；目标会随筛选变化时，比例分档使用 rangeBasis=target。",
+    "configFields": {
+      "label": "指标卡名称，运行时标题取组件 title",
+      "value": "主值显示文本，含单位",
+      "yoy": "声明包含此字段；当前卡面没有独立同比标签",
+      "subLabel": "辅助值的短标签",
+      "subVal": "对应辅助值及单位",
+      "actual": "实际量，有限数值",
+      "target": "同口径目标量，有限数值",
+      "ranges": "最多三个升序分界，有业务依据时填写",
+      "rangeBasis": "value 为绝对量，target 为目标的倍数",
+      "max": "刻度上限，与实际量同单位",
+      "unit": "数值单位"
+    },
+    "requiredConfigFields": [
+      "type",
+      "label",
+      "value",
+      "actual",
+      "target"
+    ],
+    "filterBinding": true,
+    "bindableTargets": [
+      "value",
+      "actual",
+      "target",
+      "subVal"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "card-mc13",
+      "value": {
+        "kind": "legacy",
+        "family": "kpi",
+        "title": "完成量与目标",
+        "sourceId": "card-source",
+        "config": {
+          "type": "mc13",
+          "label": "完成量与目标",
+          "value": "72 件",
+          "actual": 72,
+          "target": 90,
+          "unit": "件"
+        },
+        "datasetId": "periods",
+        "measures": [
+          "current",
+          "goal"
+        ],
+        "binding": {
+          "datasetId": "periods",
+          "measures": {
+            "value": "current",
+            "actual": "current",
+            "target": "goal"
+          }
+        }
+      }
+    }
+  },
+  "mc14": {
+    "name": "双期对比卡",
+    "useWhen": "并排看本期和基期的绝对规模，同时读变化率。",
+    "dataNeeded": "同单位的两期量和期间标签；双条长度用于非负规模。",
+    "configFields": {
+      "label": "指标卡名称，运行时标题取组件 title",
+      "value": "主值显示文本，含单位",
+      "yoy": "有符号的同比变化；mc14 为相对指定基期的变化",
+      "subLabel": "辅助值的短标签",
+      "subVal": "对应辅助值及单位",
+      "currentLabel": "本期名称或期间",
+      "currentValue": "本期量，有限数值",
+      "priorLabel": "基期名称或期间",
+      "priorValue": "基期量，有限数值",
+      "currentText": "声明提供的本期显示文本；当前双条标签取 currentValue 和 unit",
+      "priorText": "声明提供的基期显示文本；当前双条标签取 priorValue 和 unit",
+      "deltaLabel": "变化率旁的比较标签",
+      "unit": "数值单位"
+    },
+    "requiredConfigFields": [
+      "type",
+      "label",
+      "value",
+      "currentValue",
+      "priorValue"
+    ],
+    "filterBinding": true,
+    "bindableTargets": [
+      "value",
+      "currentValue",
+      "priorValue",
+      "yoy",
+      "subVal"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "card-mc14",
+      "value": {
+        "kind": "legacy",
+        "family": "kpi",
+        "title": "两期完成量",
+        "sourceId": "card-source",
+        "config": {
+          "type": "mc14",
+          "label": "两期完成量",
+          "value": "72 件",
+          "currentLabel": "本期",
+          "currentValue": 72,
+          "priorLabel": "上年同期",
+          "priorValue": 60,
+          "deltaLabel": "同比",
+          "yoy": "+20.0%",
+          "unit": "件"
+        },
+        "datasetId": "periods",
+        "measures": [
+          "current",
+          "year-base"
+        ],
+        "binding": {
+          "datasetId": "periods",
+          "measures": {
+            "value": "current",
+            "currentValue": "current",
+            "priorValue": "year-base",
+            "yoy": "year-base"
+          },
+          "comparisons": {
+            "yoy": {
+              "current": "currentValue",
+              "baseline": "priorValue",
+              "mode": "relative"
+            }
+          }
+        }
+      }
+    }
+  },
+  "mc15": {
+    "name": "指标清单卡",
+    "useWhen": "在同一主题下逐项读少量子指标及各自变化。",
+    "dataNeeded": "1–4 项，每项有名称和值；需要变化率时逐项提供比较依据。",
+    "configFields": {
+      "label": "指标卡名称，运行时标题取组件 title",
+      "value": "主值显示文本，含单位",
+      "valueLabel": "主值对应的短标签",
+      "items": "1–4 项，每项提供 label、value，可选有符号的 delta"
+    },
+    "requiredConfigFields": [
+      "type",
+      "label",
+      "items"
+    ],
+    "filterBinding": false,
+    "bindableTargets": [],
+    "operation": {
+      "op": "put_component",
+      "id": "card-mc15",
+      "value": {
+        "kind": "legacy",
+        "family": "kpi",
+        "title": "工作量明细",
+        "sourceId": "card-source",
+        "config": {
+          "type": "mc15",
+          "label": "工作量明细",
+          "items": [
+            {
+              "label": "已受理",
+              "value": "90 件",
+              "delta": "+12.5%"
+            },
+            {
+              "label": "已完成",
+              "value": "72 件",
+              "delta": "+20.0%"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "mc16": {
+    "name": "大字主指标卡",
+    "useWhen": "突出本页最重要的一个结果值；同级常规指标用 mc01。",
+    "dataNeeded": "一个已明确优先级的主指标，必要时附目标或同比。",
+    "configFields": {
+      "label": "指标卡名称，运行时标题取组件 title",
+      "value": "主值显示文本，含单位",
+      "yoy": "有符号的同比变化；mc14 为相对指定基期的变化",
+      "subLabel": "辅助值的短标签",
+      "subVal": "对应辅助值及单位"
+    },
+    "requiredConfigFields": [
+      "type",
+      "label",
+      "value"
+    ],
+    "filterBinding": true,
+    "bindableTargets": [
+      "value",
+      "yoy",
+      "subVal"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "card-mc16",
+      "value": {
+        "kind": "legacy",
+        "family": "kpi",
+        "title": "核心完成量",
+        "sourceId": "card-source",
+        "config": {
+          "type": "mc16",
+          "label": "核心完成量",
+          "value": "72 件",
+          "subLabel": "目标",
+          "subVal": "90 件"
+        },
+        "datasetId": "periods",
+        "measures": [
+          "current",
+          "goal"
+        ],
+        "binding": {
+          "datasetId": "periods",
+          "measures": {
+            "value": "current",
+            "subVal": "goal"
+          }
+        }
+      }
+    }
+  }
+}

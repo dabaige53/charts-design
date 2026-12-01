@@ -110,6 +110,8 @@ Agent 用 `dashboard_submit` 一次提交相关修改，服务端检查并保存
 
 `dashboard_doctor` 的 quick/full 模式检查定义、数据引用与组件计算。结果带请求编号，设计、数据和 UI 版本。完整批次检查失败不生成检查点。`runtime_diagnostics` 支持看板、请求编号、阶段及错误码过滤。页面提供运行诊断入口。
 
+两种模式也检查桌面、平板和手机的保存网格。`warnings` 返回 KPI 混排 `KPI_MIXED_ROW`、KPI 尺寸 `KPI_CARD_SIZE`、图表高度 `CHART_CARD_HEIGHT`、表格行容量 `TABLE_ROW_CAPACITY`、表格列容量 `TABLE_COLUMN_CAPACITY` 和整行留白 `LAYOUT_EMPTY_GRID_ROWS` 风险。每项包含 `componentId`、`breakpoint`、`actual`、`expected` 和 `rule`，混排会附 `relatedComponentId`。这些风险不影响 `passed`。quick 模式额外读取下方表格的默认页为布局提供证据。报告视图使用 Markdown 排版，不执行网格检查。规则见[布局规范](../../skills/executive-charts/references/best.md#尺寸与自适应)。
+
 常规同步直接保存。同一 Runtime 进程内，草稿内容未变且已通过完整检查时，保存复用定义和组件检查结果，并检查数据引用。
 
 每轮组件检查共享只读定义和静态编码大小，仍独立检查每个组件，并保留完整响应大小与有限 JSON 校验。统计图后端返回的渲染错误会使该组件检查失败，不再被当作成功产物；失败不阻止其余组件返回诊断结果。
@@ -134,7 +136,7 @@ Agent 用 `dashboard_submit` 一次提交相关修改，服务端检查并保存
 
 使用配置好的只读 SQLite 来源别名调用 `dataset_attach`；用 `dashboard_view` 读取交互结果，`dashboard_data_inspect` 检查行数、体积与耗时，`dataset_export` 导出全部匹配行。高基数筛选选项可搜索并逐页加载，超出聚合结果上限明确报错，不截断数据。标题与布局修改复用原数据版本。
 
-旧快照可调用 `dashboard_migrate`，先生成备份再迁移全部配置历史；`dashboard_migration_rollback` 将备份恢复为新修订。小数据保留旧快照兼容。详细契约和复测命令见 [local-data.md](../../skills/executive-charts/references/local-data.md)。本地 AppBridge 验证与真实 Codex 宿主验证分别记录，不互相替代。
+旧快照可调用 `dashboard_migrate`，先生成备份再迁移全部配置历史；`dashboard_migration_rollback` 将备份恢复为新修订。小数据保留旧快照兼容。详细契约和复测命令见 [数据版本与查询](../../skills/executive-charts/references/mcp-read.md#数据版本与查询)。本地 AppBridge 验证与真实 Codex 宿主验证分别记录，不互相替代。
 
 ## 局部视图与明细接口
 

@@ -70,6 +70,8 @@ Rust 编译依赖与 Docker 层继续使用独立缓存。PR 可恢复默认分�
 
 PR 的自动测试在 Linux 执行。产品版本 `vX.Y.Z` 的发布工作流只编译和打包 Apple Silicon macOS 程序，发布 ZIP、原生程序和 SHA-256 校验文件。原生程序与 npm 包使用同一产品版本。自有服务器镜像使用独立标签 `server-vX.Y.Z`。主分支的容器检查也会上传已通过冒烟检查的镜像。部署步骤和产物说明见[自有服务器版本发布](self-hosted-server.md#自有服务器版本发布)。
 
+`main` 上的 Rust 清单、锁文件或工具链变化会触发 Apple Silicon 缓存预热。缓存键忽略产品版本号，保留依赖、编译配置和工具链。已有对应缓存时跳过编译。新键先恢复可用的构建文件，再编译并保存到 `main`。产品标签发布读取同一缓存，继续构建和校验对应版本的程序与安装包。
+
 ## 测试维护
 
 使用 `bun test tests/integration/neon-workspace.test.mjs` 检查已有 Neon 工作区的版本保存。提供 `CHARTS_CORE_BIN` 和指向已迁移、可丢弃 PostgreSQL 测试库的 `CHARTS_TEST_NEON_DATABASE_URL`。用例使用测试库的运行账号并创建独立的测试项目。

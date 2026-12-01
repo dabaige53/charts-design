@@ -37,7 +37,7 @@ JSON 对象直接作为 MCP 参数，文件不是创作前提。完整示例和�
 | 版本与协作 | 草稿、完整检查、不可变保存版、正式发布、恢复、独立位置批注 |
 | 交付 | 本机页面、在线编辑/只读页面、固定版本分享、受管文件和静态网页 |
 
-数据、指标口径、比较基准与来源由项目保存。图表推荐和布局是选型帮助，不限制自定义图形，也不替代业务判断。详见[产品约定](docs/agent/PRODUCT.md)和[设计规范](docs/reference/DESIGN.md)。
+数据、指标口径、比较基准与来源由项目保存。图表推荐和布局用于辅助选型，作者可根据业务判断选择预设或自定义图形。详见[产品约定](docs/agent/PRODUCT.md)和[设计规范](docs/reference/DESIGN.md)。
 
 ## CLI
 
@@ -59,7 +59,7 @@ charts-design-runtime --project-root /absolute/path/project validate overview
 charts-design-runtime --project-root /absolute/path/project export overview --format json --output overview.json
 ```
 
-`call` 支持 `--json-file -` 从标准输入读取参数；所有原子操作以 `contract` 或连接中的 `charts://contract` 为准。外部工作区导入和文件修改见[声明文件](skills/executive-charts/references/dashboard-workspace.md)。
+`call` 支持 `--json-file -` 从标准输入读取参数；所有原子操作以 `contract` 或连接中的 `charts://contract` 为准。外部工作区导入和文件修改见[声明文件](skills/executive-charts/references/mcp-authoring.md#声明文件与-cli)。
 
 ## Skills 与开发
 

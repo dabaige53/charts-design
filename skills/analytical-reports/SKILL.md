@@ -15,13 +15,13 @@ Read [shared MCP delivery](../executive-charts/references/mcp-delivery.md) for p
 
 For a reader link to a report saved in the self-hosted workspace, use `dashboard_share` with `access: "view"`. For an independent copy pinned to a saved revision, use `dashboard_share_publish`. See the [shared delivery routes](../executive-charts/references/mcp-delivery.md#export-and-publication).
 
-When readers need filter controls, use `filtered-report` and the shared [filter and selection defaults](../executive-charts/references/design_standards.md#操作与更新). Authored Markdown does not recalculate with reader filters: identify the scope of numeric claims and avoid implying they describe every filtered state.
+When readers need filter controls, use `filtered-report` and the shared [filter and selection defaults](../executive-charts/references/best.md#操作与更新). Authored Markdown does not recalculate with reader filters: identify the scope of numeric claims and avoid implying they describe every filtered state.
 
-Inspect the source's grain, time range, units and calculations. Register sources, datasets and metrics so figures and prose use the same definitions. Data write receipts provide field and metric definitions and `nextCalls`; use `dataset_preview` to inspect a small sample before components exist. It does not apply component filters or establish full-data distributions. Review imported `unverified` sum metrics before using them in claims. Read [metric definitions](../executive-charts/references/metric-definitions.md) when defining calculations.
+Inspect the source's grain, time range, units and calculations. Register sources, datasets and metrics so figures and prose use the same definitions. Data write receipts provide field and metric definitions and `nextCalls`; use `dataset_preview` to inspect a small sample before components exist. It does not apply component filters or establish full-data distributions. Review imported `unverified` sum metrics before using them in claims. Read [metric definitions](../executive-charts/references/mcp-read.md#指标定义) when defining calculations.
 
 For a new report, use [the academic master](references/academic-master.md) for reading structure. Read `charts://examples/academic-report` when its runnable Markdown and declaration batch are needed; reuse an already inspected example for the same server version. Replace case-specific sources, data, IDs and claims with the current report's evidence. Do not ask about routine section or typography choices when the task and evidence suffice.
 
-Read the connected `charts://contract` once for relevant operations and batch selected presets with `chart_declarations {"codes":["c02","t01"]}`; use 1–8 unique codes or `code` for one. Choose figures by [question and evidence](../executive-charts/references/design_standards.md#按问题与证据选图), including uncertainty and comparison baselines. [Component rendering](../executive-charts/references/component-html-generation.md) covers native ECharts and custom HTML/JavaScript.
+Read the connected `charts://contract` once for relevant operations and batch selected presets with `chart_declarations {"codes":["c02","t01"]}`; use 1–8 unique codes or `code` for one. Choose figures by [question and evidence](../executive-charts/references/best.md#按问题与证据选图), including uncertainty and comparison baselines. [Component rendering](../executive-charts/references/mcp-authoring.md#渲染方式) covers native ECharts and custom HTML/JavaScript.
 
 ## Compose the report
 
@@ -35,7 +35,7 @@ Use ordinary Markdown. The renderer numbers second-level sections and figures. P
 
 Introduce the finding, reference `[图](#fig-trend)`, insert the figure, then explain what the comparison means. Repeated references to a component target its first figure. Caption and source are plain strings, limited to 500 and 1000 Unicode characters respectively.
 
-Use the reader's language and [data formatting](../executive-charts/references/data_formatting_standards.md). Keep narrative in Markdown. Write component details using the [information icon copy examples](../executive-charts/references/metric-definitions.md#信息图标内的说明). KPI cards follow the [KPI content rules](../executive-charts/references/kpi-cards.md).
+Use the reader's language and [data formatting](../executive-charts/references/best.md#数值格式). Keep narrative in Markdown. Write component details using the [information icon copy examples](../executive-charts/references/mcp-read.md#信息图标内的说明). KPI cards follow the [KPI content rules](../executive-charts/references/best.md#指标卡).
 
 ## Notes and appendix
 

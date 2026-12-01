@@ -13,7 +13,7 @@
 
 每次 MCP 项目调用都显式传入 `projectRoot`，值为报表资产目录的绝对路径；包括案例与声明发现、读取、编辑、诊断和分块读取。以下示例省略重复参数。省略时仅使用启动默认项目，不沿用上一次调用的项目。
 
-已经掌握数据与组件声明时，可直接一次提交初始 `operations`。需要先认识数据时，先创建空容器并调用 `dataset_import`、`dataset_attach` 或 `query_execute`，再使用回执 `nextCalls` 的 `dataset_preview` 检查字段和有界原始样本。该检查不需要临时组件，也不应用页面筛选；样本不代表全量统计。指标与来源沿用回执中的实际 ID，确认业务口径后再编排以下内容。
+已经掌握数据与组件声明时，可直接一次提交初始 `operations`。需要先认识数据时，先创建空容器并调用 `dataset_import`、`dataset_attach` 或 `query_execute`，再使用回执 `nextCalls` 的 `dataset_preview` 检查字段和有界原始样本。该工具直接读取筛选前的数据集样本。全量统计需查询完整数据集。指标与来源沿用回执中的实际 ID，确认业务口径后再编排以下内容。
 
 1. 从 `charts://examples` 发现看板与报告案例。`charts://examples/academic-report` 提供母稿 Markdown、合成来源、数据、指标、图表声明及完整 `operations`。
 2. 按需要使用 `chart_recommend {"intent":"trend","measures":1}` 排列候选图表。通过 `chart_declarations {"code":"c01"}` 阅读所选声明要求与示例，从 `charts://layouts` 选择构图，从 `charts://contract` 阅读操作合同。
@@ -94,7 +94,7 @@ schema-v2 文档通过 `manifest.viewMode` 保存 `dashboard` 或 `report`；旧
 
 MCP 原生路径直接把完整 Markdown 字符串传给 `set_report_markdown.value`，与相关组件操作一起交给 `dashboard_submit`；无需先写 `.md`、生成 patch 文件或执行脚本。[MCP 创作示例](../../skills/executive-charts/references/mcp-authoring.md#直接初始化小型看板)提供完整看板初始化和报告变体。
 
-已有声明文件时，用统一 CLI 读取、验证和提交，见[声明文件](../../skills/executive-charts/references/dashboard-workspace.md)。JSON 导出保留精确源文；HTML 导出使用共享阅读页，单组件导出只呈现该组件。
+已有声明文件时，用统一 CLI 读取、验证和提交，见[声明文件](../../skills/executive-charts/references/mcp-authoring.md#声明文件与-cli)。JSON 导出保留精确源文；HTML 导出使用共享阅读页，单组件导出只呈现该组件。
 
 ### 外部内容导入
 
@@ -116,7 +116,7 @@ MCP 原生路径直接把完整 Markdown 字符串传给 `set_report_markdown.va
 
 ## 两个对照看板案例
 
-`executive-dashboard` 与 `operations-scorecard` 使用同一份合成数据与指标，构图完全不同：前者为经典三段式（mc01–mc04、t06、c01），后者使用 `scorecard` 布局模板、mc16 主指标、mc11 环形、mc13 子弹目标、mc14 双期对比、mc12 迷你柱与 mc05 仪表，以及 c02 排名、c03 预算对实际、t01 走势，并以 `apply_layout_template` 而非手写坐标排版。两者均为合成参考，不直接沿用其业务结论。按问题选图、选卡和安排布局；`chart_recommend`、`kpiGuide` 和 `layout_templates` 是可选辅助，不是生成限制。选型规则见 `skills/executive-charts/references/kpi-cards.md` 与 `layout_templates.md`。
+`executive-dashboard` 与 `operations-scorecard` 使用同一份合成数据与指标，构图完全不同：前者为经典三段式（mc01–mc04、t06、c01），后者使用 `scorecard` 布局模板、mc16 主指标、mc11 环形、mc13 子弹目标、mc14 双期对比、mc12 迷你柱与 mc05 仪表，以及 c02 排名、c03 预算对实际、t01 走势，并以 `apply_layout_template` 而非手写坐标排版。两者均为合成参考，不直接沿用其业务结论。按问题选图、选卡和安排布局；`chart_recommend`、`kpiGuide` 和 `layout_templates` 是可选辅助，不是生成限制。选型见[看板规则](../../skills/executive-charts/references/best.md)。
 
 ## 完整经营看板案例与能力边界
 

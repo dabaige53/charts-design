@@ -7,6 +7,42 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { release, releaseVersion } from '../../bin/release.mjs';
+import { nativeCacheKey } from '../../bin/native-cache-key.mjs';
+
+// @wu-test type=behavior | scope=Apple Silicon 发布缓存键 | protects=发版改版本号时丢弃依赖缓存或依赖和工具链变化后沿用旧缓存
+test('native dependency cache survives version bumps and changes with build inputs', () => {
+  const manifest = `
+[package]
+name = "charts-design-core"
+version = "1.2.0"
+
+[dependencies]
+duckdb = {version = "1", features = ["bundled"]}
+`;
+  const lock = `
+version = 4
+
+[[package]]
+name = "charts-design-core"
+version = "1.2.0"
+dependencies = ["duckdb"]
+
+[[package]]
+name = "duckdb"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+`;
+  const toolchain = '[toolchain]\nchannel = "1.91.1"\n';
+  const current = nativeCacheKey(manifest, lock, toolchain);
+
+  assert.equal(
+    nativeCacheKey(manifest.replace('1.2.0', '1.2.1'), lock.replace('1.2.0', '1.2.1'), toolchain),
+    current,
+  );
+  assert.notEqual(nativeCacheKey(manifest.replace('bundled', 'bundled-cmake'), lock, toolchain), current);
+  assert.notEqual(nativeCacheKey(manifest, lock.replace('1.0.0', '1.0.1'), toolchain), current);
+  assert.notEqual(nativeCacheKey(manifest, lock, toolchain.replace('1.91.1', '1.92.0')), current);
+});
 
 // @wu-test type=boundary | scope=releaseVersion | protects=重复降级或非法版本创建发布标签
 test('release version must be a newer stable semantic version', () => {

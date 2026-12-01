@@ -1,0 +1,2882 @@
+{
+  "c01": {
+    "name": "垂直柱状图",
+    "question": "各类别的同一指标相差多少？",
+    "dataNeeded": "categories 为类别，values 为同口径数值。按位置对应，柱轴从零起。",
+    "filterModes": [
+      "preset"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-c01",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "垂直柱状图",
+        "config": {
+          "code": "c01",
+          "title": "垂直柱状图",
+          "data": {
+            "categories": [
+              "甲",
+              "乙"
+            ],
+            "values": [
+              4,
+              3
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "类别",
+              "y": "数量"
+            },
+            "seriesLabels": [
+              "数量"
+            ],
+            "tooltipValueLabels": [
+              "数量"
+            ],
+            "units": [
+              "个"
+            ],
+            "tableHeaders": [
+              "类别",
+              "数量"
+            ]
+          }
+        }
+      }
+    },
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "categories",
+      "measures": {
+        "values": "metric-1"
+      }
+    }
+  },
+  "c02": {
+    "name": "排序横向条形图",
+    "question": "谁排在前面，第一名领先多少？",
+    "dataNeeded": "categories 与 values 同序，按指标排序；保留并列规则和范围。",
+    "filterModes": [
+      "preset"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-c02",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "排序横向条形图",
+        "config": {
+          "code": "c02",
+          "title": "排序横向条形图",
+          "data": {
+            "categories": [
+              "甲",
+              "乙"
+            ],
+            "values": [
+              4,
+              3
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "数量",
+              "y": "类别"
+            },
+            "seriesLabels": [
+              "数量"
+            ],
+            "tooltipValueLabels": [
+              "数量"
+            ],
+            "units": [
+              "个"
+            ],
+            "tableHeaders": [
+              "类别",
+              "数量"
+            ]
+          }
+        }
+      }
+    },
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "categories",
+      "measures": {
+        "values": "metric-1"
+      },
+      "orderBy": {
+        "target": "values",
+        "direction": "desc"
+      }
+    }
+  },
+  "c03": {
+    "name": "分组对比柱状图",
+    "question": "同一类别的两个系列相差多少？",
+    "dataNeeded": "clusters 为类别，budget、actual 为固定双系列键。动态系列改用分类字段、系列字段和一个指标。",
+    "filterModes": [
+      "preset",
+      "encoding"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-c03",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "分组对比柱状图",
+        "config": {
+          "code": "c03",
+          "title": "分组对比柱状图",
+          "data": {
+            "clusters": [
+              "甲",
+              "乙"
+            ],
+            "budget": [
+              4,
+              5
+            ],
+            "actual": [
+              3,
+              6
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "类别",
+              "y": "数量"
+            },
+            "seriesLabels": [
+              "基准",
+              "实际"
+            ],
+            "tooltipValueLabels": [
+              "基准",
+              "实际"
+            ],
+            "units": [
+              "个",
+              "个"
+            ],
+            "tableHeaders": [
+              "类别",
+              "基准",
+              "实际",
+              "差额",
+              "达成率"
+            ]
+          }
+        }
+      }
+    },
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "clusters",
+      "measures": {
+        "budget": "metric-1",
+        "actual": "metric-2"
+      }
+    },
+    "encodingOperation": {
+      "op": "put_component",
+      "id": "chart-c03",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "datasetId": "observations",
+        "title": "分组柱",
+        "config": {
+          "code": "c03",
+          "data": {},
+          "presentation": {},
+          "encoding": {
+            "orientation": "vertical",
+            "stacked": false
+          }
+        },
+        "binding": {
+          "datasetId": "observations",
+          "categoryField": "category",
+          "measures": {
+            "value": "metric-value"
+          },
+          "seriesField": "series"
+        }
+      }
+    }
+  },
+  "c04": {
+    "name": "双向偏离条形图",
+    "question": "哪些对象高于或低于同一基准？",
+    "dataNeeded": "fleets 为对象，deviations 为带符号偏离值；使用一致的基准和零线。",
+    "filterModes": [
+      "preset"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-c04",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "双向偏离条形图",
+        "config": {
+          "code": "c04",
+          "title": "双向偏离条形图",
+          "data": {
+            "fleets": [
+              "甲",
+              "乙"
+            ],
+            "deviations": [
+              2,
+              -1
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "偏离",
+              "y": "对象"
+            },
+            "seriesLabels": [
+              "偏离"
+            ],
+            "tooltipValueLabels": [
+              "偏离"
+            ],
+            "units": [
+              "%"
+            ],
+            "tableHeaders": [
+              "对象",
+              "偏离"
+            ]
+          }
+        }
+      }
+    },
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "fleets",
+      "measures": {
+        "deviations": "metric-1"
+      }
+    }
+  },
+  "c05": {
+    "name": "棒棒糖图",
+    "question": "各项得分的差距和等级是什么？",
+    "dataNeeded": "categories 对应 scores。评级需要明确 high、medium 分界及三个标签。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-c05",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "棒棒糖图",
+        "config": {
+          "code": "c05",
+          "title": "棒棒糖图",
+          "data": {
+            "categories": [
+              "甲",
+              "乙"
+            ],
+            "scores": [
+              90,
+              65
+            ]
+          },
+          "presentation": {
+            "labels": [
+              "高",
+              "中",
+              "低"
+            ],
+            "thresholds": {
+              "high": 85,
+              "medium": 70
+            },
+            "axisLabels": {
+              "x": "类别",
+              "y": "得分"
+            },
+            "seriesLabels": [
+              "连接线",
+              "得分"
+            ],
+            "tooltipValueLabels": [
+              "得分",
+              "得分"
+            ],
+            "units": [
+              "分",
+              "分"
+            ],
+            "tableHeaders": [
+              "类别",
+              "得分",
+              "等级"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "c06": {
+    "name": "哑铃跨度图",
+    "question": "每个对象在两个条件下变化多少？",
+    "dataNeeded": "hubs 为对象；offSeason、peakSeason 是同对象、同单位的两个端点。target 表示参照线。",
+    "filterModes": [
+      "preset"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-c06",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "哑铃跨度图",
+        "config": {
+          "code": "c06",
+          "title": "哑铃跨度图",
+          "data": {
+            "hubs": [
+              "甲",
+              "乙"
+            ],
+            "offSeason": [
+              60,
+              75
+            ],
+            "peakSeason": [
+              80,
+              90
+            ]
+          },
+          "presentation": {
+            "labels": [
+              "条件一",
+              "条件二"
+            ],
+            "thresholds": {
+              "target": 80
+            },
+            "axisLabels": {
+              "x": "数值",
+              "y": "对象"
+            },
+            "seriesLabels": [
+              "条件一",
+              "条件二"
+            ],
+            "tooltipValueLabels": [
+              "条件一",
+              "条件二"
+            ],
+            "units": [
+              "%",
+              "%"
+            ],
+            "tableHeaders": [
+              "对象",
+              "条件一",
+              "条件二",
+              "变化"
+            ]
+          }
+        }
+      }
+    },
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "hubs",
+      "measures": {
+        "offSeason": "metric-1",
+        "peakSeason": "metric-2"
+      }
+    }
+  },
+  "c07": {
+    "name": "重叠对比柱",
+    "question": "当前规模相对基准达到什么水平？",
+    "dataNeeded": "clusters 为类别；base2024、curr2025 为基准与当前数列，显示期间用实际标签。",
+    "filterModes": [
+      "preset"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-c07",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "重叠对比柱",
+        "config": {
+          "code": "c07",
+          "title": "重叠对比柱",
+          "data": {
+            "clusters": [
+              "甲",
+              "乙"
+            ],
+            "base2024": [
+              4,
+              5
+            ],
+            "curr2025": [
+              5,
+              4
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "类别",
+              "y": "数量"
+            },
+            "seriesLabels": [
+              "基准",
+              "当前"
+            ],
+            "tooltipValueLabels": [
+              "基准",
+              "当前"
+            ],
+            "units": [
+              "个",
+              "个"
+            ],
+            "tableHeaders": [
+              "类别",
+              "基准",
+              "当前",
+              "差额",
+              "变化率"
+            ]
+          }
+        }
+      }
+    },
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "clusters",
+      "measures": {
+        "base2024": "metric-1",
+        "curr2025": "metric-2"
+      }
+    }
+  },
+  "c08": {
+    "name": "蝴蝶图",
+    "question": "同一批类别中，左右两组哪侧较大？",
+    "dataNeeded": "categories 为共同类别；domestic、intl 为两个同单位非负系列，方向由图形处理。",
+    "filterModes": [
+      "preset"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-c08",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "蝴蝶图",
+        "config": {
+          "code": "c08",
+          "title": "蝴蝶图",
+          "data": {
+            "categories": [
+              "甲",
+              "乙"
+            ],
+            "domestic": [
+              4,
+              2
+            ],
+            "intl": [
+              3,
+              4
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "数量",
+              "y": "类别"
+            },
+            "seriesLabels": [
+              "组一",
+              "组二"
+            ],
+            "tooltipValueLabels": [
+              "组一",
+              "组二"
+            ],
+            "units": [
+              "个",
+              "个"
+            ],
+            "tableHeaders": [
+              "类别",
+              "组一",
+              "组二",
+              "合计"
+            ]
+          }
+        }
+      }
+    },
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "categories",
+      "measures": {
+        "domestic": "metric-1",
+        "intl": "metric-2"
+      }
+    }
+  },
+  "t01": {
+    "name": "单线走势图",
+    "question": "指标随时间怎样变化？",
+    "dataNeeded": "months 为按时间排序的期间，rpk 为同口径观测值。",
+    "filterModes": [
+      "preset"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-t01",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "单线走势图",
+        "config": {
+          "code": "t01",
+          "title": "单线走势图",
+          "data": {
+            "months": [
+              "T1",
+              "T2",
+              "T3"
+            ],
+            "rpk": [
+              2,
+              4,
+              3
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "期间",
+              "y": "数值"
+            },
+            "seriesLabels": [
+              "观测值"
+            ],
+            "tooltipValueLabels": [
+              "观测值"
+            ],
+            "units": [
+              "单位"
+            ],
+            "tableHeaders": [
+              "期间",
+              "数值",
+              "环比"
+            ]
+          }
+        }
+      }
+    },
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "period",
+      "categoryTarget": "months",
+      "measures": {
+        "rpk": "metric-1"
+      }
+    }
+  },
+  "t02": {
+    "name": "实测与预测折线图",
+    "question": "实际走势在哪里结束，预测从何处开始？",
+    "dataNeeded": "quarters 为时间轴，actual 与 forecast 在不适用位置填 null；forecastStartIndex 为预测首期索引。",
+    "filterModes": [
+      "preset"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-t02",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "实测与预测折线图",
+        "config": {
+          "code": "t02",
+          "title": "实测与预测折线图",
+          "data": {
+            "quarters": [
+              "T1",
+              "T2",
+              "T3"
+            ],
+            "actual": [
+              2,
+              3,
+              null
+            ],
+            "forecast": [
+              null,
+              3,
+              4
+            ]
+          },
+          "presentation": {
+            "labels": [
+              "实测",
+              "预测"
+            ],
+            "thresholds": {
+              "forecastStartIndex": 2
+            },
+            "axisLabels": {
+              "x": "期间",
+              "y": "数值"
+            },
+            "seriesLabels": [
+              "实际",
+              "预测"
+            ],
+            "tooltipValueLabels": [
+              "实际",
+              "预测"
+            ],
+            "units": [
+              "单位",
+              "单位"
+            ],
+            "tableHeaders": [
+              "期间",
+              "实际",
+              "预测"
+            ]
+          }
+        }
+      }
+    },
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "period",
+      "categoryTarget": "quarters",
+      "measures": {
+        "actual": "metric-1",
+        "forecast": "metric-2"
+      }
+    }
+  },
+  "t03": {
+    "name": "阶梯折线图",
+    "question": "数值在哪个区间边界发生跳变？",
+    "dataNeeded": "segments 为有序区间，rates 为各段固定值。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-t03",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "阶梯折线图",
+        "config": {
+          "code": "t03",
+          "title": "阶梯折线图",
+          "data": {
+            "segments": [
+              "0–10",
+              "11–20"
+            ],
+            "rates": [
+              0.2,
+              0.4
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "区间",
+              "y": "比率"
+            },
+            "seriesLabels": [
+              "比率"
+            ],
+            "tooltipValueLabels": [
+              "比率"
+            ],
+            "units": [
+              "比例"
+            ],
+            "tableHeaders": [
+              "区间",
+              "比率",
+              "变化"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "t04": {
+    "name": "堆叠面积图",
+    "question": "总量和各部分随时间怎样变化？",
+    "dataNeeded": "quarters 为期间，premium、economy、cargo、ancillary 为四个同单位可加总的系列。",
+    "filterModes": [
+      "preset"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-t04",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "堆叠面积图",
+        "config": {
+          "code": "t04",
+          "title": "堆叠面积图",
+          "data": {
+            "quarters": [
+              "T1",
+              "T2",
+              "T3"
+            ],
+            "premium": [
+              1,
+              2,
+              2
+            ],
+            "economy": [
+              2,
+              3,
+              2
+            ],
+            "cargo": [
+              1,
+              1,
+              2
+            ],
+            "ancillary": [
+              2,
+              1,
+              2
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "期间",
+              "y": "数量"
+            },
+            "seriesLabels": [
+              "甲",
+              "乙",
+              "丙",
+              "丁"
+            ],
+            "tooltipValueLabels": [
+              "甲",
+              "乙",
+              "丙",
+              "丁"
+            ],
+            "units": [
+              "个",
+              "个",
+              "个",
+              "个"
+            ],
+            "tableHeaders": [
+              "期间",
+              "甲",
+              "乙",
+              "丙",
+              "丁"
+            ]
+          }
+        }
+      }
+    },
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "period",
+      "categoryTarget": "quarters",
+      "measures": {
+        "premium": "metric-1",
+        "economy": "metric-2",
+        "cargo": "metric-3",
+        "ancillary": "metric-4"
+      }
+    }
+  },
+  "t05": {
+    "name": "斜率图",
+    "question": "哪些对象从第一期到第二期上升或下降？",
+    "dataNeeded": "stages 为两个期间，lines 每项含对象名 name 和按两期顺序排列的 data。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-t05",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "斜率图",
+        "config": {
+          "code": "t05",
+          "title": "斜率图",
+          "data": {
+            "stages": [
+              "前期",
+              "后期"
+            ],
+            "lines": [
+              {
+                "name": "甲",
+                "data": [
+                  2,
+                  4
+                ]
+              },
+              {
+                "name": "乙",
+                "data": [
+                  4,
+                  3
+                ]
+              },
+              {
+                "name": "丙",
+                "data": [
+                  1,
+                  2
+                ]
+              }
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "期间",
+              "y": "数值"
+            },
+            "seriesLabels": [
+              "甲",
+              "乙",
+              "丙"
+            ],
+            "tooltipValueLabels": [
+              "数值"
+            ],
+            "units": [
+              "单位"
+            ],
+            "tableHeaders": [
+              "对象",
+              "前期",
+              "后期"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "t06": {
+    "name": "双轴柱线图",
+    "question": "两个单位不同的指标在同一期间如何变动？",
+    "dataNeeded": "month 与 quarter 各含 categories、revenue（左轴）及 yieldGrowth（右轴）；增长率由对应期间的基数重算。",
+    "filterModes": [
+      "preset"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-t06",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "双轴柱线图",
+        "config": {
+          "code": "t06",
+          "title": "双轴柱线图",
+          "data": {
+            "month": {
+              "categories": [
+                "01",
+                "02",
+                "03"
+              ],
+              "revenue": [
+                2,
+                3,
+                4
+              ],
+              "yieldGrowth": [
+                10,
+                12,
+                8
+              ]
+            },
+            "quarter": {
+              "categories": [
+                "Q1"
+              ],
+              "revenue": [
+                9
+              ],
+              "yieldGrowth": [
+                10
+              ]
+            }
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "期间",
+              "leftY": "数量",
+              "rightY": "变化率"
+            },
+            "seriesLabels": [
+              "数量",
+              "变化率"
+            ],
+            "tooltipValueLabels": [
+              "数量",
+              "变化率"
+            ],
+            "units": [
+              "单位",
+              "%"
+            ],
+            "tableHeaders": [
+              "期间",
+              "数量",
+              "变化率"
+            ]
+          },
+          "unit": "单位"
+        }
+      }
+    },
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "period",
+      "categoryTarget": "categories",
+      "measures": {
+        "revenue": "metric-1",
+        "yieldGrowth": "metric-2"
+      }
+    }
+  },
+  "k01": {
+    "name": "中心指标环形图",
+    "question": "一个整体由哪些互斥部分构成？",
+    "dataNeeded": "demographics 每项含 name 和非负 value；展示百分比须有明确分母。",
+    "filterModes": [
+      "encoding"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-k01",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "中心指标环形图",
+        "config": {
+          "code": "k01",
+          "title": "中心指标环形图",
+          "data": {
+            "demographics": [
+              {
+                "name": "甲",
+                "value": 60
+              },
+              {
+                "name": "乙",
+                "value": 40
+              }
+            ]
+          },
+          "presentation": {
+            "tooltipValueLabels": [
+              "占比"
+            ],
+            "units": [
+              "%"
+            ],
+            "tableHeaders": [
+              "类别",
+              "占比"
+            ]
+          }
+        }
+      }
+    },
+    "encodingOperation": {
+      "op": "put_component",
+      "id": "chart-k01",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "datasetId": "observations",
+        "title": "分类构成",
+        "config": {
+          "code": "k01",
+          "data": {},
+          "presentation": {},
+          "encoding": {}
+        },
+        "binding": {
+          "datasetId": "observations",
+          "categoryField": "category",
+          "measures": {
+            "value": "metric-value"
+          }
+        }
+      }
+    }
+  },
+  "k02": {
+    "name": "百分比堆叠条形图",
+    "question": "不同组之间的构成有何差别？",
+    "dataNeeded": "hubs 为分组，appDirect、corpDirect、ota 为三项份额；同组之和为 100。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-k02",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "百分比堆叠条形图",
+        "config": {
+          "code": "k02",
+          "title": "百分比堆叠条形图",
+          "data": {
+            "hubs": [
+              "甲",
+              "乙"
+            ],
+            "appDirect": [
+              40,
+              50
+            ],
+            "corpDirect": [
+              30,
+              20
+            ],
+            "ota": [
+              30,
+              30
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "占比",
+              "y": "组别"
+            },
+            "seriesLabels": [
+              "一",
+              "二",
+              "三"
+            ],
+            "tooltipValueLabels": [
+              "一",
+              "二",
+              "三"
+            ],
+            "units": [
+              "%",
+              "%",
+              "%"
+            ],
+            "tableHeaders": [
+              "组别",
+              "一",
+              "二",
+              "三"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "k03": {
+    "name": "矩形树图",
+    "question": "哪些项目占据总量的大部分？",
+    "dataNeeded": "assets 每项含 name、非负 value；面积按同一可加总指标比较。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-k03",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "矩形树图",
+        "config": {
+          "code": "k03",
+          "title": "矩形树图",
+          "data": {
+            "assets": [
+              {
+                "name": "甲",
+                "value": 6
+              },
+              {
+                "name": "乙",
+                "value": 4
+              }
+            ]
+          },
+          "presentation": {
+            "seriesLabels": [
+              "数量"
+            ],
+            "tooltipValueLabels": [
+              "数量"
+            ],
+            "units": [
+              "个"
+            ],
+            "tableHeaders": [
+              "项目",
+              "数量",
+              "占比"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "k04": {
+    "name": "帕累托图",
+    "question": "前几项能解释多大比例的总数？",
+    "dataNeeded": "causes 按 counts 降序，cumPercent 为该顺序的累计百分数，末项为 100。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-k04",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "帕累托图",
+        "config": {
+          "code": "k04",
+          "title": "帕累托图",
+          "data": {
+            "causes": [
+              "甲",
+              "乙"
+            ],
+            "counts": [
+              8,
+              2
+            ],
+            "cumPercent": [
+              80,
+              100
+            ]
+          },
+          "presentation": {
+            "labels": [
+              "主要",
+              "其他"
+            ],
+            "thresholds": {
+              "primaryShare": 80
+            },
+            "axisLabels": {
+              "x": "类别",
+              "y": "次数"
+            },
+            "seriesLabels": [
+              "次数",
+              "累计占比"
+            ],
+            "tooltipValueLabels": [
+              "次数",
+              "累计占比"
+            ],
+            "units": [
+              "次",
+              "%"
+            ],
+            "tableHeaders": [
+              "类别",
+              "次数",
+              "累计占比",
+              "分类"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "k05": {
+    "name": "实心饼图",
+    "question": "少数类别各占整体多少？",
+    "dataNeeded": "shares 每项含 name、value；此处 value 是百分比。totals.value 填用于回算各部分数量的总量。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-k05",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "实心饼图",
+        "config": {
+          "code": "k05",
+          "title": "实心饼图",
+          "data": {
+            "shares": [
+              {
+                "name": "甲",
+                "value": 60
+              },
+              {
+                "name": "乙",
+                "value": 40
+              }
+            ]
+          },
+          "presentation": {
+            "totals": {
+              "value": 10
+            },
+            "tooltipValueLabels": [
+              "占比"
+            ],
+            "units": [
+              "%"
+            ],
+            "tableHeaders": [
+              "类别",
+              "占比",
+              "数量"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "k06": {
+    "name": "双层嵌套饼图",
+    "question": "每个父类和其子项分别贡献多少？",
+    "dataNeeded": "hierarchy 每项含父级 name 和 children，子项含 name、value；所有叶值共用分母。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-k06",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "双层嵌套饼图",
+        "config": {
+          "code": "k06",
+          "title": "双层嵌套饼图",
+          "data": {
+            "hierarchy": [
+              {
+                "name": "甲",
+                "children": [
+                  {
+                    "name": "甲一",
+                    "value": 40
+                  },
+                  {
+                    "name": "甲二",
+                    "value": 20
+                  }
+                ]
+              },
+              {
+                "name": "乙",
+                "children": [
+                  {
+                    "name": "乙一",
+                    "value": 40
+                  }
+                ]
+              }
+            ]
+          },
+          "presentation": {
+            "labels": [
+              "甲",
+              "乙"
+            ],
+            "thresholds": {
+              "primaryShare": 50
+            },
+            "seriesLabels": [
+              "层级"
+            ],
+            "tooltipValueLabels": [
+              "占比"
+            ],
+            "units": [
+              "%"
+            ],
+            "tableHeaders": [
+              "父级",
+              "节点",
+              "层级",
+              "占比"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "d01": {
+    "name": "分箱直方图",
+    "question": "观测值落在哪些区间最多？",
+    "dataNeeded": "brackets 为已计算的有序区间，counts 为同一批样本在各区间的非负频数。",
+    "filterModes": [
+      "preset"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-d01",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "分箱直方图",
+        "config": {
+          "code": "d01",
+          "title": "分箱直方图",
+          "data": {
+            "brackets": [
+              "[0,1)",
+              "[1,2)"
+            ],
+            "counts": [
+              4,
+              7
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "区间",
+              "y": "频数"
+            },
+            "seriesLabels": [
+              "频数"
+            ],
+            "tooltipValueLabels": [
+              "频数"
+            ],
+            "units": [
+              "个"
+            ],
+            "tableHeaders": [
+              "区间",
+              "频数",
+              "占比"
+            ]
+          }
+        }
+      }
+    },
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "brackets",
+      "measures": {
+        "counts": "metric-1"
+      }
+    }
+  },
+  "d02": {
+    "name": "分组箱线图",
+    "question": "哪些组的中位数或离散程度不同？",
+    "dataNeeded": "categories 为组，boxData 每组为五数数组，依次为下端、P25、中位数、P75、上端。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-d02",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "分组箱线图",
+        "config": {
+          "code": "d02",
+          "title": "分组箱线图",
+          "data": {
+            "categories": [
+              "甲",
+              "乙"
+            ],
+            "boxData": [
+              [
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              [
+                2,
+                3,
+                5,
+                7,
+                8
+              ]
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "组别",
+              "y": "数值"
+            },
+            "seriesLabels": [
+              "分布"
+            ],
+            "tooltipValueLabels": [
+              "下端",
+              "P25",
+              "中位数",
+              "P75",
+              "上端"
+            ],
+            "units": [
+              "单位",
+              "单位",
+              "单位",
+              "单位",
+              "单位"
+            ],
+            "tableHeaders": [
+              "组别",
+              "下端",
+              "中位数",
+              "上端"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "d03": {
+    "name": "密度曲线",
+    "question": "分布在哪里集中，是否存在多个峰？",
+    "dataNeeded": "plfRange 为有序取值点，density 为已估计的非负密度；需要已知估计口径。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-d03",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "密度曲线",
+        "config": {
+          "code": "d03",
+          "title": "密度曲线",
+          "data": {
+            "plfRange": [
+              "0",
+              "1",
+              "2"
+            ],
+            "density": [
+              0.2,
+              0.6,
+              0.2
+            ]
+          },
+          "presentation": {
+            "labels": [
+              "峰值",
+              "其他"
+            ],
+            "axisLabels": {
+              "x": "取值",
+              "y": "密度"
+            },
+            "seriesLabels": [
+              "密度"
+            ],
+            "tooltipValueLabels": [
+              "密度"
+            ],
+            "units": [
+              "密度"
+            ],
+            "tableHeaders": [
+              "取值",
+              "密度",
+              "特征"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "d04": {
+    "name": "时段热力矩阵",
+    "question": "在星期和小时的哪些组合中数值最高？",
+    "dataNeeded": "days、hours 定义两轴；data 每项为 [小时索引, 星期索引, 数值]。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-d04",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "时段热力矩阵",
+        "config": {
+          "code": "d04",
+          "title": "时段热力矩阵",
+          "data": {
+            "days": [
+              "周一",
+              "周二"
+            ],
+            "hours": [
+              "00:00",
+              "01:00"
+            ],
+            "data": [
+              [
+                0,
+                0,
+                1
+              ],
+              [
+                1,
+                0,
+                2
+              ],
+              [
+                0,
+                1,
+                3
+              ],
+              [
+                1,
+                1,
+                4
+              ]
+            ]
+          },
+          "presentation": {
+            "domains": {
+              "visualMap": [
+                0,
+                4
+              ]
+            },
+            "axisLabels": {
+              "x": "小时",
+              "y": "星期"
+            },
+            "seriesLabels": [
+              "数值"
+            ],
+            "tooltipValueLabels": [
+              "数值"
+            ],
+            "units": [
+              "单位"
+            ],
+            "tableHeaders": [
+              "星期",
+              "小时",
+              "数值"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "f01": {
+    "name": "转化漏斗",
+    "question": "逐阶段保留下来的数量有多少？",
+    "dataNeeded": "stages 按流程排序，每项含 name、value；计算转化率要使用同一批对象。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-f01",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "转化漏斗",
+        "config": {
+          "code": "f01",
+          "title": "转化漏斗",
+          "data": {
+            "stages": [
+              {
+                "name": "阶段一",
+                "value": 10
+              },
+              {
+                "name": "阶段二",
+                "value": 6
+              }
+            ]
+          },
+          "presentation": {
+            "seriesLabels": [
+              "数量"
+            ],
+            "tooltipValueLabels": [
+              "数量"
+            ],
+            "units": [
+              "个"
+            ],
+            "tableHeaders": [
+              "阶段",
+              "数量",
+              "转化率"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "f02": {
+    "name": "桑基流向图",
+    "question": "数量从哪些来源流到哪些去向？",
+    "dataNeeded": "nodes 含唯一 name；links 含 source、target、非负 value，端点引用节点名。动态编码模式表达节点顺序，连线不表示流量。",
+    "filterModes": [
+      "encoding"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-f02",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "桑基流向图",
+        "config": {
+          "code": "f02",
+          "title": "桑基流向图",
+          "data": {
+            "nodes": [
+              {
+                "name": "甲"
+              },
+              {
+                "name": "乙"
+              }
+            ],
+            "links": [
+              {
+                "source": "甲",
+                "target": "乙",
+                "value": 5
+              }
+            ]
+          },
+          "presentation": {
+            "seriesLabels": [
+              "流量"
+            ],
+            "tooltipValueLabels": [
+              "流量"
+            ],
+            "units": [
+              "单位"
+            ],
+            "tableHeaders": [
+              "起点",
+              "终点",
+              "流量"
+            ]
+          }
+        }
+      }
+    },
+    "encodingOperation": {
+      "op": "put_component",
+      "id": "chart-f02",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "datasetId": "observations",
+        "title": "顺序流程",
+        "config": {
+          "code": "f02",
+          "data": {},
+          "presentation": {},
+          "encoding": {
+            "categoryOrder": [
+              "甲",
+              "乙"
+            ]
+          }
+        },
+        "binding": {
+          "datasetId": "observations",
+          "categoryField": "category",
+          "measures": {
+            "value": "metric-value"
+          }
+        }
+      }
+    }
+  },
+  "f03": {
+    "name": "批次留存矩阵",
+    "question": "不同起始批次在相同相对期间保留了多少？",
+    "dataNeeded": "cohorts 为批次，months 为相对期间，matrix 每项为 [期间索引, 批次索引, 留存百分数]；未到达的期间省略。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-f03",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "批次留存矩阵",
+        "config": {
+          "code": "f03",
+          "title": "批次留存矩阵",
+          "data": {
+            "cohorts": [
+              "甲",
+              "乙"
+            ],
+            "months": [
+              "M0",
+              "M1",
+              "M2",
+              "M3"
+            ],
+            "matrix": [
+              [
+                0,
+                0,
+                100
+              ],
+              [
+                1,
+                0,
+                80
+              ],
+              [
+                2,
+                0,
+                70
+              ],
+              [
+                3,
+                0,
+                50
+              ],
+              [
+                0,
+                1,
+                100
+              ],
+              [
+                1,
+                1,
+                90
+              ]
+            ]
+          },
+          "presentation": {
+            "domains": {
+              "visualMap": [
+                0,
+                100
+              ]
+            },
+            "axisLabels": {
+              "x": "相对期间",
+              "y": "批次"
+            },
+            "seriesLabels": [
+              "留存率"
+            ],
+            "tooltipValueLabels": [
+              "留存率"
+            ],
+            "units": [
+              "%"
+            ],
+            "tableHeaders": [
+              "批次",
+              "M0",
+              "M1",
+              "M2",
+              "M3"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "fn01": {
+    "name": "瀑布归因图",
+    "question": "哪些增减项把起点推到终点？",
+    "dataNeeded": "categories 为起点、各因素、终点；baseSteps 为柱底偏移，deltas 为带符号变动或端点总值，labels 为相应显示值。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-fn01",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "瀑布归因图",
+        "config": {
+          "code": "fn01",
+          "title": "瀑布归因图",
+          "data": {
+            "categories": [
+              "期初",
+              "增加",
+              "减少",
+              "期末"
+            ],
+            "baseSteps": [
+              0,
+              5,
+              6,
+              0
+            ],
+            "deltas": [
+              5,
+              3,
+              -2,
+              6
+            ],
+            "labels": [
+              "5",
+              "+3",
+              "-2",
+              "6"
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "变动项",
+              "y": "数值"
+            },
+            "seriesLabels": [
+              "变动"
+            ],
+            "tooltipValueLabels": [
+              "数值"
+            ],
+            "units": [
+              "单位"
+            ],
+            "tableHeaders": [
+              "项目",
+              "数值",
+              "说明"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "fn02": {
+    "name": "收支平衡趋势图",
+    "question": "两条可比序列在何时持平或相交？",
+    "dataNeeded": "quarters 为期间，revenue 和 cost 同期同单位；差额由两者相减。",
+    "filterModes": [
+      "preset"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-fn02",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "收支平衡趋势图",
+        "config": {
+          "code": "fn02",
+          "title": "收支平衡趋势图",
+          "data": {
+            "quarters": [
+              "T1",
+              "T2",
+              "T3"
+            ],
+            "revenue": [
+              2,
+              3,
+              5
+            ],
+            "cost": [
+              3,
+              3,
+              4
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "期间",
+              "y": "数值"
+            },
+            "seriesLabels": [
+              "流入",
+              "流出"
+            ],
+            "tooltipValueLabels": [
+              "流入",
+              "流出"
+            ],
+            "units": [
+              "单位",
+              "单位"
+            ],
+            "tableHeaders": [
+              "期间",
+              "流入",
+              "流出",
+              "净值"
+            ]
+          }
+        }
+      }
+    },
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "period",
+      "categoryTarget": "quarters",
+      "measures": {
+        "revenue": "metric-1",
+        "cost": "metric-2"
+      }
+    }
+  },
+  "fn03": {
+    "name": "敏感性龙卷风图",
+    "question": "哪个变量的扰动对同一结果影响最大？",
+    "dataNeeded": "variables 为变量，negative、positive 为各自负向及正向情景相对基准的影响。",
+    "filterModes": [
+      "preset"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-fn03",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "敏感性龙卷风图",
+        "config": {
+          "code": "fn03",
+          "title": "敏感性龙卷风图",
+          "data": {
+            "variables": [
+              "甲",
+              "乙"
+            ],
+            "negative": [
+              -4,
+              -2
+            ],
+            "positive": [
+              5,
+              3
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "影响量",
+              "y": "变量"
+            },
+            "seriesLabels": [
+              "负向",
+              "正向"
+            ],
+            "tooltipValueLabels": [
+              "负向",
+              "正向"
+            ],
+            "units": [
+              "单位",
+              "单位"
+            ],
+            "tableHeaders": [
+              "变量",
+              "负向影响",
+              "正向影响"
+            ]
+          }
+        }
+      }
+    },
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "variables",
+      "measures": {
+        "negative": "metric-1",
+        "positive": "metric-2"
+      }
+    }
+  },
+  "fn04": {
+    "name": "基准指数走势",
+    "question": "不同规模的序列从同一基期起增长多快？",
+    "dataNeeded": "nodes 为期间；east、south、north、west 为统一基期归一到 100 的四个序列。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-fn04",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "基准指数走势",
+        "config": {
+          "code": "fn04",
+          "title": "基准指数走势",
+          "data": {
+            "nodes": [
+              "T1",
+              "T2",
+              "T3"
+            ],
+            "east": [
+              100,
+              110,
+              120
+            ],
+            "south": [
+              100,
+              101,
+              105
+            ],
+            "north": [
+              100,
+              98,
+              99
+            ],
+            "west": [
+              100,
+              105,
+              111
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "期间",
+              "y": "指数"
+            },
+            "seriesLabels": [
+              "甲",
+              "乙",
+              "丙",
+              "丁"
+            ],
+            "tooltipValueLabels": [
+              "甲",
+              "乙",
+              "丙",
+              "丁"
+            ],
+            "units": [
+              "指数",
+              "指数",
+              "指数",
+              "指数"
+            ],
+            "tableHeaders": [
+              "期间",
+              "甲",
+              "乙",
+              "丙",
+              "丁"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "m01": {
+    "name": "多指标子弹图",
+    "question": "哪些指标超过共同目标线，差距是多少？",
+    "dataNeeded": "metrics 为名称，actual 是同尺度的实际值，target 是共享目标标量；单位不同时先归一。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-m01",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "多指标子弹图",
+        "config": {
+          "code": "m01",
+          "title": "多指标子弹图",
+          "data": {
+            "metrics": [
+              "甲",
+              "乙"
+            ],
+            "actual": [
+              90,
+              105
+            ],
+            "target": 100
+          },
+          "presentation": {
+            "labels": [
+              "低于目标",
+              "达到目标"
+            ],
+            "thresholds": {
+              "target": 100
+            },
+            "axisLabels": {
+              "x": "达成率",
+              "y": "指标"
+            },
+            "seriesLabels": [
+              "实际"
+            ],
+            "tooltipValueLabels": [
+              "实际"
+            ],
+            "units": [
+              "%"
+            ],
+            "tableHeaders": [
+              "指标",
+              "实际",
+              "目标",
+              "差距"
+            ]
+          },
+          "unit": "%"
+        }
+      }
+    }
+  },
+  "m02": {
+    "name": "情景预测扇形图",
+    "question": "预测区间随时间扩大还是收敛？",
+    "dataNeeded": "quarters 为期间，baseline、optimistic、pessimistic 为同一模型口径的中、上、下路径。按情景或区间的真实含义标注。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-m02",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "情景预测扇形图",
+        "config": {
+          "code": "m02",
+          "title": "情景预测扇形图",
+          "data": {
+            "quarters": [
+              "T1",
+              "T2",
+              "T3"
+            ],
+            "baseline": [
+              5,
+              6,
+              7
+            ],
+            "optimistic": [
+              5,
+              7,
+              9
+            ],
+            "pessimistic": [
+              5,
+              5,
+              5
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "期间",
+              "y": "预测值"
+            },
+            "seriesLabels": [
+              "中位路径",
+              "上界",
+              "下界"
+            ],
+            "tooltipValueLabels": [
+              "中位路径",
+              "上界",
+              "下界"
+            ],
+            "units": [
+              "单位",
+              "单位",
+              "单位"
+            ],
+            "tableHeaders": [
+              "期间",
+              "中位路径",
+              "上界",
+              "下界"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "m03": {
+    "name": "阈值监控图",
+    "question": "哪些对象超过已定义的警戒线？",
+    "dataNeeded": "airports 为对象，overage 为监控值，thresholds.warning 与数值单位一致。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-m03",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "阈值监控图",
+        "config": {
+          "code": "m03",
+          "title": "阈值监控图",
+          "data": {
+            "airports": [
+              "甲",
+              "乙"
+            ],
+            "overage": [
+              4,
+              7
+            ]
+          },
+          "presentation": {
+            "labels": [
+              "超限",
+              "正常"
+            ],
+            "thresholds": {
+              "warning": 5
+            },
+            "axisLabels": {
+              "x": "对象",
+              "y": "监控值"
+            },
+            "seriesLabels": [
+              "监控值"
+            ],
+            "tooltipValueLabels": [
+              "监控值"
+            ],
+            "units": [
+              "%"
+            ],
+            "tableHeaders": [
+              "对象",
+              "监控值",
+              "状态"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "m04": {
+    "name": "半环进度仪表图",
+    "question": "单项进度在给定量程的什么位置？",
+    "dataNeeded": "rate 为百分数，target 为目标显示文本，domains.value 为刻度范围。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-m04",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "半环进度仪表图",
+        "config": {
+          "code": "m04",
+          "title": "半环进度仪表图",
+          "data": {
+            "rate": 80,
+            "target": "100%"
+          },
+          "presentation": {
+            "labels": [
+              "进度",
+              "进行中"
+            ],
+            "domains": {
+              "value": [
+                0,
+                100
+              ]
+            },
+            "seriesLabels": [
+              "进度"
+            ],
+            "tooltipValueLabels": [
+              "进度"
+            ],
+            "units": [
+              "%"
+            ],
+            "tableHeaders": [
+              "指标",
+              "进度",
+              "目标",
+              "状态"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "r01": {
+    "name": "四象限散点图",
+    "question": "各对象在两个指标上落入哪个象限？",
+    "dataNeeded": "routes 每行 [x, y, 对象名]；thresholds.x 和 thresholds.y 按有依据的分界设置。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-r01",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "四象限散点图",
+        "config": {
+          "code": "r01",
+          "title": "四象限散点图",
+          "data": {
+            "routes": [
+              [
+                2,
+                5,
+                "甲"
+              ],
+              [
+                6,
+                3,
+                "乙"
+              ]
+            ]
+          },
+          "presentation": {
+            "thresholds": {
+              "x": 4,
+              "y": 4
+            },
+            "axisLabels": {
+              "x": "指标一",
+              "y": "指标二"
+            },
+            "seriesLabels": [
+              "对象"
+            ],
+            "tooltipValueLabels": [
+              "指标一",
+              "指标二"
+            ],
+            "units": [
+              "单位",
+              "单位"
+            ],
+            "tableHeaders": [
+              "对象",
+              "指标一",
+              "指标二",
+              "象限"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "r02": {
+    "name": "气泡散点图",
+    "question": "两个指标如何关联，第三个量的规模多大？",
+    "dataNeeded": "clusters 每行 [x, y, 非负规模, 对象名]；同一行对应同一对象。动态编码省略 sizeBy 时点等大。",
+    "filterModes": [
+      "preset",
+      "encoding"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-r02",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "气泡散点图",
+        "config": {
+          "code": "r02",
+          "title": "气泡散点图",
+          "data": {
+            "clusters": [
+              [
+                2,
+                5,
+                3,
+                "甲"
+              ],
+              [
+                4,
+                7,
+                6,
+                "乙"
+              ]
+            ]
+          },
+          "presentation": {
+            "axisLabels": {
+              "x": "指标一",
+              "y": "指标二"
+            },
+            "seriesLabels": [
+              "对象"
+            ],
+            "tooltipValueLabels": [
+              "指标一",
+              "指标二",
+              "比值",
+              "规模"
+            ],
+            "units": [
+              "单位",
+              "单位",
+              "倍",
+              "个"
+            ],
+            "tableHeaders": [
+              "对象",
+              "指标一",
+              "指标二",
+              "比值",
+              "规模"
+            ]
+          }
+        }
+      }
+    },
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "clusters",
+      "measures": {
+        "x": "metric-1",
+        "y": "metric-2",
+        "size": "metric-3"
+      }
+    },
+    "encodingOperation": {
+      "op": "put_component",
+      "id": "chart-r02",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "datasetId": "observations",
+        "title": "等大散点",
+        "config": {
+          "code": "r02",
+          "data": {},
+          "presentation": {},
+          "encoding": {
+            "symbolSize": 18
+          }
+        },
+        "binding": {
+          "datasetId": "observations",
+          "categoryField": "category",
+          "measures": {
+            "x": "metric-x",
+            "y": "metric-y"
+          }
+        }
+      }
+    }
+  },
+  "r03": {
+    "name": "相关系数热力矩阵",
+    "question": "哪些变量具有较强的正相关或负相关？",
+    "dataNeeded": "dimensions 是两轴共用的变量列表，matrix 每项为 [列索引, 行索引, 相关系数]。系数需预先计算；动态编码也可显示其他已定义的格值。",
+    "filterModes": [
+      "encoding"
+    ],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-r03",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "相关系数热力矩阵",
+        "config": {
+          "code": "r03",
+          "title": "相关系数热力矩阵",
+          "data": {
+            "dimensions": [
+              "指标一",
+              "指标二"
+            ],
+            "matrix": [
+              [
+                0,
+                0,
+                1
+              ],
+              [
+                1,
+                0,
+                0.4
+              ],
+              [
+                0,
+                1,
+                0.4
+              ],
+              [
+                1,
+                1,
+                1
+              ]
+            ]
+          },
+          "presentation": {
+            "domains": {
+              "visualMap": [
+                -1,
+                1
+              ]
+            },
+            "axisLabels": {
+              "x": "变量",
+              "y": "变量"
+            },
+            "seriesLabels": [
+              "系数"
+            ],
+            "tooltipValueLabels": [
+              "系数"
+            ],
+            "units": [
+              "系数"
+            ],
+            "tableHeaders": [
+              "变量一",
+              "变量二",
+              "系数"
+            ]
+          }
+        }
+      }
+    },
+    "encodingOperation": {
+      "op": "put_component",
+      "id": "chart-r03",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "datasetId": "observations",
+        "title": "行列矩阵",
+        "config": {
+          "code": "r03",
+          "data": {},
+          "presentation": {},
+          "encoding": {}
+        },
+        "binding": {
+          "datasetId": "observations",
+          "categoryField": "category",
+          "measures": {
+            "value": "metric-value"
+          },
+          "seriesField": "column"
+        }
+      }
+    }
+  },
+  "r04": {
+    "name": "网络关系图",
+    "question": "哪些节点相连，哪些节点连接最多？",
+    "dataNeeded": "nodes 含唯一 name，links 的 source、target 引用节点名。连线表达关系。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-r04",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "网络关系图",
+        "config": {
+          "code": "r04",
+          "title": "网络关系图",
+          "data": {
+            "nodes": [
+              {
+                "name": "甲"
+              },
+              {
+                "name": "乙"
+              }
+            ],
+            "links": [
+              {
+                "source": "甲",
+                "target": "乙"
+              }
+            ]
+          },
+          "presentation": {
+            "labels": [
+              "主节点",
+              "节点",
+              "关系",
+              "对象"
+            ],
+            "thresholds": {
+              "primaryNodeSize": 20
+            },
+            "seriesLabels": [
+              "网络"
+            ],
+            "tooltipValueLabels": [
+              "连接数"
+            ],
+            "units": [
+              "条"
+            ],
+            "tableHeaders": [
+              "节点",
+              "连接数",
+              "层级"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "r05": {
+    "name": "多维雷达图",
+    "question": "多个对象的维度轮廓在哪些轴上不同？",
+    "dataNeeded": "indicators 每项含 name、max；seriesData 每项含 name、按轴顺序的 value 数组。domains.indicators 给出每轴上下界。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "chart-r05",
+      "value": {
+        "kind": "legacy",
+        "family": "chart",
+        "sourceId": "source",
+        "title": "多维雷达图",
+        "config": {
+          "code": "r05",
+          "title": "多维雷达图",
+          "data": {
+            "indicators": [
+              {
+                "name": "一",
+                "max": 100
+              },
+              {
+                "name": "二",
+                "max": 100
+              },
+              {
+                "name": "三",
+                "max": 100
+              },
+              {
+                "name": "四",
+                "max": 100
+              },
+              {
+                "name": "五",
+                "max": 100
+              }
+            ],
+            "seriesData": [
+              {
+                "name": "实测",
+                "value": [
+                  50,
+                  60,
+                  70,
+                  80,
+                  90
+                ]
+              },
+              {
+                "name": "基准",
+                "value": [
+                  60,
+                  60,
+                  60,
+                  60,
+                  60
+                ]
+              }
+            ]
+          },
+          "presentation": {
+            "domains": {
+              "indicators": [
+                [
+                  0,
+                  100
+                ],
+                [
+                  0,
+                  100
+                ],
+                [
+                  0,
+                  100
+                ],
+                [
+                  0,
+                  100
+                ],
+                [
+                  0,
+                  100
+                ]
+              ]
+            },
+            "seriesLabels": [
+              "实测",
+              "基准"
+            ],
+            "tooltipValueLabels": [
+              "实测",
+              "基准"
+            ],
+            "units": [
+              "分",
+              "分"
+            ],
+            "tableHeaders": [
+              "维度",
+              "实测",
+              "基准",
+              "差异"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "histogram": {
+    "name": "原始观测直方图",
+    "question": "没有现成分箱时，单一数值变量如何分布？",
+    "dataNeeded": "x 为数值字段。bins 为 1–100 的整数，默认 20；等宽分箱。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "plot-histogram",
+      "value": {
+        "kind": "statistical",
+        "title": "原始观测直方图",
+        "datasetId": "observations",
+        "plot": {
+          "type": "histogram",
+          "x": "value",
+          "bins": 20
+        },
+        "analysis": {
+          "definition": "一行对应一次观测。",
+          "unit": "单位"
+        }
+      }
+    }
+  },
+  "boxplot": {
+    "name": "原始观测箱线图",
+    "question": "按组比较分位数和离群点时，原始样本是什么分布？",
+    "dataNeeded": "x 为分组字段，y 为数值字段；最多 20 组，须线按 1.5 倍四分位距计算。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "plot-boxplot",
+      "value": {
+        "kind": "statistical",
+        "title": "原始观测箱线图",
+        "datasetId": "observations",
+        "plot": {
+          "type": "boxplot",
+          "x": "group",
+          "y": "value"
+        },
+        "analysis": {
+          "definition": "一行对应一次观测。",
+          "unit": "单位"
+        }
+      }
+    }
+  },
+  "regression": {
+    "name": "线性回归图",
+    "question": "两个数值变量的线性关系是什么？",
+    "dataNeeded": "x、y 为同一行的数值字段。至少 3 条完整观测，且 x 有不同取值；拟合普通最小二乘直线。",
+    "filterModes": [],
+    "operation": {
+      "op": "put_component",
+      "id": "plot-regression",
+      "value": {
+        "kind": "statistical",
+        "title": "线性回归图",
+        "datasetId": "observations",
+        "plot": {
+          "type": "regression",
+          "x": "xValue",
+          "y": "yValue"
+        },
+        "analysis": {
+          "definition": "一行对应一次观测。",
+          "unit": "单位"
+        }
+      }
+    }
+  }
+}

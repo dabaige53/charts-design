@@ -1,7 +1,12 @@
 name: Apple Silicon macOS release
 on:
   push:
+    branches: [main]
     tags: ['v*.*.*']
+    paths:
+      - runtime-core/Cargo.toml
+      - runtime-core/Cargo.lock
+      - runtime-core/rust-toolchain.toml
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,6 +21,11 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: '11.0'
       CXXFLAGS: '-g0'
+      CACHE_ONLY: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'true' || 'false' }}
+      NATIVE_CACHE_PATHS: |
+        ~/.cargo/registry
+        ~/.cargo/git
+        runtime-core/target
     steps:
       - uses: actions/checkout@v5
         with:
@@ -26,29 +36,48 @@ jobs:
       - name: Verify the release tag
         if: github.ref_type == 'tag'
         run: test "$GITHUB_REF_NAME" = "v$(bun -p "require('./package.json').version")"
+      - name: Compute the Apple Silicon dependency cache key
+        id: cache_key
+        run: |
+          dependency_key=$(bun bin/native-cache-key.mjs)
+          echo "key=native-package-aarch64-apple-darwin-deps-$dependency_key" >> "$GITHUB_OUTPUT"
+      - name: Check for an existing main cache
+        id: cache_check
+        if: env.CACHE_ONLY == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.NATIVE_CACHE_PATHS }}
+          key: ${{ steps.cache_key.outputs.key }}
+          lookup-only: true
       - name: Restore the Apple Silicon build cache
+        if: steps.cache_check.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            runtime-core/target
-          key: native-package-aarch64-apple-darwin-${{ hashFiles('runtime-core/rust-toolchain.toml', 'runtime-core/Cargo.lock') }}
+          path: ${{ env.NATIVE_CACHE_PATHS }}
+          key: ${{ steps.cache_key.outputs.key }}
           restore-keys: native-package-aarch64-apple-darwin-
       - name: Prepare the bundled UI
+        if: env.CACHE_ONLY != 'true'
         run: |
           bun run ui:install
           bun run ui:prepare
       - name: Compile the Apple Silicon runtime
+        if: steps.cache_check.outputs.cache-hit != 'true'
         working-directory: runtime-core
         run: |
           rustup target add aarch64-apple-darwin
           cargo build --release --locked --target aarch64-apple-darwin --bin charts-design-core
+      - name: Stage the release binary
+        if: env.CACHE_ONLY != 'true'
+        working-directory: runtime-core
+        run: |
           mkdir -p native/darwin-arm64
           install -m 755 target/aarch64-apple-darwin/release/charts-design-core native/darwin-arm64/charts-design-core
       - name: Package the binary, UI and Skills
+        if: env.CACHE_ONLY != 'true'
         run: bun bin/package-macos.mjs release
       - uses: actions/upload-artifact@v5
+        if: env.CACHE_ONLY != 'true'
         with:
           name: native-release-macos-arm64
           path: release/
