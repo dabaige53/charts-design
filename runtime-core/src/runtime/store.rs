@@ -653,17 +653,28 @@ impl Store {
         let result=statement.query_map([],|r|Ok(json!({"id":r.get::<_,String>(0)?,"revision":r.get::<_,i64>(1)?,"title":r.get::<_,Option<String>>(2)?})))?.collect::<std::result::Result<Vec<_>,_>>()?;
         Ok(json!(result))
     }
+    pub(super) fn read_board_revision(db: &Connection, board: &str) -> Result<Option<i64>> {
+        Ok(db
+            .query_row("SELECT revision FROM boards WHERE id=?", [board], |r| r.get(0))
+            .optional()?)
+    }
+    fn read_board_document(db: &Connection, board: &str) -> Result<Option<(i64, String)>> {
+        Ok(db
+            .query_row(
+                "SELECT revision,document FROM boards WHERE id=?",
+                [board],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
     pub fn revision(&self, board: &str) -> Result<i64> {
         model::check_identifier(board)?;
         if self.database.is_some() {
             return revision_from(&self.get(board, false)?);
         }
         let db = self.connect()?;
-        db.query_row("SELECT revision FROM boards WHERE id=?", [board], |r| {
-            r.get(0)
-        })
-        .optional()?
-        .ok_or_else(|| Error::new("NOT_FOUND", "Dashboard not found").with_status(404))
+        Self::read_board_revision(&db, board)?
+            .ok_or_else(|| Error::new("NOT_FOUND", "Dashboard not found").with_status(404))
     }
     pub fn display_revision(&self, board: &str) -> Result<Option<i64>> {
         model::check_identifier(board)?;
@@ -990,13 +1001,7 @@ impl Store {
         }
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let row: Option<(i64, String)> = tx
-            .query_row(
-                "SELECT revision,document FROM boards WHERE id=?",
-                [board],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
+        let row = Self::read_board_document(&tx, board)?;
         let (revision, raw_current) =
             row.ok_or_else(|| Error::new("NOT_FOUND", "Dashboard not found").with_status(404))?;
         require(revision==expected,format!("Expected revision {expected}; current revision is {revision}. Reload before editing."),"REVISION_CONFLICT")?;
@@ -1209,13 +1214,7 @@ impl Store {
         } else {
             let mut db = self.connect()?;
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            let row: Option<(i64, String)> = tx
-                .query_row(
-                    "SELECT revision,document FROM boards WHERE id=?",
-                    [board],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
+            let row = Self::read_board_document(&tx, board)?;
             let (revision, document) =
                 row.ok_or_else(|| Error::new("REVISION_CONFLICT", "Reload before checkpoint"))?;
             require(
@@ -1297,11 +1296,7 @@ impl Store {
         } else {
             let mut db = self.connect()?;
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            let current: Option<i64> = tx
-                .query_row("SELECT revision FROM boards WHERE id=?", [board], |r| {
-                    r.get(0)
-                })
-                .optional()?;
+            let current = Self::read_board_revision(&tx, board)?;
             require(
                 current == Some(expected),
                 "Reload before labeling",
@@ -1472,13 +1467,7 @@ impl Store {
         fs::create_dir_all(&folder)?;
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let row: Option<(i64, String)> = tx
-            .query_row(
-                "SELECT revision,document FROM boards WHERE id=?",
-                [board],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
+        let row = Self::read_board_document(&tx, board)?;
         let (revision, document) =
             row.ok_or_else(|| Error::new("NOT_FOUND", "Dashboard not found"))?;
         require(
@@ -1542,11 +1531,7 @@ impl Store {
         )?;
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let current: Option<i64> = tx
-            .query_row("SELECT revision FROM boards WHERE id=?", [board], |r| {
-                r.get(0)
-            })
-            .optional()?;
+        let current = Self::read_board_revision(&tx, board)?;
         require(
             current == Some(expected),
             "Reload before rollback",

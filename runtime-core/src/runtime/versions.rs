@@ -34,11 +34,7 @@ impl<'a> Versions<'a> {
         }
         let mut db = self.store.connect()?;
         let tx = db.transaction()?;
-        let current: Option<i64> = tx
-            .query_row("SELECT revision FROM boards WHERE id=?", [board], |r| {
-                r.get(0)
-            })
-            .optional()?;
+        let current = Store::read_board_revision(&tx, board)?;
         let current = current.ok_or_else(|| Error::new("NOT_FOUND", "Dashboard not found"))?;
         let saved: Option<i64> = tx.query_row(
             "SELECT max(revision) FROM revisions WHERE board_id=?",
@@ -99,11 +95,7 @@ impl<'a> Versions<'a> {
         }
         let mut db = self.store.connect()?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let current: Option<i64> = tx
-            .query_row("SELECT revision FROM boards WHERE id=?", [board], |r| {
-                r.get(0)
-            })
-            .optional()?;
+        let current = Store::read_board_revision(&tx, board)?;
         require(
             current == Some(expected),
             "Reload before publishing",
@@ -177,11 +169,7 @@ impl<'a> Versions<'a> {
         }
         let mut db = self.store.connect()?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let current: Option<i64> = tx
-            .query_row("SELECT revision FROM boards WHERE id=?", [board], |r| {
-                r.get(0)
-            })
-            .optional()?;
+        let current = Store::read_board_revision(&tx, board)?;
         require(
             current == Some(expected),
             "Reload before deleting",
@@ -252,11 +240,7 @@ impl<'a> Versions<'a> {
         }
         let mut db = self.store.connect()?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let current: Option<i64> = tx
-            .query_row("SELECT revision FROM boards WHERE id=?", [board], |r| {
-                r.get(0)
-            })
-            .optional()?;
+        let current = Store::read_board_revision(&tx, board)?;
         require(
             current == Some(expected),
             "Reload before deleting",
