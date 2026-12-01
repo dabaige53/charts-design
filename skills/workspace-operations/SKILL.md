@@ -12,7 +12,7 @@ description: 通过 Charts Design MCP 查找已配置的发布工作区地址、
 | 要查什么 | 调用和取值 |
 | --- | --- |
 | 配置了哪些工作区，地址是什么 | 调用 `workspace_targets`，从 `workspaces[].name`、`workspaces[].url` 和 `defaultWorkspace` 读取结果。用户指定原项目时，按当前 MCP 的项目传参规则传 `projectRoot`，以取得该项目的默认值。 |
-| 工作区有哪些项目和看板 | 调用 `workspace_catalog`，按 `targetWorkspace` 选目标，再按 `projectId` 归组，显示 `projectName`、看板名称和 ID。旧条目没有项目名时显示项目 ID，有 `unavailable` 时说明对应工作区查询失败。项目清单来自已发布看板。 |
+| 工作区有哪些项目和看板 | 调用 `workspace_catalog` 读取所有可访问工作区。在返回的 `dashboards` 中按 `targetWorkspace` 筛选，再按 `projectId` 归组，显示 `projectName`、看板名称和 ID。旧条目没有项目名时显示项目 ID，有 `unavailable` 时说明对应工作区查询失败。项目清单来自已发布看板。 |
 | 获取某张看板的预览链接 | 用工作区、项目和看板名或稳定 ID 在目录中定位。匹配多个条目时请用户选目标。返回条目里的 `viewUrl`。同一个工作区地址和固定看板链接用途不同，链接以实际返回值为准。 |
 | 查询采集配置和最近运行 | 已知原项目看板 ID 时用 `workspace_collection_status` 查项目默认工作区。指定非默认工作区时，具备管理权限才用 `workspace_inspect`，传工作区名和目录返回的看板 ID。只提取用户需要的更新时间、调度和运行状态。 |
 

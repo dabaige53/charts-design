@@ -12,10 +12,10 @@
 | JSON 或当前视图 HTML | `dashboard_export` |
 | 全部匹配行 CSV | `dataset_export` |
 | 独立交互站点 ZIP | `dashboard_export_site`，确认交付范围和分片访问权限 |
-| 工作区固定链接 | 用同一修订调用 `workspace_preview` 和 `workspace_publish`，传入预览确认令牌并交付回执的 `viewUrl` |
+| 工作区固定链接 | 用 `workspace_preview` 取得 `previewToken`。确认后调用 `workspace_publish`，传同一 `dashboardId`、`expectedRevision`、令牌和选定的 `targetWorkspace`，交付回执的 `viewUrl` |
 | 浏览已发布页面 | `workspace_catalog` |
 
-发布时，用工作区预览确认待发布内容。后续改版回到原项目保存，再重新导出或发往同一目标。交付导出回执中的文件或下载链接，并按需要附数据来源与影响解读的假设。
+目标未定时用 `workspace_targets` 查看可用工作区和项目默认目标。后续改版回到原项目保存，再重新导出或发往同一目标。交付导出回执中的文件或下载链接，并按需要附数据来源与影响解读的假设。
 
 ## Comments and history
 
