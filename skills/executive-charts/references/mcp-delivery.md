@@ -7,7 +7,7 @@
 ## Edit, check and display
 
 1. `dashboard_view` 传 `responseMode: "patch"`、受影响的 `componentIds` 和 `includeEvidence: true`。按同一数据版本复算金额、比例、基期。筛选变更检查选中与清除后的结果、消费者和可见状态。
-2. 需要预览时调用 `dashboard_preview`，交付 `browserLinks.viewUrl`。本机链接依赖本机服务；服务器预览从保存该版的工作区获取。编辑权限用 `browserLinks.editUrl`。
+2. 用 `dashboard_preview` 查看原项目的已保存版本。`browserLinks.viewUrl` 和 `browserLinks.editUrl` 由原项目浏览器服务提供。产品固定入口从工作区发布回执取得。
 3. 交付用户要求的产物，注明数据来源及影响解读的假设。
 
 ## Export and publication
@@ -17,17 +17,16 @@
 | JSON 或当前视图 HTML | `dashboard_export` |
 | 全部匹配行 CSV | `dataset_export` |
 | 独立交互网站 ZIP | `dashboard_export_site`；检查文件清单、数据范围及分片访问权限 |
-| 正式发布版 | `dashboard_publish(revision)` |
-| 自托管项目最新保存版链接 | `dashboard_share`，传项目名、`dashboardId`、`access: "view"` |
-| 独立固定版本链接 | `dashboard_share_publish`，传已保存的 `revision` 和 UUID v4 `requestId`；默认有效期七天 |
+| 发布看板或报告 | `workspace_preview` 检查原项目草稿，`workspace_publish` 使用同一修订与确认令牌发布到配置的本机或云端工作区，交付回执的固定 `viewUrl` |
+| 浏览已发布页面 | `workspace_catalog` |
 
 HTML 直接交付 `dashboard_export` 返回的文件或下载链接。改版回到同一看板，按当前修订修改组件或布局、保存、复核，再重新导出。禁止手改导出文件中的 HTML、CSS、JS 或另套页面。
 
-分享按指定受众和访问条件执行；同一固定版本请求重试时复用原参数与 `requestId`。签名链接仅交给指定读者。管理分享用 `dashboard_share_status` 或编辑器的「版本与分享」。
+产品使用该固定链接展示目标工作区的当前包。读者可筛选、查看图表和明细并添加位置批注。作者在原项目修改并向同一工作区重新发布后，产品继续使用已有链接。工作区可选配置采集。
 
 ## Comments and history
 
-`dashboard_annotations` 读取原始批注，按组件 ID 定位。修改时传原始 `expectedAnnotations` 和替换后的 `annotations`。批注独立保存。恢复历史版本会产生新草稿，保存后可预览。
+在固定预览页查看该工作区的读者批注。`dashboard_annotations` 读取原项目批注，按组件 ID 定位。修改项目批注时传原始 `expectedAnnotations` 和替换后的 `annotations`。恢复历史版本会产生新草稿，保存后可预览。
 
 ## Diagnose a failed delivery
 
@@ -35,6 +34,7 @@ HTML 直接交付 `dashboard_export` 返回的文件或下载链接。改版回�
 | --- | --- |
 | `REVISION_CONFLICT` 或写入结果不明 | `dashboard_get` 读取当前草稿后合并 |
 | `DOCTOR_FAILED` | 按返回问题和修订修正保留的草稿 |
-| `LIVE_DATA_REQUIRES_RUNTIME` | 使用运行时服务；明确要求固定副本时另建快照并保存 |
+| `SNAPSHOT_REQUIRED` | 在原项目准备固定数据，再预览并发布 |
+| `PREVIEW_CHANGED` | 用当前修订重新预览并确认 |
 | `transport.resourceUri` | 读取返回的完整资源 URI，保留项目路由 |
 | `UI_UNAVAILABLE` 或服务故障 | 检查 UI 安装；用请求 ID 定位失败调用。慢查询见[性能排查](mcp-read.md#性能排查) |

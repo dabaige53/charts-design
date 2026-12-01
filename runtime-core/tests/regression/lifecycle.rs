@@ -2,15 +2,15 @@ use charts_design_core::runtime::{
     doctor, model,
     service::Service,
     store::{self, Store},
+    versions::Versions,
 };
 use serde_json::{json, Value};
 use std::{fs, path::Path};
 use tempfile::TempDir;
 
-fn service(root: &Path, project: bool, sources: Option<&Path>) -> Service {
+fn service(root: &Path, project: bool) -> Service {
     Service::new(
         &root.join("cache"),
-        sources,
         project.then(|| root.join("project")).as_deref(),
     )
     .unwrap()
@@ -58,7 +58,7 @@ fn error(service: &Service, tool: &str, args: Value, code: &str) {
 #[test]
 fn saved_versions_batches_and_reviewed_deletion_preserve_separate_heads() {
     let root = TempDir::new().unwrap();
-    let service = service(root.path(), true, None);
+    let service = service(root.path(), true);
     let first = saved(&service);
     let batch = service
         .call(
@@ -110,11 +110,9 @@ fn saved_versions_batches_and_reviewed_deletion_preserve_separate_heads() {
     assert_eq!(history["history"].as_array().unwrap().len(), 2);
     let labeled = service.call("dashboard_version_label", &json!({"dashboardId":"board","expectedRevision":second,"revision":first,"name":"Baseline","published":true})).unwrap();
     assert_eq!(labeled["name"], "Baseline");
-    let published = service
-        .call(
-            "dashboard_publish",
-            &json!({"dashboardId":"board","expectedRevision":second,"revision":first}),
-        )
+    let published = Versions::new(&service.store)
+        .unwrap()
+        .publish("board", second, first)
         .unwrap();
     assert_eq!(published["publishedRevision"], first);
     let historical = service.call("dashboard_version_query", &json!({"dashboardId":"board","revision":first,"operation":"details","request":{"componentId":"detail","sort":[{"field":"amount","direction":"desc"}],"limit":1}})).unwrap();
@@ -217,7 +215,7 @@ fn saved_versions_batches_and_reviewed_deletion_preserve_separate_heads() {
 #[test]
 fn annotation_targets_and_conflicts_are_explicit_after_structure_changes() {
     let root = TempDir::new().unwrap();
-    let service = service(root.path(), true, None);
+    let service = service(root.path(), true);
     let revision = saved(&service);
     let anchor = json!({"scope":"component","kind":"area","quote":"Revenue","rect":{"x":0.1,"y":0.2,"width":0.3,"height":0.4}});
     let note = json!({"id":"note","componentId":"total","text":"Check source","createdAt":"2026-11-28","anchor":anchor});
@@ -276,7 +274,7 @@ fn annotation_targets_and_conflicts_are_explicit_after_structure_changes() {
 #[test]
 fn importing_annotations_preserves_source_context_and_recomputes_new_notes() {
     let root = TempDir::new().unwrap();
-    let source = service(&root.path().join("source"), true, None);
+    let source = service(&root.path().join("source"), true);
     let source_revision = saved(&source);
     assert!(source_revision > 1);
     let annotated = source.store.append_annotation(
@@ -297,7 +295,7 @@ fn importing_annotations_preserves_source_context_and_recomputes_new_notes() {
     assert_eq!(document["revision"], source_revision + 1);
 
     let destination_root = root.path().join("destination");
-    let destination = service(&destination_root, true, None);
+    let destination = service(&destination_root, true);
     let imported = destination
         .store
         .create("board", "Imported", Some(&document))
@@ -334,7 +332,7 @@ fn importing_annotations_preserves_source_context_and_recomputes_new_notes() {
     assert_eq!(updated["annotations"][1]["context"], new_context);
     assert_eq!(destination.store.revision("board").unwrap(), 1);
     drop(destination);
-    let reopened = service(&destination_root, true, None);
+    let reopened = service(&destination_root, true);
     assert_eq!(
         reopened.store.get("board", false).unwrap()["manifest"]["annotations"],
         updated["annotations"]
@@ -357,7 +355,7 @@ fn importing_annotations_preserves_source_context_and_recomputes_new_notes() {
 #[test]
 fn legacy_store_migration_and_rollback_keep_rows_and_history() {
     let root = TempDir::new().unwrap();
-    let service = service(root.path(), false, None);
+    let service = service(root.path(), false);
     let doc = model::apply_operations(
         &model::new_document("board", "Legacy").unwrap(),
         &sales_operations(),
@@ -431,140 +429,18 @@ fn legacy_store_migration_and_rollback_keep_rows_and_history() {
     );
 }
 
-// @wu-test type=integration | scope=live SQL service | protects=live reads use current source data while exports and previews cannot persist transient rows
-#[test]
-fn live_sql_reads_remain_transient_and_snapshot_refresh_retains_types() {
-    let root = TempDir::new().unwrap();
-    let path = root.path().join("source.sqlite3");
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("CREATE TABLE sales(region TEXT,amount REAL); INSERT INTO sales VALUES('East',12),('West',20);").unwrap();
-    let config = root.path().join("sources.json");
-    fs::write(
-        &config,
-        json!({"sales":{"engine":"sqlite","path":path}}).to_string(),
-    )
-    .unwrap();
-    let service = service(root.path(), true, Some(&config));
-    service
-        .call("dashboard_create", &json!({"dashboardId":"board"}))
-        .unwrap();
-    let query = json!({"dashboardId":"board","datasetId":"sales","expectedRevision":1,"connection":"sales","sql":"SELECT region, amount FROM sales","mode":"live","fields":{"region":{"type":"string"},"amount":{"type":"number"}}});
-    let imported = service.call("query_execute", &query).unwrap();
-    assert_eq!(
-        imported["document"]["manifest"]["datasets"]["sales"]["mode"],
-        "live"
-    );
-    assert!(imported["document"]["snapshot"]["datasetRefs"]["sales"].is_null());
-    let result = service.call("dashboard_submit", &json!({"dashboardId":"board","expectedRevision":2,"operations":[{"op":"put_component","id":"detail","value":{"kind":"table","datasetId":"sales","title":"Live rows"}},{"op":"set_filters","value":[{"id":"region","field":"region","op":"in","values":[],"componentIds":["detail"]}]}]})).unwrap();
-    assert_eq!(result["ok"], true, "{result}");
-    let revision = result["revision"].as_i64().unwrap();
-    db.execute("INSERT INTO sales VALUES('South',40)", [])
-        .unwrap();
-    let preview = service.call("dataset_preview", &json!({"dashboardId":"board","datasetId":"sales","expectedRevision":revision,"limit":2,"offset":1})).unwrap();
-    assert_eq!(preview["totalRows"], 3);
-    assert_eq!(preview["rows"].as_array().unwrap().len(), 2);
-    let detail = service
-        .call(
-            "component_data",
-            &json!({"dashboardId":"board","componentId":"detail","limit":10}),
-        )
-        .unwrap();
-    assert_eq!(detail["transient"], true);
-    assert_eq!(detail["totalRows"], 3);
-    let options = service
-        .call(
-            "dashboard_filter_options",
-            &json!({"dashboardId":"board","filterId":"region","search":"south"}),
-        )
-        .unwrap();
-    assert_eq!(options["transient"], true);
-    assert_eq!(options["values"], json!(["South"]));
-    let exported = service
-        .call(
-            "dataset_export",
-            &json!({"dashboardId":"board","datasetId":"sales"}),
-        )
-        .unwrap();
-    assert_eq!(exported["transient"], true);
-    assert!(exported["export"]["path"].is_null());
-    assert_eq!(exported["export"]["rowCount"], 3);
-    let view = service
-        .call(
-            "dashboard_view",
-            &json!({"dashboardId":"board","responseMode":"patch","componentIds":["detail"]}),
-        )
-        .unwrap();
-    assert_eq!(view["transient"], true);
-    error(
-        &service,
-        "dashboard_export",
-        json!({"dashboardId":"board","format":"html"}),
-        "LIVE_DATA_REQUIRES_RUNTIME",
-    );
-    let exported = service
-        .call(
-            "dashboard_export",
-            &json!({"dashboardId":"board","format":"json"}),
-        )
-        .unwrap();
-    let content: Value =
-        serde_json::from_slice(&fs::read(exported["export"]["path"].as_str().unwrap()).unwrap())
-            .unwrap();
-    assert!(content["snapshot"]["datasets"]["sales"].is_null());
-    assert!(content["snapshot"]["datasetRefs"]["sales"].is_null());
-    let source_id = imported["document"]["manifest"]["datasets"]["sales"]["sourceId"].clone();
-    error(
-        &service,
-        "dashboard_patch",
-        json!({"dashboardId":"board","expectedRevision":revision,"operations":[{"op":"put_source","id":source_id,"value":{"kind":"file"}}]}),
-        "INVALID_OPERATION",
-    );
-    let snapshot = service.call("query_execute", &json!({"dashboardId":"board","datasetId":"sales","expectedRevision":revision,"connection":"sales","sql":"SELECT region, amount FROM sales WHERE 0"})).unwrap();
-    assert_eq!(
-        snapshot["document"]["manifest"]["datasets"]["sales"]["fields"]["amount"]["type"],
-        "number"
-    );
-    assert_eq!(
-        snapshot["document"]["snapshot"]["datasetRefs"]["sales"]["rowCount"],
-        0
-    );
-    let info = service
-        .call(
-            "query_inspect",
-            &json!({"dashboardId":"board","componentId":"detail"}),
-        )
-        .unwrap();
-    assert!(info["note"].as_str().unwrap().contains("immutable"));
-}
-
 // @wu-test type=integration | scope=SQLite table attach | protects=table attachment validates the revision before importing and preserves declared field order
 #[test]
-fn attach_preview_and_preloaded_options_share_real_immutable_data() {
+fn import_preview_and_preloaded_options_share_real_immutable_data() {
     let root = TempDir::new().unwrap();
-    let path = root.path().join("source.sqlite3");
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("CREATE TABLE sales(region TEXT,amount REAL); INSERT INTO sales VALUES('East',12),('West',20);").unwrap();
-    let config = root.path().join("sources.json");
-    fs::write(
-        &config,
-        json!({"sales":{"engine":"sqlite","path":path}}).to_string(),
-    )
-    .unwrap();
-    let mut service = service(root.path(), true, Some(&config));
+    let mut service = service(root.path(), true);
     service
         .call("dashboard_create", &json!({"dashboardId":"board"}))
         .unwrap();
-    error(
-        &service,
-        "dataset_attach",
-        json!({"dashboardId":"board","datasetId":"sales","expectedRevision":999,"connection":"sales","table":"sales"}),
-        "REVISION_CONFLICT",
-    );
-    let attached = service.call("dataset_attach", &json!({"dashboardId":"board","datasetId":"sales","expectedRevision":1,"connection":"sales","table":"sales"})).unwrap();
-    assert_eq!(attached["import"]["rowCount"], 2);
+    let imported = service.call("dataset_import", &json!({"dashboardId":"board","datasetId":"sales","expectedRevision":1,"rows":[{"region":"East","amount":12},{"region":"West","amount":20}]})).unwrap();
     assert_eq!(
-        attached["document"]["snapshot"]["datasetRefs"]["sales"]["fieldOrder"],
-        json!(["region", "amount"])
+        imported["document"]["manifest"]["datasets"]["sales"]["fields"]["region"]["type"],
+        "string"
     );
     let added = service.call("dashboard_submit", &json!({"dashboardId":"board","expectedRevision":2,"operations":[{"op":"put_component","id":"detail","value":{"kind":"table","datasetId":"sales","title":"Details"}},{"op":"set_filters","value":[{"id":"region","field":"region","op":"in","values":[],"componentIds":["detail"]}]}]})).unwrap();
     assert_eq!(added["ok"], true);
@@ -614,7 +490,7 @@ fn attach_preview_and_preloaded_options_share_real_immutable_data() {
 #[test]
 fn service_invalid_arguments_fail_with_traceable_errors() {
     let root = TempDir::new().unwrap();
-    let service = service(root.path(), true, None);
+    let service = service(root.path(), true);
     let revision = saved(&service);
     for (tool, args, code) in [
         ("unknown", json!({}), "UNKNOWN_TOOL"),
@@ -763,7 +639,7 @@ fn project_configuration_and_checkpoint_boundaries_preserve_existing_state() {
     fs::create_dir_all(&project).unwrap();
     defaults["loading"]["pageSize"] = json!(20);
     store::write_json(&project.join("charts-project.json"), &defaults).unwrap();
-    let service = service(root.path(), true, None);
+    let service = service(root.path(), true);
     assert_eq!(service.store.config["loading"]["pageSize"], 20);
     let revision = saved(&service);
     assert!(service.store.cloud_assets().is_err());

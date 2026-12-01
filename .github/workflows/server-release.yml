@@ -20,8 +20,6 @@ jobs:
           node-version: '24'
       - name: Verify server release version
         run: test "$GITHUB_REF_NAME" = "server-v$(bun -p "require('./package.json').version")"
-      - run: bun install --frozen-lockfile --production --ignore-scripts
-      - run: bun test ./tests/deploy/pages.test.mjs
       - uses: docker/setup-buildx-action@v4
       - name: Build the server image using the main CI cache
         uses: docker/build-push-action@v7
@@ -33,17 +31,15 @@ jobs:
           load: true
           cache-from: type=gha,scope=charts-ci-image
           cache-to: type=gha,scope=charts-ci-image,mode=max
-      - name: Package the author server and optional Pages share proxy
+      - name: Package the publication workspace
         shell: bash
         run: |
           mkdir release
-          bun deploy/pages/build.mjs "$RUNNER_TEMP/pages"
-          (cd "$RUNNER_TEMP/pages" && zip -qr "$GITHUB_WORKSPACE/release/pages.zip" .)
           commit=$(git rev-parse HEAD)
           bun tests/deploy/container-smoke.mjs --image "charts-design-api:$GITHUB_REF_NAME" --commit "$commit"
           docker save "charts-design-api:$GITHUB_REF_NAME" | gzip -1 > release/server-image.tar.gz
-          cp deploy/mcp.example.json release/
-          (cd release && sha256sum pages.zip server-image.tar.gz mcp.example.json > SHA256SUMS)
+          cp deploy/workspace.example.json release/
+          (cd release && sha256sum server-image.tar.gz workspace.example.json > SHA256SUMS)
       - uses: actions/upload-artifact@v5
         with:
           name: server-release
@@ -64,4 +60,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd release && sha256sum -c SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false --title "Charts Design $GITHUB_REF_NAME" --notes "自有服务器安装镜像，附可选 Cloudflare Pages 分享代理和 MCP 客户端配置。"
+          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false --title "Charts Design $GITHUB_REF_NAME" --notes "看板工作区预览服务镜像及工作区配置样例。"

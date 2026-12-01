@@ -723,7 +723,7 @@ export function ChartToolbar({
       <IconAction label={expanded ? "还原图表" : "放大图表"} onClick={onExpand} pressed={expanded}>
         {expanded ? <Minimize2 /> : <Maximize2 />}
       </IconAction>
-      <DropdownMenu>
+      {(onExport || onImage || onCopy || onSql) && <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon-xs" aria-label="更多图表操作" title="更多图表操作">
             <MoreHorizontal />
@@ -735,7 +735,7 @@ export function ChartToolbar({
           <DropdownMenuItem disabled={!onCopy} onSelect={onCopy}><Copy />复制图表</DropdownMenuItem>
           {onSql && <DropdownMenuItem onSelect={onSql}><CodeXml />查看 SQL</DropdownMenuItem>}
         </DropdownMenuContent>
-      </DropdownMenu>
+      </DropdownMenu>}
     </div>
   );
 }
@@ -781,9 +781,9 @@ export function TableToolbar({
       <IconAction label="自定义列配置" onClick={onColumns} size="icon-sm">
         <PanelRight />
       </IconAction>
-      <IconAction label="导出 CSV" onClick={onExport} size="icon-sm">
+      {onExport && <IconAction label="导出 CSV" onClick={onExport} size="icon-sm">
         <Download />
-      </IconAction>
+      </IconAction>}
       </div>
     </div>
   );

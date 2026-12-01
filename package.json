@@ -10,6 +10,7 @@
     "setup": "bun bin/setup-environment.mjs",
     "native:install": "bun bin/install-native.mjs",
     "native:build": "bun bin/build-native.mjs",
+    "native:dev": "bun bin/build-native.mjs --dev",
     "release": "bun bin/release.mjs",
     "ui:install": "bun install --cwd runtime-ui --frozen-lockfile --ignore-scripts",
     "ui:build": "bun run --cwd runtime-ui --bun build",
@@ -17,8 +18,10 @@
     "ui:typecheck": "bun run --cwd runtime-ui --bun typecheck",
     "ui:package": "bun runtime-ui/scripts/package.mjs",
     "ui:package:design": "bun runtime-ui/scripts/package-design.mjs",
-    "test": "bun run test:unit && bun run test:components",
-    "test:unit": "bun run native:test && bun test ./tests/runtime ./tests/development ./tests/deploy",
+    "verify:local": "bun bin/verify-local.mjs",
+    "test": "bun bin/test-local.mjs",
+    "test:unit": "bun run native:test && bun run test:js",
+    "test:js": "bun test ./tests/runtime ./tests/development ./tests/deploy",
     "test:components": "bun run --cwd runtime-ui test:components",
     "test:container": "docker build -f deploy/Dockerfile -t charts-design:local . && bun tests/deploy/container-smoke.mjs --image charts-design:local",
     "check": "bun run check:skills && bun run check:docs && bun bin/check-js-syntax.mjs",
@@ -28,10 +31,7 @@
     "runtime:serve": "bun bin/dashboard-runtime.js serve",
     "runtime:mcp": "bun bin/dashboard-runtime.js mcp",
     "deploy:init": "bun deploy/init.mjs",
-    "test:data": "bun tests/acceptance/run.mjs seed",
-    "test:function": "bun tests/acceptance/run.mjs verify",
-    "test:performance": "bun tests/acceptance/run.mjs perf",
-    "test:million": "bun tests/acceptance/run.mjs perf --rows 1000000",
+    "test:function": "bun test tests/integration/publication-workspace.test.mjs",
     "native:check": "cargo fmt --manifest-path runtime-core/Cargo.toml --check && cargo clippy --locked --manifest-path runtime-core/Cargo.toml --all-targets -- -D warnings",
     "native:test": "cargo test --locked --manifest-path runtime-core/Cargo.toml",
     "postinstall": "node bin/postinstall.mjs"
@@ -47,8 +47,10 @@
     "skills/executive-charts/references/",
     "skills/executive-charts/scripts/card.py",
     "skills/analytical-reports/",
+    "skills/workspace-operations/SKILL.md",
     "runtime-core/Cargo.toml",
     "runtime-ui/dist/app.js",
+    "runtime-ui/dist/preview.js",
     "runtime-ui/dist/app.css",
     "runtime-ui/dist/static-worker.js",
     "runtime-ui/dist/build.json",
@@ -60,8 +62,7 @@
     "docs/implementation/",
     "docs/operations/",
     "docs/reference/",
-    "docs/agent/",
-    "cloudbase/migrations/"
+    "docs/agent/"
   ],
   "keywords": [
     "mckinsey",
@@ -87,7 +88,7 @@
   "engines": {
     "node": ">=22"
   },
-  "dependencies": {
+  "devDependencies": {
     "@noble/hashes": "1.8.0"
   }
 }

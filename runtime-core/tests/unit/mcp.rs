@@ -4,7 +4,6 @@ fn projects(root: &std::path::Path, project: bool) -> LocalProjects {
     LocalProjects::new(
         Service::new(
             &root.join("runtime"),
-            None,
             project.then(|| root.join("default")).as_deref(),
         )
         .unwrap(),
@@ -24,6 +23,7 @@ fn local_project_resolution_is_cached_and_never_changes_the_default() {
         .resolve(json!({"projectRoot":path,"dashboardId":"main"}))
         .unwrap();
     assert_eq!(args, json!({"dashboardId":"main"}));
+    let path = path.canonicalize().unwrap();
     assert_eq!(selected.project_root.as_ref(), Some(&path));
     assert_ne!(selected.store.runtime_root, default.store.runtime_root);
     let (again, _) = gateway
@@ -119,7 +119,10 @@ fn mcp_writes_validate_arguments_and_preserve_explicit_response_modes() {
     assert!(created.get("document").is_none());
     assert_eq!(created["dashboardId"], "main");
     assert_eq!(created["revision"], 1);
-    assert_eq!(created["projectRoot"], json!(project));
+    assert_eq!(
+        created["projectRoot"],
+        json!(project.canonicalize().unwrap())
+    );
     assert_eq!(mcp.call("dashboard_patch", json!({"projectRoot":project,"dashboardId":"main","expectedRevision":1,"operations":[],"responseMode":"invalid"})).unwrap_err().code, "INVALID_ARGUMENT");
     let updated = mcp.call("dashboard_patch", json!({"projectRoot":project,"dashboardId":"main","expectedRevision":1,"operations":[{"op":"set_title","value":"Reviewed"}],"responseMode":"full"})).unwrap();
     assert_eq!(updated["document"]["manifest"]["title"], "Reviewed");

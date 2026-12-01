@@ -3,7 +3,6 @@ use super::{
     assets, contract, discovery,
     error::{require, Error, Result},
     service::Service,
-    view::LocalView,
 };
 use rmcp::{model::*, service::RequestContext, ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::{json, Value};
@@ -155,19 +154,15 @@ impl Gateway for LocalProjects {
             service.clone()
         } else {
             let key = hex::encode(Sha256::digest(path.to_string_lossy().as_bytes()));
-            let mut service = Service::new(
+            let service = Service::new(
                 &self
                     .default
                     .store
                     .runtime_root
                     .join("projects")
                     .join(&key[..24]),
-                None,
                 Some(&path),
             )?;
-            service.queries = self.default.queries.clone();
-            service.views =
-                LocalView::new(service.store.data.clone(), Some(service.queries.clone()));
             let service = Arc::new(service);
             services.insert(path, service.clone());
             service

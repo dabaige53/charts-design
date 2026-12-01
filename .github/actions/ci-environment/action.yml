@@ -2,7 +2,7 @@ name: Restore the prebuilt CI environment
 description: Reuse complete tools and installed dependencies; materialize only missing snapshots.
 inputs:
   rust:
-    description: Restore the pinned Rust compiler, components and coverage tool.
+    description: Restore the pinned Rust compiler and components.
     default: 'false'
   ui:
     description: Restore the installed UI dependencies.
@@ -20,7 +20,7 @@ runs:
         const bun = readFileSync('.bun-version', 'utf8').trim();
         const rust = readFileSync('runtime-core/rust-toolchain.toml', 'utf8').match(/^channel\s*=\s*"([^"]+)"/m)?.[1];
         if (!/^\d+\.\d+\.\d+$/.test(bun) || !/^\d+\.\d+\.\d+$/.test(rust ?? '') ||
-            !/^\d+(?:\.\d+\.\d+)?$/.test(config.node) || !/^\d+\.\d+\.\d+$/.test(config.cargoLlvmCov) ||
+            !/^\d+(?:\.\d+\.\d+)?$/.test(config.node) ||
             !Number.isSafeInteger(config.revision) || config.revision < 1) {
           throw new Error('Invalid CI environment versions');
         }
@@ -28,7 +28,7 @@ runs:
           .map(line => { const at = line.indexOf('='); return [line.slice(0, at), line.slice(at + 1).replaceAll('"', '')]; }));
         if (os.ID !== 'ubuntu' || os.VERSION_ID !== '24.04') throw new Error('The CI environment requires Ubuntu 24.04');
         appendFileSync(process.env.GITHUB_OUTPUT,
-          `bun=${bun}\nrust=${rust}\nnode=${config.node}\ncov=${config.cargoLlvmCov}\nrevision=${config.revision}\n`);
+          `bun=${bun}\nrust=${rust}\nnode=${config.node}\nrevision=${config.revision}\n`);
         NODE
 
     - name: Restore prebuilt JavaScript tools
@@ -78,7 +78,7 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: ${{ runner.temp }}/charts-ci-rust
-        key: ci-rust-ubuntu24-${{ runner.os }}-${{ runner.arch }}-r${{ steps.versions.outputs.revision }}-llvm-cov${{ steps.versions.outputs.cov }}-${{ hashFiles('runtime-core/rust-toolchain.toml', '.github/actions/ci-environment/action.yml') }}
+        key: ci-rust-ubuntu24-${{ runner.os }}-${{ runner.arch }}-r${{ steps.versions.outputs.revision }}-${{ hashFiles('runtime-core/rust-toolchain.toml', '.github/actions/ci-environment/action.yml') }}
     - name: Materialize the Rust toolchain once
       if: inputs.rust == 'true' && steps.rust.outputs.cache-hit != 'true'
       shell: bash
@@ -89,34 +89,24 @@ runs:
         cp "$(command -v rustup)" "$RUNNER_TEMP/charts-ci-rust/bin/rustup"
         RUSTUP_HOME="$RUNNER_TEMP/charts-ci-rust/rustup" \
           "$RUNNER_TEMP/charts-ci-rust/bin/rustup" toolchain install "$RUST_VERSION" \
-          --profile minimal --component rustfmt,clippy,llvm-tools-preview --no-self-update
+          --profile minimal --component rustfmt,clippy --no-self-update
         for command in cargo rustc rustdoc rustfmt cargo-fmt cargo-clippy clippy-driver; do
           ln -sf rustup "$RUNNER_TEMP/charts-ci-rust/bin/$command"
         done
-    - uses: taiki-e/install-action@v2
-      if: inputs.rust == 'true' && steps.rust.outputs.cache-hit != 'true'
-      with:
-        tool: cargo-llvm-cov@${{ steps.versions.outputs.cov }}
-    - name: Add the prebuilt coverage tool
-      if: inputs.rust == 'true' && steps.rust.outputs.cache-hit != 'true'
-      shell: bash
-      run: cp "$(command -v cargo-llvm-cov)" "$RUNNER_TEMP/charts-ci-rust/bin/cargo-llvm-cov"
     - name: Activate prebuilt Rust tools
       if: inputs.rust == 'true'
       shell: bash
       env:
         RUST_VERSION: ${{ steps.versions.outputs.rust }}
-        COVERAGE_VERSION: ${{ steps.versions.outputs.cov }}
       run: |
         export RUSTUP_HOME="$RUNNER_TEMP/charts-ci-rust/rustup"
         export RUSTUP_TOOLCHAIN="$RUST_VERSION"
         export PATH="$RUNNER_TEMP/charts-ci-rust/bin:$PATH"
         test "$(rustc --version | cut -d ' ' -f 2)" = "$RUST_VERSION"
-        test "$(cargo llvm-cov --version | cut -d ' ' -f 2)" = "$COVERAGE_VERSION"
         echo "$RUNNER_TEMP/charts-ci-rust/bin" >> "$GITHUB_PATH"
         echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
         echo "RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN" >> "$GITHUB_ENV"
-        echo "Using prebuilt Rust $RUST_VERSION with cargo-llvm-cov $COVERAGE_VERSION"
+        echo "Using prebuilt Rust $RUST_VERSION"
     - name: Save prepared Rust tools
       if: inputs.rust == 'true' && steps.rust.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
@@ -133,7 +123,7 @@ runs:
     - name: Materialize runtime dependencies once
       if: steps.root.outputs.cache-hit != 'true'
       shell: bash
-      run: bun install --frozen-lockfile --production --ignore-scripts
+      run: bun install --frozen-lockfile --ignore-scripts
     - name: Save installed runtime dependencies
       if: steps.root.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4

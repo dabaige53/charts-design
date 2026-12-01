@@ -23,11 +23,9 @@ fn saved_page(service: &Service, id: &str) -> i64 {
     })).unwrap();
     assert_eq!(saved["ok"], true);
     let revision = saved["revision"].as_i64().unwrap();
-    let published = service
-        .call(
-            "dashboard_publish",
-            &json!({"dashboardId":id,"expectedRevision":revision,"revision":revision}),
-        )
+    let published = super::super::versions::Versions::new(&service.store)
+        .unwrap()
+        .publish(id, revision, revision)
         .unwrap();
     assert_eq!(published["publishedRevision"], revision);
     revision
@@ -39,7 +37,6 @@ fn published_pages_remain_fixed_and_replacement_retires_the_old_link() {
     let root = tempfile::tempdir().unwrap();
     let service = Service::new(
         &root.path().join("runtime"),
-        None,
         Some(&root.path().join("project")),
     )
     .unwrap();
@@ -216,7 +213,6 @@ fn published_pages_remain_fixed_and_replacement_retires_the_old_link() {
     assert_eq!(status["shares"][0]["cleanupState"], "scheduled");
     let outsider = Service::new(
         &root.path().join("other-runtime"),
-        None,
         Some(&root.path().join("other-project")),
     )
     .unwrap();

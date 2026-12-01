@@ -8,6 +8,30 @@ import type { Config, Document } from "./types";
 
 afterEach(cleanup);
 
+// @wu-test type=boundary | scope=DashboardApp 发布权限 | protects=远程仅编辑者看到无法使用的发布和采集入口或本机缺省隐藏入口
+it("shows publication controls unless the document explicitly disables them", () => {
+  const initial: Document = {
+    id: "paper", revision: 1, publicationAvailable: false,
+    manifest: {
+      title: "报告", viewMode: "report", report: { markdown: "# 报告" },
+      components: {}, datasets: {}, filters: [], layout: {}, metrics: {},
+    },
+    snapshot: { datasets: {} },
+  };
+  const call = mock(async () => ({}));
+  const page = (document: Document) => <TooltipProvider><DashboardApp key={String(document.publicationAvailable)}
+    initial={document} call={call} browserAnnotationUrl="https://example.com/preview" /></TooltipProvider>;
+  const view = render(page(initial));
+  expect(screen.getByRole("button", { name: "预览" })).toBeTruthy();
+  for (const name of ["发布", "采集配置", "工作区目录"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  for (const available of [undefined, true]) {
+    view.rerender(page({ ...initial, publicationAvailable: available }));
+    for (const name of ["发布", "采集配置", "工作区目录"])
+      expect(screen.getByRole("button", { name })).toBeTruthy();
+  }
+});
+
 // @wu-test type=behavior | scope=看板组件筛选空态 | protects=清空必选筛选或条件无匹配时继续显示旧值
 it("renders a hyphen in the affected card for missing and unmatched filters", () => {
   const doc: Document = {
@@ -104,7 +128,7 @@ it("shows the SQL bound to the chart from its action menu", async () => {
   }
 });
 
-// @wu-test type=integration | scope=独立论文报告页 | protects=报告页携带看板筛选、导航、编辑和批注入口
+// @wu-test type=integration | scope=独立论文报告预览页 | protects=报告页携带看板筛选、导航、编辑和批注入口
 it("renders an academic report without dashboard controls", () => {
   const initial: Document = {
     id: "paper", revision: 1,
@@ -116,7 +140,7 @@ it("renders an academic report without dashboard controls", () => {
     snapshot: { datasets: {} },
   };
   const call = mock(async () => ({}));
-  render(<DashboardApp initial={initial} call={call} />);
+  render(<DashboardApp initial={initial} call={call} readOnly />);
   expect(screen.getByRole("main").classList.contains("analytical-report-page")).toBe(true);
   expect(screen.getAllByRole("heading", { name: "收入研究" })).toHaveLength(1);
   expect(screen.getByText("研究结论")).toBeTruthy();
@@ -125,7 +149,7 @@ it("renders an academic report without dashboard controls", () => {
   expect(call).not.toHaveBeenCalled();
 });
 
-// @wu-test type=integration | scope=DashboardApp 阅读版本与筛选加载 | protects=首次展开等待搜索防抖、重复发送输入中间词或读取旧页面版本
+// @wu-test type=integration | scope=DashboardApp 编辑页筛选与 HTML 导出 | protects=首次加载等待防抖、重复搜索或导出使用与当前页面不符的数据修订
 it("pins filter loading and HTML export to the displayed revision across refresh", async () => {
   const descriptors = ["ResizeObserver", "NodeFilter", "location", "sessionStorage", "HTMLInputElement"].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: class {
@@ -144,6 +168,7 @@ it("pins filter loading and HTML export to the displayed revision across refresh
     const call = mock(async (name: string, _args: Config = {}) => {
       if (name === "dashboard_list") return { dashboards: [{ id: initial.id }] };
       if (name === "dashboard_filter_options") return { values: ["华东"], hasMore: false, totalValues: 1 };
+      if (name === "runtime_info") return { dashboardRevision: 3 };
       if (name === "dashboard_preview") return { document: { ...initial, revision: 3, dataVersion: "data-three" } };
       if (name === "dashboard_export") return { export: { filename: "reading.html", mimeType: "text/html", content: btoa("<html></html>") } };
       return {};
@@ -151,7 +176,7 @@ it("pins filter loading and HTML export to the displayed revision across refresh
     const download = mock(async () => {});
     const filterVersions = () => call.mock.calls.filter(([name]) => name === "dashboard_filter_options")
       .map(([, args]) => [args?.expectedRevision, args?.dataVersion]);
-    render(<TooltipProvider><DashboardApp initial={initial} call={call} download={download} readOnly /></TooltipProvider>);
+    render(<TooltipProvider><DashboardApp initial={initial} call={call} download={download} /></TooltipProvider>);
     fireEvent.click(screen.getByRole("combobox", { name: "区域" }));
     expect(filterVersions()).toEqual([[2, "data-two"]]);
     await screen.findByRole("option", { name: "华东" });
@@ -169,7 +194,7 @@ it("pins filter loading and HTML export to the displayed revision across refresh
     expect(call.mock.calls.find(([name]) => name === "dashboard_export")?.[1]).toMatchObject({
       dashboardId: "reading", expectedRevision: 2, dataVersion: "data-two", format: "html",
     });
-    fireEvent.click(screen.getByRole("button", { name: "刷新报表" }));
+    fireEvent(document, new window.Event("visibilitychange"));
     await waitFor(() => expect(call.mock.calls.some(([name]) => name === "dashboard_preview")).toBe(true));
     // If the picker remained open it reloads itself; otherwise open it again.
     const picker = screen.getByRole("combobox", { name: "区域" });

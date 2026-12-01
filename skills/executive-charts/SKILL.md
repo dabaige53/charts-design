@@ -71,7 +71,7 @@ python3 scripts/card.py --list
 
 ## 交付
 
-预览已保存版本用 `dashboard_preview`。交付 HTML 时，用 `dashboard_export` 指定已核对的修订和所需筛选状态，直接交付返回的文件或下载链接。**禁止手改导出 HTML、CSS、JS 或另套页面。** 后续调整回到来源看板，保存后重新导出。发布和分享按用户指定的版本、受众和访问权限执行。
+在原项目用 `dashboard_preview` 预览已保存版本。需要产品固定预览链接时，使用 `workspace_preview` 和 `workspace_publish` 发布到配置的本机或云端工作区。后续调整回到原项目并重新发布。用户要求 HTML 时，用 `dashboard_export` 指定已核对的修订和筛选状态，直接交付返回的文件或下载链接。**禁止手改导出 HTML、CSS、JS 或另套页面。**
 
 ## MCP 工具速查
 
@@ -84,8 +84,6 @@ python3 scripts/card.py --list
 | 创建 | `dashboard_create` | 建空看板，或导入已检查的完整 v2 声明。 |
 | 保存 | `dashboard_submit` | 一次应用相关操作、检查组件并保存一个版本。 |
 | 导入 | `dataset_import` | 用 JSON 行或 CSV 文本替换目标数据集，两种输入择一。 |
-| 挂接 | `dataset_attach` | 从已配置的 SQLite 表导入不可变数据版本。 |
-| 查询 | `query_execute` | 通过已配置连接运行只读 SQL，保存数据快照或实时查询定义。 |
 | 查样本 | `dataset_preview` | 查字段、原始样本和总行数；读取范围独立于页面筛选。 |
 | 分区 | `dataset_repartition` | 已确认需调整私有 COS 数据分区时生成候选版本；检查后显式绑定。 |
 | 选型 | `chart_recommend` | 按业务问题、数据形态和联动要求返回候选、适用条件及限制。 |
@@ -100,11 +98,9 @@ python3 scripts/card.py --list
 | 导出配置或网页 | `dashboard_export` | 导出指定修订的 JSON 配置或当前阅读状态的 HTML 快照。 |
 | 导出数据 | `dataset_export` | 按筛选、列和排序导出全部匹配行的 CSV。 |
 | 导出站点 | `dashboard_export_site` | 打包独立静态站点 ZIP，包含使用的数据分片。 |
-| 正式发布 | `dashboard_publish` | 将指定已保存修订设为正式发布版。 |
-| 分享固定版本 | `dashboard_share_publish` | 为指定已保存修订创建独立访问链接，重试沿用同一 `requestId`。 |
-| 查分享状态 | `dashboard_share_status` | 查分享记录、对应修订、到期及清理状态。 |
-
-自托管端另有客户端工具 `dashboard_share` 和 `dashboard_share_revoke`，用于创建或撤销项目看板的访问链接，按宿主暴露的能力使用。
+| 发布前预览 | `workspace_preview` | 验证当前草稿，取得确认令牌。 |
+| 发布到工作区 | `workspace_publish` | 提交确认令牌，默认使用项目配置的工作区，返回固定预览链接。 |
+| 查已发布看板 | `workspace_catalog` | 按工作区与产品浏览。 |
 
 ## Save structure diagrams
 
@@ -118,4 +114,4 @@ python3 scripts/card.py --list
 | `executive-charts read` | [数据版本、查询和指标定义](references/mcp-read.md) |
 | `executive-charts write` | [组件声明、导入和 CLI 参数](references/mcp-authoring.md) |
 | `executive-charts migrate` | [逐页迁移对照与验收](references/existing-project-checklist.md) |
-| `executive-charts deliver` | [导出、分享与失败处理](references/mcp-delivery.md) |
+| `executive-charts deliver` | [工作区发布、导出与失败处理](references/mcp-delivery.md) |

@@ -100,3 +100,22 @@ it("retries report loading with the pasted token after unauthorized", async () =
     { url: "/api/v1/p/test/tools/dashboard_preview", restored: true },
   ]);
 });
+
+// @wu-test type=integration | scope=空项目工作区目录入口 | protects=新项目没有看板时无法查看跨工作区目录
+it("opens the workspace catalog when the current project has no dashboards", async () => {
+  for (const key of webGlobals)
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: window[key] });
+  window.__chartsBoot = { mode: "web", projectRoot: "empty", apiBase: "/api/tools/", idleTimeout: null };
+  document.body.innerHTML = '<div id="root"></div>';
+  const fetchMock = mock(async (url: RequestInfo | URL) => {
+    if (String(url).endsWith("dashboard_list")) return Response.json({ dashboards: [] });
+    if (String(url).endsWith("workspace_catalog")) return Response.json({ dashboards: [], unavailable: [] });
+    throw Error(`Unexpected request ${url}`);
+  });
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  const entry = "./main.tsx?empty-workspace";
+  await act(async () => { applicationRoot = (await import(entry)).applicationRoot; });
+  fireEvent.click(await screen.findByRole("button", { name: "工作区目录" }));
+  await screen.findByText("暂无已发布页面");
+  expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("workspace_catalog"))).toBe(true);
+});

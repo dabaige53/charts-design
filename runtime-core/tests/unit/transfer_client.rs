@@ -83,12 +83,8 @@ impl Drop for Host {
 }
 
 fn source(directory: &Path) -> (Service, Value, Value) {
-    let service = Service::new(
-        &directory.join("runtime"),
-        None,
-        Some(&directory.join("project")),
-    )
-    .unwrap();
+    let service =
+        Service::new(&directory.join("runtime"), Some(&directory.join("project"))).unwrap();
     let created = service.call("dashboard_submit", &json!({"dashboardId":"sales","createTitle":"Sales","operations":[
         {"op":"put_source","id":"fixture","value":{"kind":"fixture","name":"Sales"}},
         {"op":"put_dataset","id":"sales","meta":{"sourceId":"fixture","fields":{"amount":{"type":"number"},"region":{"type":"string"}}},"rows":[{"amount":10,"region":"East"},{"amount":20,"region":"West"}]},
@@ -548,6 +544,7 @@ impl Stub {
                     }
                     Err(e) => panic!("{e}"),
                 };
+                stream.set_nonblocking(false).unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(5)))
                     .unwrap();

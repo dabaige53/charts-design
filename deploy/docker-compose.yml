@@ -1,16 +1,15 @@
-# docker compose -f deploy/docker-compose.yml up -d --build
-# Put the variables in deploy/charts.env (copy environment.example); keep it out of Git.
 services:
   charts:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: ${CHARTS_AUTHOR_IMAGE:-charts-design:latest}
+    image: ${CHARTS_IMAGE:-charts-design:local}
     restart: unless-stopped
-    env_file: ${CHARTS_AUTHOR_ENV_FILE:-charts.env}
+    env_file: ${CHARTS_ENV_FILE:-charts.env}
     ports:
-      - "127.0.0.1:${CHARTS_AUTHOR_PORT:-8000}:8000"
+      - "127.0.0.1:${CHARTS_PORT:-8000}:8000"
     volumes:
-      - charts-data:/data
+      - workspace-data:/data
+      - ${CHARTS_WORKSPACE_CONFIG:-./workspace.json}:/etc/charts-design/workspace.json:ro
 volumes:
-  charts-data:
+  workspace-data:

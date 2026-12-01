@@ -284,12 +284,8 @@ pub fn preview(service: &Service, args: &Value, pinned: Option<&Value>) -> Resul
     let meta = doc["manifest"]["datasets"]
         .get(id)
         .ok_or_else(|| Error::new("NOT_FOUND", format!("Dataset not found: {id}")))?;
-    let live = meta["mode"] == "live";
     let reference = doc["snapshot"]["datasetRefs"].get(id);
-    let mut result = if live {
-        let (data, reference) = service.live_dataset(&doc, id)?;
-        data.rows(&reference, &[], None, &[], offset, limit as usize, "")?
-    } else if let Some(reference) = reference {
+    let mut result = if let Some(reference) = reference {
         service
             .store
             .data
@@ -303,15 +299,13 @@ pub fn preview(service: &Service, args: &Value, pinned: Option<&Value>) -> Resul
     };
     let next = offset + result["rows"].as_array().map_or(0, Vec::len) as u64;
     let more = next < result["totalRows"].as_u64().unwrap_or(0);
-    let extra = json!({"dashboardId":board,"datasetId":id,"revision":doc["revision"],"dataVersion":super::doctor::data_version(&doc)?,"fields":meta["fields"],"sourceId":meta["sourceId"],"mode":if live{"live"}else{"snapshot"},"transient":live,"scope":"unfiltered-dataset","filtersApplied":false,"offset":offset,"limit":limit,"hasMore":more,"nextOffset":if more{json!(next)}else{Value::Null}});
+    let extra = json!({"dashboardId":board,"datasetId":id,"revision":doc["revision"],"dataVersion":super::doctor::data_version(&doc)?,"fields":meta["fields"],"sourceId":meta["sourceId"],"mode":"snapshot","transient":false,"scope":"unfiltered-dataset","filtersApplied":false,"offset":offset,"limit":limit,"hasMore":more,"nextOffset":if more{json!(next)}else{Value::Null}});
     result
         .as_object_mut()
         .unwrap()
         .extend(extra.as_object().unwrap().clone());
-    if !live {
-        if let Some(reference) = reference {
-            result["datasetVersion"] = reference["version"].clone();
-        }
+    if let Some(reference) = reference {
+        result["datasetVersion"] = reference["version"].clone();
     }
     Ok(result)
 }

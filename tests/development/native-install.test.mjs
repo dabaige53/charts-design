@@ -110,7 +110,7 @@ test('package installation reuses a matching binary and honors explicit source s
 test('only the command token selects MCP after global options', () => {
   for (const args of [
     ['mcp'], ['--project-root', 'mcp', 'mcp'], ['--runtime-root=mcp', 'mcp'],
-    ['--root', 'mcp', '--sources=source.json', 'mcp'],
+    ['--root', 'mcp', '--runtime-root=cache', 'mcp'],
   ]) assert.equal(nativeCommand(args), 'mcp', JSON.stringify(args));
   for (const args of [
     ['get', 'mcp'], ['init', 'mcp'], ['--project-root', 'mcp', 'list'],

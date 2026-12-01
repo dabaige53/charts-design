@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       acceptance_only:
-        description: Only build artifacts and run million-row acceptance
+        description: Only build artifacts and run workspace publication acceptance
         type: boolean
         default: false
 concurrency:
@@ -100,16 +100,6 @@ jobs:
     env:
       # Each test executable links the runtime; reserve cross-crate LTO for shipped binaries.
       CARGO_PROFILE_RELEASE_LTO: 'off'
-      CHARTS_TEST_DATABASE_URL: postgresql://postgres:charts-ci-password@127.0.0.1:5432/postgres?sslmode=disable
-    services:
-      postgres:
-        image: postgres:17-bookworm
-        env:
-          POSTGRES_PASSWORD: charts-ci-password
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/ci-environment
@@ -162,69 +152,6 @@ jobs:
           path: runtime-ui/reports/
           retention-days: 14
 
-  coverage:
-    name: Rust coverage gate (84%)
-    needs: [changes, environment, ui]
-    if: ${{ needs.changes.outputs.tests == 'true' && !inputs.acceptance_only }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    env:
-      # Each test executable links the runtime; reserve cross-crate LTO for shipped binaries.
-      CARGO_PROFILE_RELEASE_LTO: 'off'
-      CHARTS_TEST_DATABASE_URL: postgresql://postgres:charts-ci-password@127.0.0.1:5432/postgres?sslmode=disable
-    services:
-      postgres:
-        image: postgres:17-bookworm
-        env:
-          POSTGRES_PASSWORD: charts-ci-password
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 12
-    steps:
-      - uses: actions/checkout@v5
-      - uses: ./.github/actions/ci-environment
-        with:
-          rust: 'true'
-      - uses: actions/download-artifact@v5
-        with:
-          name: shared-ui-${{ github.sha }}
-          path: runtime-ui/dist/
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: runtime-core
-          shared-key: native-coverage
-          cache-bin: false
-          cache-on-failure: true
-      - name: Measure the actual native implementation
-        working-directory: runtime-core
-        env:
-          CARGO_PROFILE_RELEASE_STRIP: 'none'
-        shell: bash
-        run: |
-          cargo llvm-cov show-env --export-prefix > "$RUNNER_TEMP/charts-coverage-env.sh"
-          source "$RUNNER_TEMP/charts-coverage-env.sh"
-          cargo llvm-cov clean --workspace
-          cargo test --release --locked
-          CHARTS_CORE_BIN=$(cargo build --release --locked --bin charts-design-core --message-format=json |
-            jq -er 'select(.reason == "compiler-artifact" and .target.name == "charts-design-core") | .executable // empty')
-          export CHARTS_CORE_BIN
-          (
-            cd ..
-            bun test tests/integration/private-sharing.test.mjs
-            bun run test:function --ci-server --samples 1 --output "$RUNNER_TEMP/charts-coverage-functional"
-          )
-          mkdir -p ../reports
-          cargo llvm-cov report --release --summary-only | tee ../reports/coverage-summary.txt
-          cargo llvm-cov report --release --lcov --output-path ../reports/coverage.lcov --fail-under-lines 84
-      - uses: actions/upload-artifact@v5
-        if: always()
-        with:
-          name: native-coverage
-          path: reports/
-          if-no-files-found: warn
-          retention-days: 14
-
   container:
     name: Container image smoke test
     needs: [changes, environment]
@@ -248,7 +175,7 @@ jobs:
           load: true
           cache-from: type=gha,scope=charts-ci-image
           cache-to: type=gha,scope=charts-ci-image,mode=max
-      - name: MCP, scoped access, Parquet downloads and non-root isolation
+      - name: Publication workspace, scoped catalog and bundled reader
         run: bun tests/deploy/container-smoke.mjs --image charts-design:ci --commit "$GITHUB_SHA"
       - name: Package the verified image for self-hosting
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -271,7 +198,7 @@ jobs:
           retention-days: 14
 
   acceptance:
-    name: Dashboard and static-share acceptance
+    name: Workspace publication and preview acceptance
     needs: [changes, environment, ui, build]
     if: needs.changes.outputs.tests == 'true'
     runs-on: ubuntu-24.04
@@ -291,36 +218,21 @@ jobs:
           name: shared-ui-${{ github.sha }}
           path: runtime-ui/dist/
       - run: bun run ui:package
-      - name: Fixed private share lifecycle without external services
-        if: ${{ !inputs.acceptance_only }}
-        run: bun test tests/integration/private-sharing.test.mjs
-      - name: Native stdio MCP, saved previews, annotations and the real share Worker
-        if: ${{ !inputs.acceptance_only }}
-        run: bun run test:function --ci-server --samples 3 --output "$RUNNER_TEMP/charts-functional"
-      - name: Record first-view and data-preview timings
+      - name: Publish to two configured workspaces and verify links, annotations and collection
         env:
-          EVENT: ${{ github.event_name }}
+          CHARTS_CORE_BIN: ${{ github.workspace }}/runtime-core/native/charts-design-core
         run: |
-          rows=100000
-          if [ "$EVENT" != pull_request ]; then rows=1000000; fi
-          bun run test:performance --rows "$rows" --ci-server --samples 3 --output "$RUNNER_TEMP/charts-performance"
-      - uses: actions/upload-artifact@v5
-        if: always()
-        with:
-          name: dashboard-acceptance
-          path: |
-            ${{ runner.temp }}/charts-functional/report.json
-            ${{ runner.temp }}/charts-performance/report.json
-          if-no-files-found: warn
-          retention-days: 14
+          docker pull busybox:1.37.0
+          bun run test:function
 
   deploy:
-    name: Deploy to the self-hosted production server
-    needs: [checks, build, coverage, container, acceptance]
+    name: Deploy to the production publication workspace
+    needs: [checks, build, container, acceptance]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # The previous author server uses a different service and storage layout.
+    environment: publication-production
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    environment: production
     concurrency:
       group: charts-production
       cancel-in-progress: false
@@ -331,7 +243,7 @@ jobs:
       - name: Verify and deploy the checked image
         env:
           GH_TOKEN: ${{ github.token }}
-          DEPLOY_TARGET: ${{ vars.CHARTS_DEPLOY_TARGET }}
+          DEPLOY_TARGET: ${{ vars.CHARTS_PUBLICATION_DEPLOY_TARGET }}
           DEPLOY_KNOWN_HOST: ${{ vars.CHARTS_DEPLOY_KNOWN_HOST }}
           DEPLOY_SSH_KEY: ${{ secrets.CHARTS_DEPLOY_SSH_KEY }}
         shell: bash
@@ -341,7 +253,11 @@ jobs:
             echo "Deployment skipped. A newer commit is on main."
             exit 0
           fi
-          : "${DEPLOY_TARGET:?}" "${DEPLOY_KNOWN_HOST:?}" "${DEPLOY_SSH_KEY:?}"
+          if [[ -z "$DEPLOY_TARGET" ]]; then
+            echo "Publication deployment is not configured. The verified image is available as a build artifact."
+            exit 0
+          fi
+          : "${DEPLOY_KNOWN_HOST:?}" "${DEPLOY_SSH_KEY:?}"
           sha256sum --strict --check SHA256SUMS
           read -r checksum _ < SHA256SUMS
           umask 077

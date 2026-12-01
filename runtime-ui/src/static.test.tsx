@@ -104,8 +104,8 @@ it("adds and reloads a report annotation through the share service while content
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
     await screen.findByRole("button", { name: "批注列表（1）" });
-    expect((screen.getByRole("button", { name: "编辑布局" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "版本与分享" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "编辑布局" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "发布" })).toBeNull();
     expect(notes[0].anchor).toMatchObject({ scope: "text", quote: "原报告中的经营判断。", occurrence: 0 });
     expect(notes[0].view.revision).toBe(5);
     expect(requests.filter(request => request.body)).toHaveLength(1);

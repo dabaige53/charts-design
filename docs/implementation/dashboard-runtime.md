@@ -1,6 +1,6 @@
 # Runtime：架构、配置与接口入口
 
-一个 Rust 服务实现 CLI、本地 stdio MCP、自托管 Streamable HTTP 和网页接口。数据、计算、版本、验证与导出共用同一套实现；共享 React 应用负责展示和交互。
+Rust 运行时提供 CLI、本机 stdio MCP、原项目编辑页和发布工作区服务。数据、计算、版本、验证与导出共用同一套实现；共享 React 应用负责展示和交互。
 
 ## 模块职责
 
@@ -12,10 +12,11 @@
 | `contract.rs`、`discovery.rs` | 工具结构、图表声明、示例和推荐 |
 | `dataset_authoring.rs`、`model.rs`、`validation.rs` | 有界输入、原子声明操作和完整语义验证 |
 | `store.rs`、`versions.rs` | 项目事务、数据引用、草稿、保存版、发布与批注 |
-| `data.rs`、`query.rs`、`view.rs`、`encoding.rs` | 数据查询、分页、聚合、绑定和当前视图 |
+| `data.rs`、`view.rs`、`encoding.rs` | 数据查询、分页、聚合、绑定和当前视图 |
 | `mcp.rs`、`server.rs`、`transport.rs` | 协议、项目路由、权限、完整结果和诊断 |
 | `statistics.rs` | 直方图、箱线图、OLS 回归与 SVG/PNG |
 | `assets.rs`、`exports.rs`、`deployment.rs` | 共享应用、受管文件与静态网页包 |
+| `publication.rs`、`publication_server.rs`、`publication_collector.rs` | 发布包、工作区预览、批注与可选采集 |
 | `cloud.rs`、`cloud_assets.rs`、`cloud_data.rs`、`object_storage.rs` | 云端状态、不可变对象与授权数据 |
 
 工具、操作与图表静态声明位于 `runtime-core/resources/`，随原生程序编译；动态校验、推荐与业务逻辑原生执行。展示组件接收 props 和事件，不直接访问数据库；应用适配层负责工具调用、查看状态和结果合并。
@@ -38,7 +39,7 @@ charts-design-runtime --runtime-root /absolute/path/cache mcp
 
 ## MCP 发现与项目选择
 
-每次项目调用显式传 `projectRoot`：本地为资产目录绝对路径，远程为工作区内项目名。不传时仅使用启动默认值；请求不会改变后续调用的项目。工具、资源、分块和诊断保持同一项目路由，详见[项目资产](project-runtime.md#单入口多项目)。
+每次项目调用显式传原项目资产目录的绝对路径 `projectRoot`。省略时沿用启动默认值及已有存储兼容规则。工具、资源、分块和诊断保持同一项目路由，详见[项目资产](project-runtime.md#单入口多项目)。
 
 | 发现入口 | 内容 |
 | --- | --- |
@@ -63,17 +64,17 @@ charts-design-runtime --runtime-root /absolute/path/cache mcp
 
 MCP 文档写入默认 `responseMode: "summary"`，返回看板 ID、顶层修订、受影响组件、数量和操作元信息。数据写入另含字段、来源、模式、按实际 ID 索引的指标定义，以及可直接执行的 `nextCalls`。重用返回的指标 ID；自动推断的求和指标仍为 `unverified`。
 
-`nextCalls` 保留项目、修订及数据版本，供调用方选择执行，不是自动队列。完整草稿可用 `dashboard_get` 或写入时的 `responseMode: "full"` 获取。MCP 编辑器显式请求完整结果；CLI、共享服务和 HTTP 保留各自完整响应。大结果遵循[完整结果传输](../operations/mcp-transport-diagnostics.md)。
+`nextCalls` 保留项目、修订及数据版本，供调用方选择执行。完整草稿可用 `dashboard_get` 或写入时的 `responseMode: "full"` 获取。MCP 编辑器显式请求完整结果。大结果遵循[完整结果传输](../operations/mcp-transport-diagnostics.md)。
 
-保存、正式发布和独立分享分别执行：
+保存和工作区发布使用不同入口。
 
 | 动作 | 工具与结果 |
 | --- | --- |
 | 保存版本 | `dashboard_submit` 检查并保留不可变修订 |
-| 设为正式发布版 | `dashboard_publish` 指向明确的已保存修订 |
-| 创建访客副本 | `dashboard_share_publish` 使用已保存修订与稳定 UUID v4 `requestId` |
+| 发布前预览 | `workspace_preview` 校验原项目的当前草稿修订并返回确认令牌 |
+| 发布当前包 | `workspace_publish` 使用同一修订和确认令牌，向配置的目标提交整包并返回固定 `viewUrl` |
 
-分享不修改草稿、保存版或正式发布指针。未知分享回执沿用原参数与请求 ID 重试。分享读者是否能新增批注由独立权限决定。历史、删除与分享反馈见[项目资产](project-runtime.md#保存发布与恢复)。
+每个目标独立保存该看板的当前包。配置、采集和访问见[发布工作区](../operations/publication-workspace.md)，原项目的检查点见[项目资产](project-runtime.md#保存发布与恢复)。
 
 ## 页面元信息与组件声明
 
@@ -88,18 +89,14 @@ MCP 文档写入默认 `responseMode: "summary"`，返回看板 ID、顶层修�
 | 输入 | 入口与边界 |
 | --- | --- |
 | 小型 JSON / CSV | `dataset_import`，最多 20,000 行、16 MiB；`rows` 与 `csvText` 二选一 |
-| 已配置 SQLite 表 | `dataset_attach`，流式导入不可变数据版本，先检查目标修订 |
-| SQL | `query_execute`，使用管理员配置的 SQLite、PostgreSQL 或 DuckDB 只读连接 |
 | 已有数据版本 | `put_dataset_ref`，字段、版本、行数与内容元信息必须匹配且目标项目可读 |
-| 大型远程数据 | 分块上传，完成后校验数据版本。自有服务器的 SQLite 工作区将暂存分块保存在私有运行目录 |
+| 大型数据 | 分块上传，完成后校验数据版本 |
 
 CSV 支持 UTF-8 BOM、带引号的单元格、空值和显式字段类型。重复/空表头、错列数、不完整引号与非法数值会被拒绝。默认推断保护前导零标识符；空数据必须提供字段声明。单位、百分比比例、主键和聚合口径需要按来源确认，不从名称自动认证。
 
 `dataset_preview` 在没有组件时也能读取字段、完整行数和默认 20 行样本，最多 100 行，支持 offset。样本来自所选数据集的未筛选数据。需要完整统计时，在来源执行明确的聚合查询。数据引用和预览可固定 `expectedRevision` 与 `dataVersion`，不一致返回冲突。
 
-`--sources FILE` 是操作员提供的连接别名配置。工具只接收别名、只读 SQL 和绑定参数，不接受任意数据库路径或新的凭据。查询只允许单条只读语句，执行时间与行数有上限；参数不拼接进 SQL。
-
-快照模式将查询结果保存为不可变数据。实时模式保存查询声明和字段，每次请求读源库；临时行仅存在于请求及短期内存响应缓存，不写入项目数据、诊断日志或持久结果缓存。静态导出需要固定快照。
+需要在发布后刷新数据时，在原项目维护采集脚本，并在目标工作区配置采集环境。
 
 ## 导出与验证
 

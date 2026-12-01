@@ -931,7 +931,13 @@ fn transfer_state(value: &Value) -> Result<&str> {
 fn normalized(document: &Value) -> Value {
     let mut result = document.clone();
     if let Some(object) = result.as_object_mut() {
-        for key in ["dataVersion", "computed", "progressive", "loading"] {
+        for key in [
+            "dataVersion",
+            "computed",
+            "progressive",
+            "loading",
+            "publicationAvailable",
+        ] {
             object.remove(key);
         }
     }

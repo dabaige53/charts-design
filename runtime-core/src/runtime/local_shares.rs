@@ -447,7 +447,7 @@ fn request_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         json!({"id":row.get::<_,String>(0)?,"board":row.get::<_,String>(1)?,"fingerprint":row.get::<_,String>(2)?,"revision":row.get::<_,i64>(3)?,"service_url":row.get::<_,String>(4)?,"project":row.get::<_,String>(5)?,"archive":row.get::<_,Option<String>>(6)?,"archive_sha":row.get::<_,Option<String>>(7)?,"receipt":row.get::<_,Option<String>>(8)?,"state":row.get::<_,String>(9)?,"created_at":row.get::<_,f64>(10)?}),
     )
 }
-fn validate_service_url(value: &str) -> Result<()> {
+pub(super) fn validate_service_url(value: &str) -> Result<()> {
     let parsed =
         Url::parse(value).map_err(|_| Error::new("INVALID_CONFIG", "Invalid share service URL"))?;
     require(parsed.host_str().is_some()&&parsed.username().is_empty()&&parsed.password().is_none()&&parsed.query().is_none()&&parsed.fragment().is_none()&&(parsed.scheme()=="https"||parsed.scheme()=="http"&&matches!(parsed.host_str(),Some("127.0.0.1"|"localhost"|"::1"|"[::1]"))),"Configure an HTTPS CHARTS_SHARE_SERVICE_URL (loopback HTTP is allowed for local verification)","INVALID_CONFIG")

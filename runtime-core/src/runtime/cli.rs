@@ -40,7 +40,10 @@ pub fn help() {
     println!(
         r#"Charts Design native runtime
 
-Usage: charts-design-core [--project-root PATH] [--runtime-root PATH] [--sources FILE] COMMAND
+Usage: charts-design-core [--project-root PATH] [--runtime-root PATH] COMMAND
+
+Publication workspace service:
+  publication-server --config FILE
 
 Authoring:
   init ID [--title TITLE] [--mode dashboard|report] [--demo]
@@ -59,12 +62,11 @@ Services and transfer:
   serve [--port 8765] [--dashboard ID] [--view] [--idle-timeout 60]
   mcp [--idle-timeout 60]
   server [--workspace PATH] [--host 127.0.0.1] [--port 8000] [--token TOKEN]
-  share PROJECT DASHBOARD [--access view|edit] [--hours HOURS]
   remote read --project NAME --dashboard ID --output FILE
   remote upload --project NAME --root PATH --ref FILE --state FILE --output FILE
   transfer --manifest FILE --project NAME --state FILE [--check-only]
 
-Operator commands:
+Maintenance commands:
   cleanup                                      Process configured cloud cleanup jobs
   cleanup-server                               Serve scheduled cleanup events using CHARTS_PORT
   healthcheck [--wait-seconds 60]               Check the local CHARTS_PORT endpoint
@@ -74,7 +76,7 @@ Operator commands:
   inspect-parquet --input FILE
 
 Use --help with any command. --idle-timeout 0 keeps a local service running.
-Project paths and source aliases are operator inputs. MCP tools do not receive arbitrary SQL file paths."#
+Select the authoring project with projectRoot in MCP calls."#
     );
 }
 pub fn parse(args: &[String]) -> Result<Value> {
@@ -179,7 +181,7 @@ pub fn parse(args: &[String]) -> Result<Value> {
     }
     let command = command
         .ok_or_else(|| Error::new("INVALID_ARGUMENT", "A command is required; use --help"))?;
-    let mut allowed: BTreeSet<&str> = ["root", "project_root", "runtime_root", "sources"]
+    let mut allowed: BTreeSet<&str> = ["root", "project_root", "runtime_root"]
         .into_iter()
         .collect();
     let specifics: &[&str] = match command.as_str() {
@@ -351,8 +353,7 @@ pub fn run(args: &[String]) -> Result<()> {
             .unwrap_or(options["root"].as_str().unwrap_or(".charts-runtime")),
     )?;
     let project = options["project_root"].as_str().map(path).transpose()?;
-    let sources = options["sources"].as_str().map(path).transpose()?;
-    let service = Service::new(&root, sources.as_deref(), project.as_deref())?;
+    let service = Service::new(&root, project.as_deref())?;
     if project.is_none() && command != "mcp" {
         require(
             !["init", "import", "import-workspace"].contains(&command),

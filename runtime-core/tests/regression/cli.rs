@@ -98,7 +98,7 @@ fn cli_edits_saves_restores_and_exports_the_same_project() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     invoke(root, &["init", "sales", "--title", "Sales"]).unwrap();
-    let service = Service::new(&root.join("runtime"), None, Some(&root.join("project"))).unwrap();
+    let service = Service::new(&root.join("runtime"), Some(&root.join("project"))).unwrap();
     assert_eq!(
         service.store.get("sales", false).unwrap()["manifest"]["title"],
         "Sales"
@@ -235,7 +235,7 @@ fn cli_report_import_and_invalid_requests_preserve_project_state() {
     .unwrap();
     invoke(root, &["init", "demo", "--demo"]).unwrap();
     invoke(root, &["init", "report-demo", "--demo", "--mode", "report"]).unwrap();
-    let service = Service::new(&root.join("runtime"), None, Some(&root.join("project"))).unwrap();
+    let service = Service::new(&root.join("runtime"), Some(&root.join("project"))).unwrap();
     assert_eq!(
         service.store.get("report", false).unwrap()["manifest"]["viewMode"],
         "report"

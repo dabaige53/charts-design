@@ -17,7 +17,18 @@
 
 ## 完整配置下载
 
-修改含大型数据快照的组件时，使用正式客户端将完整 `dashboard_get` 结果保存到文件：
+需要把大型看板的完整 `dashboard_get` 结果保存到文件时，在原项目运行：
+
+```sh
+charts-design-runtime --project-root /absolute/path/project get overview \
+  > /private/tmp/dashboard-current.json
+```
+
+结果的 `document` 包含可编辑配置。提交修改时使用当前修订。
+
+### 既有远程作者服务器
+
+维护仍在使用远程作者服务器的项目时，可通过原生远程客户端保存完整结果。
 
 ```sh
 charts-design-runtime remote read \

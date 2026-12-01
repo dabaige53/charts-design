@@ -1,10 +1,11 @@
-// Validate local Markdown file links in the two skill entrypoints and shared workflow.
+// Validate local Markdown file links in the skill entrypoints and shared workflow.
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const files = [
   'skills/executive-charts/SKILL.md',
   'skills/analytical-reports/SKILL.md',
+  'skills/workspace-operations/SKILL.md',
   'skills/executive-charts/references/mcp-delivery.md',
 ];
 let checked = 0;

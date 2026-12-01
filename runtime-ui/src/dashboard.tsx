@@ -1,16 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DataUpdate } from "./publication-refresh";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  RefreshCw,
   Pencil,
   Save,
   X,
   Maximize2,
   Minimize2,
-  History,
   FileDown,
-  SlidersHorizontal,
-  Search,
-  RotateCcw,
   MessageSquareText,
   MousePointer2,
   ExternalLink,
@@ -21,64 +17,27 @@ import {
   Button,
 } from "./ui";
 import { Input } from "./components/ui/input";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "./components/ui/dialog";
-import { Field, FieldLabel } from "./components/ui/field";
-import { Badge } from "./components/ui/badge";
-import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "./components/ui/input-group";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./components/ui/dialog";
 import { Empty, EmptyHeader, EmptyTitle } from "./components/ui/empty";
 import { ComponentView } from "./component-view";
 import { DashboardGrid } from "./grid";
 import { AnalyticalReportPage, ReportView } from "./report";
 import {
-  ActiveFilters,
   ChoiceSelect,
-  DateRangeFilter,
   IconAction,
-  MultiSelect,
-  RangeFilter,
-  type ChoiceLoader,
 } from "./controls";
-import { useDashboardRuntime, layoutOperations, linkageConsumers } from "./runtime";
-import { FilterParameters } from "./filter-parameters";
+import { useDashboardRuntime, layoutOperations } from "./runtime";
+import { FilterBar } from "./dashboard-filters";
+import { VisibleComponent } from "./visible-component";
 import { browserDownload, deliverExport, type Download } from "./host";
 import { RecoveryAlert } from "./recovery-alert";
 import { PositionComments } from "./position-comments";
 import { createAnnotationClient } from "./annotation-client";
-import { VersionCenter } from "./version-center";
+import { WorkspaceCatalog, WorkspacePublish } from "./workspace-center";
+import { PreviewPage } from "./preview-page";
 import { useVisibleVersionCheck } from "./resource-refresh";
-import type { AnnotationAccess, Config, Document, Filter, Position, ToolCall } from "./types";
+import type { AnnotationAccess, Config, Document, Position, ToolCall } from "./types";
 import { hasLiveData } from "./types";
-function VisibleComponent({
-  id,
-  onVisible,
-  children,
-}: {
-  id: string;
-  onVisible: (id: string) => void;
-  children: React.ReactNode;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          onVisible(id);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "200px" },
-    );
-    observer.observe(ref.current!);
-    return () => observer.disconnect();
-  }, [id, onVisible]);
-  return (
-    <div ref={ref} className="h-full min-h-0">
-      {children}
-    </div>
-  );
-}
-
 export function DashboardApp({
   initial,
   call,
@@ -95,8 +54,6 @@ export function DashboardApp({
   annotationHeaders,
   browserAnnotationUrl,
   annotationsInitiallyOpen = false,
-  publicationApiBase,
-  browserWorkspaceUrl,
   onOpenBrowser,
 }: {
   initial: Document;
@@ -114,8 +71,6 @@ export function DashboardApp({
   annotationHeaders?: () => Record<string, string>;
   browserAnnotationUrl?: string;
   annotationsInitiallyOpen?: boolean;
-  publicationApiBase?: string;
-  browserWorkspaceUrl?: string;
   onOpenBrowser?: (url: string) => Promise<void>;
 }) {
   const runtime = useDashboardRuntime(initial, call),
@@ -145,8 +100,7 @@ export function DashboardApp({
   const [editing, setEditing] = useState(false),
     [title, setTitle] = useState(initial.manifest.title),
     [boards, setBoards] = useState<Config[]>([]),
-    [versionsOpen, setVersionsOpen] = useState(false),
-    [versionSwitchOpen, setVersionSwitchOpen] = useState(false),
+    [panel, setPanel] = useState<"publish" | "catalog" | null>(null),
     [switchingId, setSwitchingId] = useState<string | null>(null),
     [notesOpen, setNotesOpen] = useState(annotationsInitiallyOpen),
     [annotationBusy, setAnnotationBusy] = useState(false),
@@ -164,11 +118,11 @@ export function DashboardApp({
     setEditing(false);
     draft.current = {};
     setTitle(doc.manifest.title);
-    setVersionSwitchOpen(false);
+    setPanel(null);
     setLayoutKey((value) => value + 1);
   }, [runtime.saveRecoveryEpoch]);
   useEffect(() => {
-    if (analytical || doc.browserSinglePage) return;
+    if (doc.browserSinglePage || (readOnly ? !staticMode : analytical)) return;
     let live = true;
     call("dashboard_list")
       .then((r) => {
@@ -178,15 +132,43 @@ export function DashboardApp({
     return () => {
       live = false;
     };
-  }, [analytical, call, doc.id, doc.browserSinglePage]);
+  }, [readOnly, staticMode, analytical, call, doc.id, doc.browserSinglePage]);
   useVisibleVersionCheck({
     call, dashboardId: doc.id, revision: doc.revision, buildId, staticMode: staticMode || analytical,
     blocked: editing || annotationBusy || notesOpen || runtime.saving,
     reload: runtime.reload, setError: runtime.setError,
   });
+  const dataUpdate = !readOnly && !staticMode && doc.publicationAvailable !== false ? <DataUpdate key={doc.id} call={call} dashboardId={doc.id}
+    disabled={editing || runtime.saving || annotationBusy || notesOpen} liveReload={liveData ? runtime.reload : undefined} /> : undefined;
+  if (readOnly) return <PreviewPage key={doc.id} document={doc} access={annotationAccess} call={annotationCall || call}
+    headers={annotationHeaders} initiallyOpen={annotationsInitiallyOpen}
+    dataCall={call} error={runtime.error} primaryFilterIds={primaryFilterIds} navigation={boards.length > 1 && <ChoiceSelect
+      label="切换看板" labelHidden value={doc.id} disabled={!!switchingId}
+      options={boards.map(board => ({ value: board.id, label: board.title || board.id }))}
+      onChange={id => {
+        setSwitchingId(id);
+        void call("dashboard_get", { dashboardId: id }).then(result => runtime.accept(result.document))
+          .catch(error => runtime.setError(String(error))).finally(() => setSwitchingId(null));
+      }} />
+    } />;
+  const publication = <>
+    {browserAnnotationUrl && <Button variant="ghost" disabled={editing || runtime.saving} onClick={() => {
+      if (onOpenBrowser) void onOpenBrowser(browserAnnotationUrl).catch(error => runtime.setError(String(error)));
+      else window.open(browserAnnotationUrl, "_blank", "noopener,noreferrer");
+    }}>预览</Button>}
+    {doc.publicationAvailable !== false && <><Button variant="outline" disabled={editing || runtime.saving} onClick={() => setPanel("publish")}>发布</Button>
+    <Button variant="ghost" disabled={editing || runtime.saving} onClick={() => setPanel("catalog")}>工作区目录</Button>
+    <Dialog open={panel !== null} onOpenChange={open => { if (!open) setPanel(null); }}>
+      <DialogContent className="max-h-[90vh] overflow-auto">
+        <DialogHeader><DialogTitle>{panel === "publish" ? "发布到工作区" : "工作区目录"}</DialogTitle></DialogHeader>
+        {panel === "publish" && <WorkspacePublish key={doc.id + ":" + doc.revision} document={doc} call={call} onOpenBrowser={onOpenBrowser} />}
+        {panel === "catalog" && <WorkspaceCatalog call={call} onOpenBrowser={onOpenBrowser} />}
+      </DialogContent>
+    </Dialog></>}
+  </>;
   if (analytical) {
     return (
-      <AnalyticalReportPage document={doc} component={(id) => (
+      <AnalyticalReportPage document={doc} refresh={<>{runtime.error && <RecoveryAlert title="操作未完成" message={runtime.error} onRetry={() => runtime.setError("")} retryLabel="返回报告" />}{dataUpdate}{publication}</>} component={(id) => (
         <VisibleComponent key={id} id={id} onVisible={runtime.activate}>
           <ComponentView
             document={doc}
@@ -238,28 +220,6 @@ export function DashboardApp({
         : {}),
     });
     await deliver(result.export);
-  };
-  const link = (id: string, point: Config) => {
-    const c = doc.manifest.components[id],
-      binding = c.binding;
-    if (!binding?.categoryField || !binding.datasetId) return;
-    const raw =
-      c.config?.code === "r02" ? (point.value?.[3] ?? point.name) : point.name;
-    if (raw == null) return;
-    const type = doc.manifest.datasets[binding.datasetId]?.fields[binding.categoryField]?.type;
-    const value = type === "number" ? Number(raw) : type === "boolean" ? String(raw) === "true" : raw;
-    if (type === "number" && !Number.isFinite(value)) return;
-    const old = runtime.view.filters.find((f) => f.id === "runtime-linkage");
-    const consumers = linkageConsumers(doc, id, binding.categoryField);
-    if (!consumers.length) return;
-    runtime.link({
-      id: "runtime-linkage",
-      label: c.title,
-      field: binding.categoryField,
-      op: "in",
-      values: runtime.view.linkageSource === id && old?.values[0] === value ? [] : [value],
-      componentIds: consumers,
-    }, id);
   };
   const saveTable = async (id: string) => {
     const c = doc.manifest.components[id],
@@ -324,7 +284,7 @@ export function DashboardApp({
           if (await runtime.save([{ op: "set_original_chart", id, code }]))
             toast.success("图表类型已保存");
         }}
-        onSelect={(point) => link(id, point)}
+        onSelect={(point) => runtime.selectPoint(id, point)}
         selectedName={runtime.view.linkageSource === id
           ? runtime.view.filters.find((filter) => filter.id === "runtime-linkage")?.values[0]
           : undefined}
@@ -358,7 +318,6 @@ export function DashboardApp({
                 {doc.manifest.meta.subtitle}
               </p>
             )}
-            {doc.publication && <p className="mt-1 text-xs text-muted-foreground">分享版本 {doc.publication.revision}</p>}
           </div>
         </div>
         <div data-annotation-ui role="group" aria-label="看板操作" className="screen-only flex flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>[data-slot=field]]:basis-full">
@@ -393,13 +352,7 @@ export function DashboardApp({
             />
           )}
           {switchingId && <span role="status" className="sr-only">正在切换…</span>}
-          <IconAction
-            label="刷新报表"
-            disabled={editing || runtime.saving || annotationBusy || notesOpen}
-            onClick={() => void runtime.reload()}
-          >
-            <RefreshCw />
-          </IconAction>
+          {dataUpdate}
           <IconAction label={isPageFullscreen ? "退出页面全屏" : "页面全屏"} onClick={onFullscreen} pressed={isPageFullscreen}>
             {isPageFullscreen ? <Minimize2 /> : <Maximize2 />}
           </IconAction>
@@ -420,16 +373,7 @@ export function DashboardApp({
               : window.open(browserAnnotationUrl, "_blank", "noopener,noreferrer")}>
             <ExternalLink />
           </IconAction>}
-          {(
-            <IconAction
-              label="版本与分享"
-              disabled={readOnly || runtime.saving || annotationBusy || notesOpen}
-              unavailable={readOnly ? editUnavailable : "请先完成当前编辑"}
-              onClick={() => editing ? setVersionSwitchOpen(true) : setVersionsOpen(true)}
-            >
-              <History />
-            </IconAction>
-          )}
+          {publication}
           {(
             <IconAction
               label="导出 HTML"
@@ -521,7 +465,7 @@ export function DashboardApp({
         )}
         {editing && (
           <p className="sr-only" role="status">
-            拖动标题旁的手柄，或缩放组件右下角。保存将创建版本检查点。
+            拖动标题旁的手柄，或缩放组件右下角。保存后更新项目草稿。
           </p>
         )}
         <FilterBar
@@ -579,275 +523,7 @@ export function DashboardApp({
           onNotesChange={runtime.setAnnotations}
         />
       )}
-      {!readOnly && <VersionCenter
-        open={versionsOpen}
-        onOpenChange={setVersionsOpen}
-        document={doc}
-        call={call}
-        publicationApiBase={publicationApiBase}
-        requestHeaders={annotationHeaders}
-        browserWorkspaceUrl={browserWorkspaceUrl}
-        onOpenBrowser={onOpenBrowser}
-        shareScope={projectRoot}
-        onSaved={async () => {
-          const result = await call("dashboard_get", { dashboardId: doc.id });
-          runtime.accept(result.document);
-        }}
-        onRestore={async (revision) => {
-          await runtime.restore(revision);
-          setLayoutKey((value) => value + 1);
-        }}
-      />}
-      <Dialog open={versionSwitchOpen} onOpenChange={setVersionSwitchOpen}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>打开历史版本前处理当前编辑</DialogTitle>
-            <DialogDescription>历史预览不会覆盖草稿。请选择如何处理当前尚未保存的布局和标题。</DialogDescription></DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setVersionSwitchOpen(false)}>取消</Button>
-            <Button variant="outline" onClick={() => {
-              setEditing(false); draft.current = {}; setTitle(doc.manifest.title); setLayoutKey(value => value + 1);
-              setVersionSwitchOpen(false); setVersionsOpen(true);
-            }}>放弃修改并切换</Button>
-            <Button disabled={runtime.saving} onClick={() => guard(async () => {
-              if (await runtime.save(layoutOperations(title, draft.current))) {
-                setEditing(false); draft.current = {}; setVersionSwitchOpen(false); setVersionsOpen(true);
-              }
-            })}>保存后切换</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+
     </div>
-  );
-}
-function SelectionFilter({
-  filter,
-  options,
-  call,
-  onChange,
-  dashboardId,
-  revision,
-  dataVersion,
-}: {
-  filter: Filter;
-  options: any[];
-  call: ToolCall;
-  onChange: (values: any[]) => void;
-  dashboardId: string;
-  revision: number;
-  dataVersion?: string;
-}) {
-  const load: ChoiceLoader = React.useCallback(
-    async (search, offset) => {
-      const result = await call("dashboard_filter_options", {
-        dashboardId,
-        expectedRevision: revision,
-        ...(dataVersion ? { dataVersion } : {}),
-        filterId: filter.id,
-        search,
-        offset,
-        limit: 100,
-      });
-      return {
-        options: result.values.map((value: any) => ({
-          value: JSON.stringify(value),
-          label: String(value),
-        })),
-        hasMore: result.hasMore,
-        total: result.totalValues,
-      };
-    },
-    [call, dashboardId, revision, dataVersion, filter.id],
-  );
-  return (
-    <MultiSelect
-      label={filter.label}
-      labelHidden
-      single={filter.selectionMode === "single"}
-      emptyLabel={filter.required ? "请选择" : undefined}
-      options={[...options, ...filter.values].map((v) => ({
-        value: JSON.stringify(v),
-        label: String(v),
-      }))}
-      value={filter.values.map((v) => JSON.stringify(v))}
-      onChange={(values) => onChange(values.map((v) => JSON.parse(v)))}
-      loadOptions={load}
-    />
-  );
-}
-function FilterControl({
-  filter: f,
-  document: doc,
-  call,
-  onChange,
-}: {
-  filter: Filter;
-  document: Document;
-  call: ToolCall;
-  onChange: (id: string, values: any[]) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const field = Object.values(doc.manifest.datasets)
-    .map((ds) => ds.fields?.[f.field]).find(Boolean);
-  const range: [string, string] = [String(f.values[0] ?? ""), String(f.values[1] ?? "")];
-  if (f.op === "in")
-    return (
-      <SelectionFilter
-        filter={f}
-        options={doc.computed?.filterOptions?.[f.id] || []}
-        call={call}
-        dashboardId={doc.id}
-        revision={doc.revision}
-        dataVersion={doc.dataVersion}
-        onChange={(values) => onChange(f.id, values)}
-      />
-    );
-  if (f.op === "contains")
-    return (
-      <Field className="w-52 max-w-full">
-        <FieldLabel htmlFor={"filter-" + f.id} className="sr-only">{f.label}</FieldLabel>
-        <InputGroup>
-          <InputGroupAddon><Search /></InputGroupAddon>
-          <InputGroupInput
-            id={"filter-" + f.id}
-            value={f.values[0] ?? ""}
-            onChange={(e) => onChange(f.id, e.target.value ? [e.target.value] : [])}
-            placeholder={f.label}
-          />
-        </InputGroup>
-      </Field>
-    );
-  if (field?.type === "date")
-    return (
-      <DateRangeFilter
-        label={f.label}
-        labelHidden
-        emptyLabel={f.required ? "请选择" : undefined}
-        value={range}
-        onApply={(from, to) => onChange(f.id, from && to ? [from, to] : [])}
-      />
-    );
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button variant="outline" aria-label={`${f.label}范围`}>
-          <span className="text-muted-foreground">{f.label}</span>
-          {f.values.length ? f.values.join(" — ") : f.required ? "请选择" : "不限"}
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-96 max-w-[calc(100vw-2rem)]">
-        <RangeFilter
-          label={f.label}
-          value={range}
-          type={field?.type === "number" ? "number" : "text"}
-          onApply={(from, to) => {
-            onChange(f.id, from && to
-              ? field?.type === "number" ? [Number(from), Number(to)] : [from, to]
-              : []);
-            setOpen(false);
-          }}
-        />
-      </PopoverContent>
-    </Popover>
-  );
-}
-function FilterBar({
-  document: doc,
-  filters,
-  call,
-  onChange,
-  onApply,
-  onClear,
-  primaryFilterIds,
-  tableId,
-}: {
-  tableId?: string;
-  document: Document;
-  filters: Filter[];
-  call: ToolCall;
-  onChange: (id: string, values: any[]) => void;
-  onApply: (updates: ReadonlyMap<string, any[]>) => void;
-  onClear: () => void;
-  primaryFilterIds?: string[];
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const advancedId = React.useId();
-  if (!filters.length) return null;
-  const declared = filters.filter((f) => f.id !== "runtime-linkage");
-  const primary = declared.some((filter) => filter.alwaysVisible !== undefined)
-    ? declared.filter((filter) => filter.alwaysVisible)
-    : primaryFilterIds
-      ? [...new Set(primaryFilterIds)].flatMap((id) => declared.filter((filter) => filter.id === id))
-      : declared.filter((filter) => filter.op !== "contains");
-  const advanced = declared.filter((f) => !primary.includes(f));
-  const activeAdvanced = advanced.filter((f) => f.values.length).length;
-  const active = filters.flatMap((f) =>
-    f.op === "in"
-      ? f.values.map((value, index) => ({
-          id: JSON.stringify([f.id, index]),
-          label: `${f.label}：${String(value)}`,
-        }))
-      : f.values.length
-        ? [{ id: JSON.stringify([f.id, -1]), label: `${f.label}：${f.values.join(" — ")}` }]
-        : [],
-  );
-  return (
-    <section
-      aria-label="看板筛选"
-      className="screen-only mb-3 flex flex-col gap-2 border border-border bg-card p-3"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-1">
-          {primary.map((f) => (
-            <FilterControl key={f.id} filter={f} document={doc} call={call} onChange={onChange} />
-          ))}
-          {!!advanced.length && (
-            <Button
-              variant={expanded ? "secondary" : "outline"}
-              aria-expanded={expanded}
-              aria-controls={advancedId}
-              onClick={() => setExpanded(!expanded)}
-            >
-              <SlidersHorizontal data-icon="inline-start" />
-              更多筛选
-              {activeAdvanced > 0 && <Badge variant="secondary">{activeAdvanced}</Badge>}
-            </Button>
-          )}
-          {!!active.length && (
-            <IconAction label="重置全部筛选" onClick={onClear} size="icon-sm">
-              <RotateCcw />
-            </IconAction>
-          )}
-        </div>
-        {!!declared.length && <FilterParameters call={call} tableId={tableId} document={doc} filters={declared} onApply={onApply} />}
-      </div>
-      {!!advanced.length && (
-        <div className="filter-advanced-row" data-expanded={expanded} inert={!expanded}>
-          <div className="min-h-0 overflow-hidden">
-            <div id={advancedId} aria-label="更多筛选条件" className="flex flex-wrap items-center gap-2">
-              {advanced.map((f) => (
-                <FilterControl key={f.id} filter={f} document={doc} call={call} onChange={onChange} />
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-      <div className="filter-active-row" data-active={!!active.length} inert={!active.length}>
-      <div className="min-h-0 overflow-hidden">
-      <ActiveFilters
-        items={active}
-        showClear={false}
-        onRemove={(token) => {
-          const [id, index] = JSON.parse(token);
-          const filter = filters.find((f) => f.id === id)!;
-          onChange(
-            id,
-            index < 0 ? [] : filter.values.filter((_, i) => i !== index),
-          );
-        }}
-        onClear={onClear}
-      />
-      </div>
-      </div>
-    </section>
   );
 }

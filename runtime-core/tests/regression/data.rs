@@ -260,7 +260,7 @@ fn aggregate_cache_reuses_semantics_across_names_and_filter_order() {
             &fields,
         )
         .unwrap();
-    let view = LocalView::new(data.clone(), None);
+    let view = LocalView::new(data.clone());
     let filters = [
         json!({"id":"a","field":"flag","op":"in","values":[true,true]}),
         json!({"id":"b","field":"n","op":"range","values":[1,5]}),

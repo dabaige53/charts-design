@@ -1,4 +1,4 @@
-import { afterEach, test } from 'bun:test';
+import { afterAll, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -9,12 +9,13 @@ import { createStaticQuery } from '../../runtime-ui/shared/static-query.mjs';
 
 const native = process.env.CHARTS_CORE_BIN;
 const nativeTest = native ? test : test.skip;
-const directories: string[] = [];
-afterEach(() => { for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }); });
+let directory: string;
+let source: ReturnType<typeof importSource>;
+let plain: ReturnType<typeof fixture>;
+afterAll(() => { if (directory) rmSync(directory, { recursive: true, force: true }); });
 
-function fixture(extraArgs: string[] = []) {
-  const directory = mkdtempSync(path.join(tmpdir(), 'charts-parquet-'));
-  directories.push(directory);
+function importSource() {
+  directory ??= mkdtempSync(path.join(tmpdir(), 'charts-parquet-'));
   const fields = { month: { type: 'date' }, group: { type: 'string' }, n: { type: 'number' },
     d: { type: 'number' }, optional: { type: 'string' }, active: { type: 'boolean' },
     __charts_missing: { type: 'string' }, 整数: { type: 'number' } };
@@ -31,15 +32,20 @@ function fixture(extraArgs: string[] = []) {
   const input = JSON.stringify({ dashboardId: 'fixture', datasetId: 'data', expectedRevision: 1, fields, rows })
     .replace('"整数":0', '"整数":9007199254740993');
   const imported = call('dataset_import', input);
-  const reference = imported.document.snapshot.datasetRefs.data;
+  return { fields, rows: JSON.parse(input).rows, version: imported.document.snapshot.datasetRefs.data.version };
+}
+
+function fixture(extraArgs: string[] = []) {
+  const { fields, rows, version } = source ??= importSource();
+  const output = path.join(directory, extraArgs.length ? 'partitioned' : 'parquet');
   const receipt = JSON.parse(execFileSync(native!, ['export-parquet', '--database', path.join(directory, 'project/data/data.sqlite3'),
-    '--version', reference.version, '--output', path.join(directory, 'parquet'), ...extraArgs], { encoding: 'utf8' }));
-  return { directory, fields, rows: JSON.parse(input).rows, receipt };
+    '--version', version, '--output', output, ...extraArgs], { encoding: 'utf8' }));
+  return { output, fields, rows, receipt };
 }
 
 async function readFileRows(f: ReturnType<typeof fixture>) {
   const parts = await Promise.all(f.receipt.files.map(async (file: { path: string }) => {
-    const buffer = readFileSync(path.join(f.directory, 'parquet', file.path));
+    const buffer = readFileSync(path.join(f.output, file.path));
     return decodeParquet(buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength));
   }));
   return parts.flat();
@@ -47,7 +53,7 @@ async function readFileRows(f: ReturnType<typeof fixture>) {
 
 // @wu-test type=integration | scope=Rust→Parquet→网页Worker | protects=缺失键被改成null或日期布尔整数及字段名被转坏
 nativeTest('native Parquet preserves the existing web scalar and missing-key contract', async () => {
-  const f = fixture();
+  const f = plain ??= fixture();
   const restored = await readFileRows(f);
   assert.deepEqual(restored, f.rows);
   assert.equal('optional' in restored[1], false);
@@ -57,7 +63,7 @@ nativeTest('native Parquet preserves the existing web scalar and missing-key con
 
 // @wu-test type=integration | scope=Parquet静态查询语义 | protects=格式切换改变筛选比率分组搜索分页或CSV结果
 nativeTest('Parquet and JSON feed identical filters, ratios, details and CSV exports', async () => {
-  const f = fixture();
+  const f = plain ??= fixture();
   const doc = { id: 'fixture', revision: 1, manifest: { filters: [], datasets: { sales: { fields: f.fields } },
     metrics: { ratio: { aggregation: 'ratio', numerator: 'n', denominator: 'd', scale: 100 } },
     components: { card: { kind: 'legacy', family: 'kpi', datasetId: 'sales', binding: { measures: { value: 'ratio' } }, config: { type: 'mc01' } },
@@ -91,7 +97,7 @@ nativeTest('native partition ordinals and columnar options feed the real static 
   const calls: string[] = [];
   const load = async (name: string) => {
     calls.push(name);
-    return readStaticData(new Response(new Uint8Array(readFileSync(path.join(f.directory, 'parquet', name)))), name);
+    return readStaticData(new Response(new Uint8Array(readFileSync(path.join(f.output, name)))), name);
   };
   const query = createStaticQuery(doc, load);
   assert.deepEqual((await query.query({ filterId: 'optional' })).values, [null, '']);

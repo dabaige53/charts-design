@@ -36,7 +36,7 @@ function options(argv) {
   assert(['seed', 'verify', 'perf'].includes(args.mode), 'Choose seed, verify or perf');
   while (argv.length) {
     const flag = argv.shift();
-    if (['--online', '--ci-server', '--keep-share'].includes(flag)) args[flag.slice(2)] = true;
+    if (flag === '--ci-server') args[flag.slice(2)] = true;
     else if (['--rows', '--samples', '--output'].includes(flag)) {
       const value = argv.shift(); assert(value && !value.startsWith('--'), `${flag} needs a value`);
       args[flag.slice(2)] = flag === '--output' ? resolve(value) : Number(value);
@@ -44,9 +44,6 @@ function options(argv) {
   }
   assert(Number.isSafeInteger(args.rows) && args.rows >= 48 && Number.isInteger(args.samples)
     && args.samples >= 1 && args.samples <= 30, 'Use at least 48 rows and 1–30 samples');
-  assert(!args['keep-share'] || args.online, '--keep-share requires --online');
-  assert(!args.online || (env.CHARTS_SHARE_SERVICE_URL && env.CHARTS_SHARE_SERVICE_TOKEN),
-    '--online requires CHARTS_SHARE_SERVICE_URL and CHARTS_SHARE_SERVICE_TOKEN');
   assert(!env.CHARTS_TEST_MCP_URL || (env.CHARTS_TEST_MCP_TOKEN && env.CHARTS_TEST_MCP_PROJECT),
     'Remote MCP acceptance requires its URL, token and project');
   args.output ??= mkdtempSync(join(tmpdir(), 'charts-acceptance-'));
@@ -427,49 +424,6 @@ async function ciServer(root, fixture, samples, expected, verify) {
   } finally { await stop(run.child); }
 }
 
-async function online(root, fixture, run, doc, expected, filters, args) {
-  const tool = pageCall(run.origin, '/api/tools/', run.token, fixture.board), pending = join(root, 'share-pending.json');
-  const publish = existsSync(pending) ? read(pending) : {revision: doc.revision, expiration: '7d', annotationMode: 'annotate', requestId: randomUUID()};
-  assert.equal(publish.revision, doc.revision, 'Pending share belongs to another revision'); save(pending, publish);
-  const [receipt, publishMs] = await measured(() => tool('dashboard_share_publish', publish));
-  const share = receipt.share ?? receipt;
-  const again = await tool('dashboard_share_publish', publish); assert.equal((again.share ?? again).shareId, share.shareId);
-  const url = new URL(share.url); assert.equal(url.protocol, 'https:');
-  const [accessPage, accessHtml] = await download(url); assert(accessPage.includes('accessKey'));
-  let cookie;
-  async function login(form) {
-    const response = await request(url, {method: 'POST', redirect: 'manual', headers: {Origin: url.origin,
-      'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams(form)});
-    assert.equal(response.status, 303); cookie = response.headers.get('set-cookie')?.split(';')[0]; assert(cookie);
-    await response.body?.cancel();
-  }
-  const [, loginMs] = await measured(() => login({accessKey: share.accessKey}));
-  const loading = await shareDownloads(url.href, {Cookie: cookie});
-  assert.equal(loading.document.publication.revision, doc.revision);
-  for (const field of fixture.filters) assert.deepEqual(loading.document.staticFilterOptions[field], expected[field]);
-  assert(loading.worker.equals(readFileSync(join(DIST, 'static-worker.js'))), 'Published Worker differs from the trusted build');
-  const endpoint = new URL('api/annotations', url), annotation = {...note(), id: 'note-' + publish.requestId, createdAt: '2026-01-01T00:00:00Z'};
-  const body = {dashboardId: fixture.board, revision: doc.revision, append: annotation, authorName: '验收脚本'};
-  const append = () => json(endpoint, {method: 'POST', headers: {Cookie: cookie, Origin: url.origin, 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-  const first = await append(); assert.deepEqual(await append(), first);
-  assert.equal(first.annotation.context.designRevision, doc.revision);
-  await login({accessKey: share.accessKey});
-  const feedbackPath = endpoint.href + `?dashboardId=${fixture.board}&revision=${doc.revision}`;
-  const readback = await json(feedbackPath, {headers: {Cookie: cookie}});
-  assert.equal(readback.annotations.filter(item => item.id === annotation.id).length, 1);
-  const measuredWorker = await worker(fixture, loading.document, expected, filters, args.samples,
-    url.href, join(DIST, 'static-worker.js'), {Cookie: cookie});
-  const feedback = await json(`${run.origin}/api/publications/${share.shareId}/feedback?dashboardId=${fixture.board}`, {headers: headers(run.token)});
-  assert.equal(feedback.canAnnotate, false); assert.deepEqual(feedback.annotations, readback.annotations);
-  const token = new URLSearchParams(new URL(feedback.url).hash.slice(1)).get('feedback'); assert(token);
-  await login({feedbackToken: token});
-  assert.equal((await request(endpoint, {method: 'POST', headers: {Cookie: cookie, Origin: url.origin,
-    'Content-Type': 'application/json'}, body: JSON.stringify(body)})).status, 403);
-  if (!args['keep-share']) { assert((await tool('dashboard_share_delete', {shareId: share.shareId})).revoked); rmSync(pending); }
-  return {...measuredWorker, shareUrl: share.url, retained: Boolean(args['keep-share']), publishMs, accessHtml, loginMs,
-    html: loading.html, assets: loading.assets, annotationId: annotation.id};
-}
-
 async function main() {
   const args = options(process.argv.slice(2)), root = args.output; mkdirSync(root, {recursive: true});
   const report = {runtime: 'Rust', rows: args.rows, samples: args.samples, checks: {}};
@@ -486,8 +440,6 @@ async function main() {
     if (args.mode === 'seed') { phase('complete'); return; }
     if (args.mode === 'verify') {
       phase('functional'); report.checks.localMcp = await checkStdio(root, fixture);
-      const d1 = spawnSync(process.execPath, ['test', 'tests/deploy/pages-d1.test.mjs'], {cwd: ROOT, stdio: 'inherit'});
-      assert.equal(d1.status, 0);
       const temporary = mkdtempSync(join(root, 'functional-'));
       try { Object.assign(report.checks, await checkVersions(temporary, seed(temporary, 48))); }
       finally { rmSync(temporary, {recursive: true, force: true}); }
@@ -533,8 +485,6 @@ async function main() {
     if (env.CHARTS_TEST_MCP_URL) { phase('remote-author-server'); const remote = await serverPages(env.CHARTS_TEST_MCP_URL,
       env.CHARTS_TEST_MCP_TOKEN, env.CHARTS_TEST_MCP_PROJECT, fixture, args.samples, expected);
     report.serverAuthor = remote.pages; report.checks.remoteMcp = remote.discovery; }
-    if (args.online) { phase('online-share'); const run = await local(root, fixture);
-      try { report.onlineShare = await online(root, fixture, run, doc, expected, filters, args); } finally { await stop(run.child); } }
     phase('complete');
   } catch (error) { report.error = error.message; save(join(root, 'report.json'), report); throw error; }
 }
