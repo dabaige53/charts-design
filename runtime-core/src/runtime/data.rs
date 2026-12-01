@@ -2,6 +2,7 @@
 use super::{
     error::{require, Error, Result},
     serialization::canonical_json,
+    validation::is_finite_number,
 };
 use rusqlite::{
     functions::FunctionFlags,
@@ -481,7 +482,7 @@ impl LocalData {
                         let kind = map[key]["type"].as_str().unwrap_or("");
                         let valid = value.is_null() || match kind {
                             "number" => value.is_number()
-                                && value.as_f64().is_some_and(f64::is_finite)
+                                && is_finite_number(&value)
                                 && (value.as_i64().is_some() || value.is_f64()),
                             "boolean" => value.is_boolean(),
                             "string" | "date" => value.is_string(),

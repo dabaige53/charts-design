@@ -37,7 +37,7 @@ fn choice(v: &Value, key: &str, default: &str, choices: &[&str]) -> bool {
         v.as_str().is_some_and(|s| choices.contains(&s))
     })
 }
-fn num(v: &Value) -> bool {
+pub(super) fn is_finite_number(v: &Value) -> bool {
     v.as_f64().is_some_and(f64::is_finite)
 }
 fn integer(v: &Value) -> bool {
@@ -772,7 +772,7 @@ pub fn validate(doc: &Value) -> Result<()> {
                 let kind = fields[name]["type"].as_str().unwrap_or("");
                 let valid = v.is_null()
                     || match kind {
-                        "number" => num(v),
+                        "number" => is_finite_number(v),
                         "string" | "date" => v.is_string(),
                         "boolean" => v.is_boolean(),
                         _ => false,
@@ -1177,7 +1177,7 @@ pub fn validate(doc: &Value) -> Result<()> {
                 values.iter().all(|v| {
                     v.is_null()
                         || match kind {
-                            "number" => num(v),
+                            "number" => is_finite_number(v),
                             "string" | "date" => v.is_string(),
                             "boolean" => v.is_boolean(),
                             _ => false,

@@ -2,6 +2,7 @@
 use super::{
     error::{require, Error, Result},
     model::identifier,
+    validation::is_finite_number,
 };
 use serde_json::{json, Value};
 use std::sync::OnceLock;
@@ -195,7 +196,7 @@ pub fn normalize(diagram: &Value) -> Result<Value> {
         )
     })?;
     require(
-        box_.len() == 4 && box_.iter().all(|v| v.as_f64().is_some_and(f64::is_finite)),
+        box_.len() == 4 && box_.iter().all(is_finite_number),
         "structureDiagram.viewBox must contain four finite numbers",
         "INVALID_DOCUMENT",
     )?;

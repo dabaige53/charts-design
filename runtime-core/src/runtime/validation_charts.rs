@@ -1,5 +1,6 @@
 //! Native business-shape checks for every existing chart and KPI preset.
 //! The registry is data; validation algorithms execute entirely in Rust.
+use super::is_finite_number;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 pub fn rules() -> &'static Value {
@@ -11,9 +12,6 @@ pub fn rules() -> &'static Value {
 }
 fn problem(out: &mut Vec<Value>, code: &str, path: impl AsRef<str>, message: impl AsRef<str>) {
     out.push(json!({"code":code,"path":path.as_ref(),"message":message.as_ref()}));
-}
-fn number(v: &Value) -> bool {
-    v.as_f64().is_some_and(f64::is_finite)
 }
 fn text(v: &Value) -> bool {
     v.as_str().is_some_and(|s| !s.is_empty())
@@ -63,7 +61,7 @@ pub fn kpi_comparisons(k: &Value, path: &str) -> Vec<Value> {
             continue;
         }
         let message = if v.is_number() {
-            if number(v) {
+            if is_finite_number(v) {
                 None
             } else {
                 Some("Comparison must be finite or null")
@@ -114,7 +112,7 @@ pub fn kpi_presentation(k: &Value, path: &str) -> Vec<Value> {
         if !months.is_some_and(|v| !v.is_empty() && v.iter().all(Value::is_string)) {
             e("sparkMonths", "Declare non-empty sparkline period labels");
         }
-        if !data.is_some_and(|v| !v.is_empty() && v.iter().all(number)) {
+        if !data.is_some_and(|v| !v.is_empty() && v.iter().all(is_finite_number)) {
             e("sparkData", "Declare explicit finite sparkline values");
         } else if months.zip(data).is_some_and(|(a, b)| a.len() != b.len()) {
             e(
@@ -157,7 +155,7 @@ pub fn kpi_presentation(k: &Value, path: &str) -> Vec<Value> {
     if kind == "mc10" {
         let names = ["min", "p25", "median", "p75", "max"];
         let s = &k["stats"];
-        if !s.is_object() || !names.iter().all(|n| number(&s[*n])) {
+        if !s.is_object() || !names.iter().all(|n| is_finite_number(&s[*n])) {
             e(
                 "stats",
                 "Declare finite min, p25, median, p75 and max from the observed distribution",
@@ -180,7 +178,7 @@ pub fn kpi_presentation(k: &Value, path: &str) -> Vec<Value> {
             if !numeric_display(&k["value"]) {
                 e("percent","Ring progress needs a numeric percent (0-100 scale) or a numeric display value");
             }
-        } else if !number(&k["percent"]) || k["percent"].as_f64().unwrap_or(-1.) < 0. {
+        } else if !is_finite_number(&k["percent"]) || k["percent"].as_f64().unwrap_or(-1.) < 0. {
             e(
                 "percent",
                 "Ring progress percent must be a finite number >= 0 (100 = target reached)",
@@ -189,7 +187,7 @@ pub fn kpi_presentation(k: &Value, path: &str) -> Vec<Value> {
     }
     if kind == "mc13" {
         for f in ["actual", "target"] {
-            if !number(&k[f]) {
+            if !is_finite_number(&k[f]) {
                 e(
                     f,
                     "Bullet cards need finite numeric actual and target values",
@@ -198,7 +196,7 @@ pub fn kpi_presentation(k: &Value, path: &str) -> Vec<Value> {
         }
         if k.get("ranges").is_some_and(|v| {
             !v.as_array()
-                .is_some_and(|v| v.len() <= 3 && v.iter().all(number))
+                .is_some_and(|v| v.len() <= 3 && v.iter().all(is_finite_number))
         }) {
             e(
                 "ranges",
@@ -206,7 +204,7 @@ pub fn kpi_presentation(k: &Value, path: &str) -> Vec<Value> {
             );
         }
         if k.get("max")
-            .is_some_and(|v| !number(v) || v.as_f64().unwrap_or(0.) <= 0.)
+            .is_some_and(|v| !is_finite_number(v) || v.as_f64().unwrap_or(0.) <= 0.)
         {
             e("max", "Scale maximum must be a positive finite number");
         }
@@ -222,7 +220,7 @@ pub fn kpi_presentation(k: &Value, path: &str) -> Vec<Value> {
     }
     if kind == "mc14" {
         for f in ["currentValue", "priorValue"] {
-            if !number(&k[f]) {
+            if !is_finite_number(&k[f]) {
                 e(
                     f,
                     "Period comparison needs finite numeric current and prior values",
@@ -345,8 +343,8 @@ fn required<'a>(d: &'a Value, key: &str, path: &str, e: &mut Vec<Value>) -> &'a 
 }
 fn typed(v: &Value, kind: &str) -> bool {
     match kind {
-        "number" => number(v),
-        "nullable_number" => v.is_null() || number(v),
+        "number" => is_finite_number(v),
+        "nullable_number" => v.is_null() || is_finite_number(v),
         "string" => text(v),
         "object" => v.is_object(),
         "array" => v.is_array(),
@@ -501,7 +499,7 @@ fn strict_data(code: &str, d: &Value, path: &str, e: &mut Vec<Value>) {
             if let Some(points) = d[key].as_array() {
                 for (i, v) in points.iter().enumerate() {
                     let valid = v.as_array().is_some_and(|a| {
-                        a.len() == n && a[..n - 1].iter().all(number) && text(&a[n - 1])
+                        a.len() == n && a[..n - 1].iter().all(is_finite_number) && text(&a[n - 1])
                     });
                     if !valid {
                         problem(
@@ -523,7 +521,7 @@ fn strict_data(code: &str, d: &Value, path: &str, e: &mut Vec<Value>) {
                 for (i, v) in a.iter().enumerate() {
                     if !v
                         .as_array()
-                        .is_some_and(|v| v.len() == 5 && v.iter().all(number))
+                        .is_some_and(|v| v.len() == 5 && v.iter().all(is_finite_number))
                     {
                         problem(
                             e,
@@ -593,7 +591,7 @@ fn strict_data(code: &str, d: &Value, path: &str, e: &mut Vec<Value>) {
                 for (i, v) in matrix.iter().enumerate() {
                     if !v
                         .as_array()
-                        .is_some_and(|a| a.len() == 3 && a.iter().all(number))
+                        .is_some_and(|a| a.len() == 3 && a.iter().all(is_finite_number))
                     {
                         problem(
                             e,
@@ -619,7 +617,7 @@ fn strict_data(code: &str, d: &Value, path: &str, e: &mut Vec<Value>) {
                     }
                     if let Some(children) = n["children"].as_array().filter(|a| !a.is_empty()) {
                         tree(children, &format!("{p}.children"), e);
-                    } else if !number(&n["value"]) {
+                    } else if !is_finite_number(&n["value"]) {
                         problem(
                             e,
                             "CHART_DATA_TYPE_INVALID",
@@ -662,7 +660,7 @@ fn strict_data(code: &str, d: &Value, path: &str, e: &mut Vec<Value>) {
                 for (i, s) in series.iter().enumerate() {
                     if !s["value"]
                         .as_array()
-                        .is_some_and(|a| a.len() == expected && a.iter().all(number))
+                        .is_some_and(|a| a.len() == expected && a.iter().all(is_finite_number))
                     {
                         problem(
                             e,
@@ -678,7 +676,7 @@ fn strict_data(code: &str, d: &Value, path: &str, e: &mut Vec<Value>) {
     }
     if code == "m01" {
         let t = required(d, "target", path, e);
-        if !t.is_null() && !number(t) {
+        if !t.is_null() && !is_finite_number(t) {
             problem(
                 e,
                 "CHART_DATA_TYPE_INVALID",
@@ -689,7 +687,7 @@ fn strict_data(code: &str, d: &Value, path: &str, e: &mut Vec<Value>) {
     }
     if code == "m04" {
         let rate = required(d, "rate", path, e);
-        if !rate.is_null() && !number(rate) {
+        if !rate.is_null() && !is_finite_number(rate) {
             problem(
                 e,
                 "CHART_DATA_TYPE_INVALID",
@@ -799,7 +797,7 @@ fn strict_presentation(code: &str, data: &Value, p: &Value, data_path: &str, e: 
         for pair in numeric {
             let parent = pair[0].as_str().unwrap();
             let key = pair[1].as_str().unwrap();
-            if !number(&p[parent][key]) {
+            if !is_finite_number(&p[parent][key]) {
                 problem(
                     e,
                     "CHART_PRESENTATION_FIELD_MISSING",
@@ -816,7 +814,7 @@ fn strict_presentation(code: &str, data: &Value, p: &Value, data_path: &str, e: 
             let v = &p[parent][key];
             let pair_ok = |v: &Value| {
                 v.as_array()
-                    .is_some_and(|a| a.len() == 2 && a.iter().all(number))
+                    .is_some_and(|a| a.len() == 2 && a.iter().all(is_finite_number))
             };
             let valid = if code == "r05" && key == "indicators" {
                 v.as_array().is_some_and(|a| {

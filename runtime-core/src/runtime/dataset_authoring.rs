@@ -2,6 +2,7 @@
 use super::{
     error::{require, Error, Result},
     service::Service,
+    validation::is_finite_number,
 };
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -253,7 +254,7 @@ pub fn parse_input(args: &Value) -> Result<(Vec<Value>, Value)> {
                     "boolean" => value.is_boolean(),
                     "number" => {
                         value.as_i64().is_some()
-                            || value.is_f64() && value.as_f64().is_some_and(f64::is_finite)
+                            || value.is_f64() && is_finite_number(value)
                     }
                     _ => false,
                 };
