@@ -24,6 +24,7 @@ it("keeps existing table content mounted while state and data update", () => {
   expect(onChange).toHaveBeenCalled();
 });
 
+// @wu-test type=behavior | scope=DataTable.freezeHeader | protects=开启时表头未跟随明细滚动区冻结或缺省时意外冻结
 it("uses the row scroller for sticky headers only when requested", () => {
   Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
   const config = { columns: [{ key: "name", title: "名称" }], rows: [{ name: "华东" }] };
