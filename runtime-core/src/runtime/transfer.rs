@@ -33,7 +33,7 @@ pub fn reference(value: &Value) -> Result<(&str, u64)> {
     let version = value["version"]
         .as_str()
         .ok_or_else(|| Error::new("INVALID_ARGUMENT", "Invalid data version"))?;
-    check_identifier(version, "Invalid data version")?;
+    super::validation::check_data_version(version)?;
     let count = value["rowCount"]
         .as_u64()
         .filter(|n| *n <= 10_000_000)
