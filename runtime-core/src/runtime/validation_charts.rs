@@ -1,6 +1,7 @@
 //! Native business-shape checks for every existing chart and KPI preset.
 //! The registry is data; validation algorithms execute entirely in Rust.
 use super::is_finite_number;
+use crate::runtime::serialization::string_or_json;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 pub fn rules() -> &'static Value {
@@ -19,18 +20,13 @@ fn text(v: &Value) -> bool {
 fn absent(v: &Value) -> bool {
     v.is_null() || v.as_str() == Some("")
 }
-fn repr(v: &Value) -> String {
-    v.as_str()
-        .map(str::to_owned)
-        .unwrap_or_else(|| v.to_string())
-}
 fn numeric_display(v: &Value) -> bool {
     static NUMBER: OnceLock<regex::Regex> = OnceLock::new();
     NUMBER
         .get_or_init(|| {
             regex::Regex::new(r"^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)").expect("constant regex")
         })
-        .is_match(&repr(v).replace(',', ""))
+        .is_match(&string_or_json(v).replace(',', ""))
 }
 pub fn kpi_content(k: &Value, path: &str) -> Vec<Value> {
     let mut out = vec![];
@@ -131,7 +127,7 @@ pub fn kpi_presentation(k: &Value, path: &str) -> Vec<Value> {
     if kind == "mc09" {
         let mut widths = vec![];
         for f in ["segLeftWidth", "segRightWidth"] {
-            let v = repr(&k[f])
+            let v = string_or_json(&k[f])
                 .trim_end_matches('%')
                 .parse::<f64>()
                 .unwrap_or(f64::NAN);

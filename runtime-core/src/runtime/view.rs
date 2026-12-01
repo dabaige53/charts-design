@@ -3,7 +3,7 @@ use super::{
     data::{semantic_filters, LocalData, QueryCache},
     error::{require, Error, Result},
     model::apply_operations,
-    serialization::{canonical_json, json_bytes},
+    serialization::{canonical_json, json_bytes, string_or_json},
 };
 use rust_decimal::{prelude::ToPrimitive, Decimal, RoundingStrategy};
 use serde_json::{json, Map, Value};
@@ -88,11 +88,6 @@ fn rounded(value: f64, places: u64) -> Result<Value> {
         "INVALID_ARGUMENT",
         "Metric formatting failed"
     ))?))
-}
-fn string_key(v: &Value) -> String {
-    v.as_str()
-        .map(str::to_owned)
-        .unwrap_or_else(|| v.to_string())
 }
 fn array_strings(value: Option<&Value>) -> Result<Vec<String>> {
     match value {
@@ -639,7 +634,7 @@ impl LocalView {
                         )?;
                         hits += u64::from(hit);
                         let mut spark = spark;
-                        spark.sort_by_cached_key(|r| string_key(&r[&field]));
+                        spark.sort_by_cached_key(|r| string_or_json(&r[&field]));
                         raw["sparkMonths"] =
                             json!(spark.iter().map(|r| r[&field].clone()).collect::<Vec<_>>());
                         let multiplier =
@@ -686,7 +681,7 @@ impl LocalView {
                 )?;
                 hits += u64::from(hit);
                 if grain.is_some() {
-                    grouped.sort_by_cached_key(|r| string_key(&r[category]));
+                    grouped.sort_by_cached_key(|r| string_or_json(&r[category]));
                 }
                 if let Some(order) = b.get("orderBy") {
                     let mid = mids[order["target"].as_str().unwrap_or("")]
@@ -705,7 +700,7 @@ impl LocalView {
                                 (direction * a[mid].as_f64().unwrap_or(0.0))
                                     .total_cmp(&(direction * z[mid].as_f64().unwrap_or(0.0)))
                             })
-                            .then_with(|| string_key(&a[category]).cmp(&string_key(&z[category])))
+                            .then_with(|| string_or_json(&a[category]).cmp(&string_or_json(&z[category])))
                     });
                 }
                 let code = raw["code"].as_str().unwrap_or("").to_string();

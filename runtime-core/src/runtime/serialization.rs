@@ -2,6 +2,12 @@
 use super::error::{require, Result};
 use serde_json::Value;
 
+pub(super) fn string_or_json(v: &Value) -> String {
+    v.as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| v.to_string())
+}
+
 pub fn unix_seconds() -> i64 {
     chrono::Utc::now().timestamp()
 }
