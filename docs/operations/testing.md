@@ -33,15 +33,14 @@ CHARTS_UI_DIST="$PWD/runtime-ui/dist" bun run test:function
 
 ## CI 作业与产物
 
-[Dashboard runtime](../../.github/workflows/dashboard-runtime.yml) 按[变更范围](../../bin/ci-scope.mjs)运行：
+[Dashboard runtime](../../.github/workflows/dashboard-runtime.yml) 按[变更范围](../../bin/ci-scope.mjs)运行。
 
-- 纯文档只检查文档与 Skill 链接。开发维护脚本再跑语法与对应脚本测试。
-- 普通产品 PR 跑 Rust、React 和发布行为检查，采集验收使用 Shell。部署、采集、相关构建与 CI 配置改变时，PR 加跑镜像冒烟和真实采集容器。
-- `main` 的产品改动、手动完整 CI 跑镜像和真实容器。手动验收模式只构建产物并执行工作区验收。生产部署使用 `main` 该提交通过冒烟的镜像；环境配置见[工作区预览服务](self-hosted-server.md)。
+- 纯文档检查文档与 Skill 链接。代码改动同时检查开发脚本语法与 CI 作业选择逻辑。
+- Rust 改动在 Apple Silicon 上跑格式检查和 Clippy。共享 UI 改动在同一类执行器上检查类型和构建共享包。
+- 手动运行选 `quick` 可执行两类检查。选 `acceptance` 可构建 macOS 程序并验收两个发布工作区，采集使用本地 Docker 命令替身。选 `full` 会额外运行 Rust、React 和 JavaScript 全量测试。
+- `main` 上影响工作区镜像的改动会并行构建实际交付的 Linux 镜像。镜像通过冒烟并生成校验和，相关 CI 检查也通过后，才进入[生产部署](self-hosted-server.md)。镜像构建在源码改动时复用已编译的 Rust 依赖。服务器标签发布复用同一套构建缓存。
 
-CI 复用[共享环境](../../.github/actions/ci-environment/action.yml)，共享 UI 在同一工作流只构建并检查一次。测试阶段关闭 Rust 跨 crate 链接时优化，发布产物沿用 ThinLTO。环境工具缓存版本由 `.github/ci/environment.json` 管理。
-
-`vX.Y.Z` 发布 Apple Silicon 安装包、原生程序和 SHA-256 校验文件，版本与 npm 包一致。发布工作区镜像使用 `server-vX.Y.Z`。Apple Silicon 缓存预热与标签发布共用工具链和依赖缓存。
+`vX.Y.Z` 发布 Apple Silicon 安装包、原生程序和 SHA-256 校验文件，版本与 npm 包一致。发布任务可复用由相同源码和工作流编译出的程序。发布工作区镜像使用 `server-vX.Y.Z`。
 
 ## 性能记录
 

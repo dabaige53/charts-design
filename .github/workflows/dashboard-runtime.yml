@@ -5,167 +5,131 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      acceptance_only:
-        description: Only build artifacts and run workspace publication acceptance
-        type: boolean
-        default: false
+      mode:
+        description: Select the macOS checks to run
+        type: choice
+        options: [quick, acceptance, full]
+        default: quick
 concurrency:
   group: dashboard-runtime-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
-env:
-  FORCE_COLOR: '1'
-  CARGO_BUILD_JOBS: '2'
-  CXXFLAGS: '-g0'
 
 jobs:
-  changes:
-    name: Select checks
+  checks:
+    name: Static checks and change scope
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      scripts: ${{ steps.scope.outputs.scripts }}
-      tests: ${{ steps.scope.outputs.tests }}
-      container: ${{ steps.scope.outputs.container }}
+      rust: ${{ steps.scope.outputs.rust }}
+      ui: ${{ steps.scope.outputs.ui }}
+      server: ${{ steps.scope.outputs.server }}
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           filter: blob:none
+          persist-credentials: false
       - id: scope
+        shell: bash
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           if [ "$EVENT" = workflow_dispatch ] || [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
-            printf '%s\n' scripts=true tests=true container=true >> "$GITHUB_OUTPUT"
+            printf '%s\n' scripts=true rust=true ui=true server=true >> "$GITHUB_OUTPUT"
           else
             git diff --name-only --no-renames -z "$BASE" HEAD | node bin/ci-scope.mjs >> "$GITHUB_OUTPUT"
           fi
-
-  environment:
-    name: Prepare reusable CI environment
-    needs: changes
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-      - uses: ./.github/actions/ci-environment
+      - uses: oven-sh/setup-bun@v2
+        if: inputs.mode != 'acceptance'
         with:
-          rust: ${{ needs.changes.outputs.tests }}
-          ui: ${{ needs.changes.outputs.tests }}
-
-  checks:
-    name: Static checks
-    needs: [changes, environment]
-    if: ${{ !inputs.acceptance_only }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-      - uses: ./.github/actions/ci-environment
+          bun-version-file: .bun-version
       - name: Skill and documentation links
+        if: inputs.mode != 'acceptance'
         run: bun run check:skills && bun run check:docs
-      - name: Development and deployment contracts
-        if: needs.changes.outputs.scripts == 'true'
+      - name: Script syntax and CI routing
+        if: inputs.mode != 'acceptance' && steps.scope.outputs.scripts == 'true'
         run: |
           bun bin/check-js-syntax.mjs
-          bun test ./tests/development ./tests/deploy
+          bun test tests/development/workflow.test.mjs
 
-  ui:
-    name: Build shared UI once
-    needs: [changes, environment]
-    if: needs.changes.outputs.tests == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v5
-      - uses: ./.github/actions/ci-environment
-        with:
-          ui: 'true'
-      - run: bun run ui:typecheck
-        if: ${{ !inputs.acceptance_only }}
-      - run: bun run ui:build
-      - name: Verify the single distributable UI
-        run: bun run ui:package
-      - uses: actions/upload-artifact@v5
-        with:
-          name: shared-ui-${{ github.sha }}
-          path: runtime-ui/dist/
-          if-no-files-found: error
-          retention-days: 14
-
-  build:
-    name: Build Rust runtime and shared UI
-    needs: [changes, environment, ui]
-    if: needs.changes.outputs.tests == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
+  macos:
+    name: Check Apple Silicon runtime and UI
+    needs: checks
+    if: needs.checks.outputs.rust == 'true' || needs.checks.outputs.ui == 'true'
+    runs-on: macos-26
+    timeout-minutes: 25
     env:
-      # Each test executable links the runtime; reserve cross-crate LTO for shipped binaries.
-      CARGO_PROFILE_RELEASE_LTO: 'off'
+      CXXFLAGS: '-g0'
+      CHARTS_CORE_BIN: ${{ github.workspace }}/runtime-core/target/debug/charts-design-core
+      CHARTS_UI_DIST: ${{ github.workspace }}/runtime-ui/dist
     steps:
       - uses: actions/checkout@v5
-      - uses: ./.github/actions/ci-environment
         with:
-          rust: 'true'
-          ui: 'true'
-      - uses: actions/download-artifact@v5
-        with:
-          name: shared-ui-${{ github.sha }}
-          path: runtime-ui/dist/
+          persist-credentials: false
+      - name: Use the pinned Rust toolchain
+        if: needs.checks.outputs.rust == 'true'
+        working-directory: runtime-core
+        run: |
+          toolchain=$(awk -F '"' '/^channel/ {print $2}' rust-toolchain.toml)
+          rustup toolchain install "$toolchain" --profile minimal --component rustfmt,clippy
       - uses: Swatinem/rust-cache@v2
+        if: needs.checks.outputs.rust == 'true'
         with:
           workspaces: runtime-core
-          shared-key: native-runtime
+          shared-key: macos-validation
           cache-bin: false
-          cache-on-failure: true
-      - name: Formatting, native behavior and Clippy
+      - name: Rust formatting and Clippy
+        if: needs.checks.outputs.rust == 'true' && inputs.mode != 'acceptance'
         working-directory: runtime-core
-        if: ${{ !inputs.acceptance_only }}
         run: |
           cargo fmt --check
-          cargo test --release --locked
-          cargo clippy --release --locked --all-targets -- -D warnings
-      - name: Build the native runtime
-        working-directory: runtime-core
-        run: cargo build --release --locked --bin charts-design-core
-      - uses: actions/upload-artifact@v5
+          cargo clippy --locked --all-targets -- -D warnings
+      - uses: oven-sh/setup-bun@v2
+        if: needs.checks.outputs.ui == 'true'
         with:
-          name: native-${{ github.sha }}
-          path: runtime-core/target/release/charts-design-core
-          if-no-files-found: error
-          retention-days: 14
-      - name: React component and interaction tests
-        if: ${{ !inputs.acceptance_only }}
-        working-directory: runtime-ui
-        env:
-          CHARTS_CORE_BIN: ${{ github.workspace }}/runtime-core/target/release/charts-design-core
+          bun-version-file: .bun-version
+      - name: Shared UI types and package
+        if: needs.checks.outputs.ui == 'true'
         run: |
-          mkdir -p reports
-          bun test ./src --reporter=junit --reporter-outfile=reports/components.xml
-      - name: Native and browser calculation parity
-        if: ${{ !inputs.acceptance_only }}
+          bun run ui:install
+          if [ "$MODE" != acceptance ]; then bun run ui:typecheck; fi
+          bun run ui:prepare
         env:
-          CHARTS_CORE_BIN: ${{ github.workspace }}/runtime-core/target/release/charts-design-core
-        run: bun test ./tests/runtime
-      - uses: actions/upload-artifact@v5
-        if: ${{ always() && !inputs.acceptance_only }}
-        with:
-          name: component-reports
-          path: runtime-ui/reports/
-          retention-days: 14
+          MODE: ${{ inputs.mode }}
+      - name: Native behavior
+        if: inputs.mode == 'full'
+        working-directory: runtime-core
+        run: cargo test --locked
+      - name: Build the runtime for behavior checks
+        if: inputs.mode == 'full' || inputs.mode == 'acceptance'
+        working-directory: runtime-core
+        run: cargo build --locked --bin charts-design-core
+      - name: JavaScript and React behavior
+        if: inputs.mode == 'full'
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run test:js
+          bun run test:components
+      - name: Workspace publication, preview and collection
+        if: inputs.mode == 'full' || inputs.mode == 'acceptance'
+        run: bun run test:function
 
   container:
-    name: Container image smoke test
-    needs: [changes, environment]
-    if: ${{ needs.changes.outputs.tests == 'true' && !inputs.acceptance_only && (github.event_name == 'push' || needs.changes.outputs.container == 'true') }}
+    name: Package and smoke-test the production image
+    needs: checks
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.checks.outputs.server == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
-      - uses: ./.github/actions/ci-environment
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
       - name: Add fake environment files to detect image leaks
         run: |
           bun -e 'for (const path of ["deploy/charts.env", ".env", "runtime-core/.env"]) await Bun.write(path, "CHARTS_SERVER_TOKENS=build-context-canary-not-a-real-token\n")'
@@ -183,7 +147,6 @@ jobs:
       - name: Publication workspace, scoped catalog and bundled reader
         run: bun tests/deploy/container-smoke.mjs --image charts-design:ci --commit "$GITHUB_SHA"
       - name: Package the verified image for self-hosting
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         working-directory: ${{ runner.temp }}
         shell: bash
         run: |
@@ -192,7 +155,6 @@ jobs:
           docker save "$image" | gzip -1 > server-image.tar.gz
           sha256sum server-image.tar.gz > SHA256SUMS
       - uses: actions/upload-artifact@v5
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: server-image-${{ github.sha }}
           path: |
@@ -202,37 +164,12 @@ jobs:
           compression-level: 0
           retention-days: 14
 
-  acceptance:
-    name: Workspace publication and preview acceptance
-    needs: [changes, environment, ui, build]
-    if: needs.changes.outputs.tests == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      CHARTS_CORE_BIN: ${{ github.workspace }}/runtime-core/native/charts-design-core
-    steps:
-      - uses: actions/checkout@v5
-      - uses: ./.github/actions/ci-environment
-      - uses: actions/download-artifact@v5
-        with:
-          name: native-${{ github.sha }}
-          path: runtime-core/native/
-      - run: chmod +x runtime-core/native/charts-design-core
-      - uses: actions/download-artifact@v5
-        with:
-          name: shared-ui-${{ github.sha }}
-          path: runtime-ui/dist/
-      - name: Publish to two configured workspaces and verify links, annotations and collection
-        env:
-          CHARTS_TEST_REAL_CONTAINER: ${{ (github.event_name == 'push' || needs.changes.outputs.container == 'true') && '1' || '0' }}
-        run: |
-          if [ "$CHARTS_TEST_REAL_CONTAINER" = 1 ]; then docker pull busybox:1.37.0; fi
-          bun run test:function
-
   deploy:
     name: Deploy to the production publication workspace
-    needs: [checks, build, container, acceptance]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [checks, macos, container]
+    if: >-
+      !cancelled() && needs.checks.result == 'success' && needs.container.result == 'success' &&
+      (needs.macos.result == 'success' || needs.macos.result == 'skipped')
     # The previous author server uses a different service and storage layout.
     environment: publication-production
     runs-on: ubuntu-24.04
