@@ -131,8 +131,8 @@ it("adds and reloads a report annotation through the share service while content
   }
 });
 
-// @wu-test type=integration | scope=工作区发布页面刷新 | protects=看板展示访问时间或查看刷新记录时意外触发采集
-it("shows the timestamp of the displayed data and reads refresh history only on demand", async () => {
+// @wu-test type=integration | scope=工作区发布页面 | protects=看板展示访问时间或读者获得采集管理入口
+it("shows the timestamp of the displayed data without collection controls", async () => {
   const previous = window.__chartsBoot;
   const observer = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
   Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: class { observe() {} disconnect() {} } });
@@ -153,9 +153,7 @@ it("shows the timestamp of the displayed data and reads refresh history only on 
     await screen.findByRole("heading", { name: "经营看板" });
     expect(screen.getByText("数据更新时间").querySelector("time")?.dateTime).toBe(updatedAt);
     expect(requests).toEqual([base + "document.json"]);
-    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
-    expect(await screen.findByText(/定时 · 失败/)).toBeTruthy();
-    expect(requests).toEqual([base + "document.json", base + "refresh-history.json"]);
+    expect(screen.queryByRole("button", { name: "数据更新" })).toBeNull();
   } finally {
     window.__chartsBoot = previous;
     if (observer) Object.defineProperty(globalThis, "ResizeObserver", observer);

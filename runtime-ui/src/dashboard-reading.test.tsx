@@ -144,6 +144,7 @@ it("pins filter loading and HTML export to the displayed revision across refresh
     const call = mock(async (name: string, _args: Config = {}) => {
       if (name === "dashboard_list") return { dashboards: [{ id: initial.id }] };
       if (name === "dashboard_filter_options") return { values: ["华东"], hasMore: false, totalValues: 1 };
+      if (name === "runtime_info") return { dashboardRevision: 3 };
       if (name === "dashboard_preview") return { document: { ...initial, revision: 3, dataVersion: "data-three" } };
       if (name === "dashboard_export") return { export: { filename: "reading.html", mimeType: "text/html", content: btoa("<html></html>") } };
       return {};
@@ -169,7 +170,7 @@ it("pins filter loading and HTML export to the displayed revision across refresh
     expect(call.mock.calls.find(([name]) => name === "dashboard_export")?.[1]).toMatchObject({
       dashboardId: "reading", expectedRevision: 2, dataVersion: "data-two", format: "html",
     });
-    fireEvent.click(screen.getByRole("button", { name: "刷新报表" }));
+    fireEvent(document, new window.Event("visibilitychange"));
     await waitFor(() => expect(call.mock.calls.some(([name]) => name === "dashboard_preview")).toBe(true));
     // If the picker remained open it reloads itself; otherwise open it again.
     const picker = screen.getByRole("combobox", { name: "区域" });

@@ -77,10 +77,12 @@ test('publish, replace and collect through two independent publication services'
     writeFileSync(script,collectScript);
     put(path.join(sourceFiles,'publication.json'),{product:'Analytics',files:['collect.sh'],collector:{entry:'collect.sh',interpreter:'sh'}});
     const draft={dashboardId:'sales',expectedRevision:saved.revision};
+    expect(call('workspace_collection_status',{dashboardId:'sales'})).toMatchObject({state:'draft',collector:{entry:'collect.sh'}});
     const preview=call('workspace_preview',draft);
     const publish=(token,workspace)=>call('workspace_publish',{...draft,previewToken:token,targetWorkspace:workspace});
     const east=publish(preview.previewToken,'east');
     const west=publish(preview.previewToken,'west');
+    expect(call('workspace_collection_status',{dashboardId:'sales'})).toMatchObject({state:'published',dashboardId:east.dashboardId,targetWorkspace:'east',intervalSeconds:0,nextRunAt:null});
     expect((await read(east)).snapshot.datasets).toEqual(preview.document.snapshot.datasets);
     expect((await fetch(east.viewUrl)).status).toBe(200);
     for (const asset of ['app.js','app.css','static-worker.js']) {
@@ -118,7 +120,8 @@ test('publish, replace and collect through two independent publication services'
     const lastGood=await read(failing);
     expect((await fetch(manage+'/collect',{method:'POST',headers:auth(env.TEST_PUBLISH)})).ok).toBe(false);
     expect(await read(failing)).toEqual(lastGood);
-    const history=await (await fetch(failing.viewUrl+'refresh-history.json')).json();
+    expect((await fetch(failing.viewUrl+'refresh-history.json')).status).toBe(404);
+    const history=call('workspace_collection_status',{dashboardId:'sales'});
     expect(history.logs[0]).toMatchObject({trigger:'manual',status:'failed'});
     expect(history.files).toBeUndefined();
     writeFileSync(script,"printf '%s' '{}' > /output/datasets.json\n");
@@ -144,7 +147,7 @@ test('publish, replace and collect through two independent publication services'
     const westManage=second.url+'/api/boards/'+west.dashboardId;
     const change=await fetch(westManage+'/schedule',{method:'PUT',headers:auth(env.TEST_PUBLISH),body:'{"intervalSeconds":0}'});
     expect(await change.json()).toEqual({intervalSeconds:0});
-    const records=await (await fetch(west.viewUrl+'refresh-history.json')).json();
+    const records=await (await fetch(westManage+'/collection',{headers:auth(env.TEST_PUBLISH)})).json();
     expect(records.logs[0]).toMatchObject({trigger:'scheduled',status:'success'});
     const current=await read(west);
     await delay(3100);

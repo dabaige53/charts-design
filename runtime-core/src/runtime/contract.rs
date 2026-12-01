@@ -78,7 +78,7 @@ pub fn tool_definitions(remote: bool, include_clients: bool) -> Vec<Value> {
             definition["description"] = json!(format!("{}{}", definition["description"].as_str().unwrap_or_default(), WRITE_RESPONSE_HELP));
             definition["inputSchema"]["properties"]["responseMode"] = json!({"type":"string","enum":["summary","full"],"default":"summary","description":"summary returns a compact write receipt; full retains the complete document for editors. MCP only."});
         }
-        definition["annotations"] = json!({"readOnlyHint":read_only(name),"destructiveHint":member("destructive",name),"idempotentHint":name=="dashboard_share_publish" || read_only(name) && name!="runtime_keepalive","openWorldHint":(["dashboard_share_publish","dashboard_share_replace","dashboard_share_delete","workspace_publish","workspace_collect","workspace_schedule","workspace_catalog","workspace_inspect"].contains(&name.as_str()))});
+        definition["annotations"] = json!({"readOnlyHint":read_only(name),"destructiveHint":member("destructive",name),"idempotentHint":name=="dashboard_share_publish" || read_only(name) && name!="runtime_keepalive","openWorldHint":(["dashboard_share_publish","dashboard_share_replace","dashboard_share_delete","workspace_publish","workspace_collect","workspace_collection_status","workspace_schedule","workspace_catalog","workspace_inspect"].contains(&name.as_str()))});
         if !author_tool(name) { definition["_meta"] = json!({"ui":{"visibility":["app"]}}); }
         if name == "dashboard_preview" && super::assets::ui_build_id() != "unavailable" { definition["_meta"] = json!({"ui":{"resourceUri":super::assets::ui_resource_uri()}}); }
         Some(definition)

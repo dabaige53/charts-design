@@ -1,3 +1,4 @@
+import { DataUpdate } from "./publication-refresh";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, mock } from "bun:test";
 import { VersionCenter } from "./version-center";
@@ -59,8 +60,8 @@ it("discards a pending publication preview when the draft changes", async () => 
   expect(call.mock.calls.some(([name]) => name === "workspace_publish")).toBe(false);
 });
 
-// @wu-test type=integration | scope=WorkspaceCatalog 管理权限 | protects=无管理权限的目录条目触发采集或泄露管理操作
-it("embeds read-only links and limits inspection and collection to manageable entries", async () => {
+// @wu-test type=integration | scope=WorkspaceCatalog 预览 | protects=目录提供采集写入入口或遗漏跨产品分组
+it("embeds published pages with no management controls", async () => {
   const call = mock(async (name: string, _args?: Config) => {
     if (name === "workspace_catalog") return {
       dashboards: [
@@ -75,7 +76,7 @@ it("embeds read-only links and limits inspection and collection to manageable en
   render(<WorkspaceCatalog call={call} />);
   await screen.findByText("只读页面");
   expect(screen.getByText("无法读取工作区 C")).toBeTruthy();
-  expect(screen.getAllByRole("button", { name: "管理" })).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "管理" })).toBeNull();
   expect(screen.getByRole("heading", { name: "A" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "B" })).toBeTruthy();
   expect(screen.getAllByRole("heading", { name: "dashboard" })).toHaveLength(2);
@@ -85,13 +86,7 @@ it("embeds read-only links and limits inspection and collection to manageable en
   expect(screen.queryByRole("button", { name: "更新数据" })).toBeNull();
   fireEvent.keyDown(document, { key: "Escape" });
   await waitFor(() => expect(screen.queryByTitle("只读页面只读页面")).toBeNull());
-  fireEvent.click(screen.getByRole("button", { name: "管理" }));
-  fireEvent.click(await screen.findByRole("button", { name: "更新数据" }));
-  await waitFor(() => expect(call).toHaveBeenCalledWith("workspace_collect", { targetWorkspace: "B", dashboardId: "manage" }));
-  await waitFor(() => expect(call.mock.calls.filter(([name]) => name === "workspace_inspect")).toHaveLength(2));
-  fireEvent.change(screen.getByRole("spinbutton", { name: /定时刷新间隔/ }), { target: { value: "1800" } });
-  fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
-  await waitFor(() => expect(call).toHaveBeenCalledWith("workspace_schedule", { targetWorkspace: "B", dashboardId: "manage", intervalSeconds: 1800 }));
+
 });
 
 // @wu-test type=boundary | scope=WorkspaceCatalog 同源链接 | protects=同源页面在带同源权限的沙箱中获得编辑器访问能力
@@ -105,4 +100,29 @@ it("opens a same-origin page through its link without embedding it", async () =>
   fireEvent.click(await screen.findByRole("button", { name: "查看页面" }));
   expect(screen.getByRole("link", { name: new URL("/view", window.location.href).href })).toBeTruthy();
   expect(screen.queryByTitle("本地页面只读页面")).toBeNull();
+});
+
+// @wu-test type=integration | scope=项目编辑页数据更新 | protects=打开菜单触发采集、误更新其他看板或无法从菜单调整定时采集
+it("opens the editor collection menu and updates the resolved publication", async () => {
+  let seconds = 3600;
+  const target = { targetWorkspace: "east", dashboardId: "board-published" };
+  const call = mock(async (name: string, args?: Config) => {
+    if (name === "workspace_collection_status") return { ...target, state: "published", collector: { entry: "scripts/sales.sh" }, intervalSeconds: seconds, logs: [] };
+    if (name === "workspace_schedule") seconds = args!.intervalSeconds;
+    return {};
+  });
+  render(<DataUpdate call={call} dashboardId="sales" />);
+  expect(call).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "数据更新" }));
+  await screen.findByText("scripts/sales.sh");
+  expect(call).toHaveBeenCalledWith("workspace_collection_status", { dashboardId: "sales" });
+  expect(call.mock.calls.some(([name]) => name === "workspace_collect")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "立即采集" }));
+  await waitFor(() => expect(call).toHaveBeenCalledWith("workspace_collect", target));
+  await waitFor(() => expect((screen.getByRole("combobox", { name: "采集间隔" }) as HTMLSelectElement).disabled).toBe(false));
+  fireEvent.change(screen.getByRole("combobox", { name: "采集间隔" }), { target: { value: "900" } });
+  await waitFor(() => expect(call).toHaveBeenCalledWith("workspace_schedule", { ...target, intervalSeconds: 900 }));
+  await waitFor(() => expect((screen.getByRole("switch") as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole("switch"));
+  await waitFor(() => expect(screen.queryByRole("combobox", { name: "采集间隔" })).toBeNull());
 });

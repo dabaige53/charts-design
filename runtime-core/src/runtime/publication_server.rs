@@ -317,7 +317,9 @@ impl Workspace {
         if bundle.collector.is_none() {
             tx.execute("DELETE FROM refresh_schedules WHERE board=?", [id])?;
         }
-        let due = Self::interval(&tx, id, bundle)?.map(next_due).transpose()?;
+        let due = Self::interval(&tx, id, bundle.collector.as_ref())?
+            .map(next_due)
+            .transpose()?;
         let key:String=tx.query_row("INSERT INTO current_boards(id,access_key,generation,product,title,preview,updated,bundle,page,due)
             VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET generation=excluded.generation,product=excluded.product,
             title=excluded.title,preview=excluded.preview,updated=excluded.updated,bundle=excluded.bundle,page=excluded.page,due=excluded.due
@@ -326,7 +328,11 @@ impl Workspace {
         tx.commit()?;
         Ok(json!({"ok":true,"dashboardId":id,"viewUrl":self.view_url(id,&key),"updatedAt":updated}))
     }
-    fn interval(db: &Connection, id: &str, bundle: &Bundle) -> Result<Option<u64>> {
+    fn interval(
+        db: &Connection,
+        id: &str,
+        collector: Option<&collector::CollectorSpec>,
+    ) -> Result<Option<u64>> {
         let configured: Option<i64> = db
             .query_row(
                 "SELECT seconds FROM refresh_schedules WHERE board=?",
@@ -336,7 +342,7 @@ impl Workspace {
             .optional()?;
         Ok(configured
             .map(|seconds| seconds as u64)
-            .or_else(|| bundle.collector.as_ref().and_then(|s| s.interval_seconds))
+            .or_else(|| collector.and_then(|s| s.interval_seconds))
             .filter(|v| *v > 0))
     }
     fn schedule(&self, id: &str, body: &[u8]) -> Result<Value> {
@@ -377,9 +383,23 @@ impl Workspace {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(logs)
     }
+    fn collection_status(&self, id: &str) -> Result<Value> {
+        let mut db = self.db()?;
+        let tx = db.transaction()?;
+        let (spec, due, updated): (String, Option<i64>, Option<String>) = tx.query_row(
+            "SELECT COALESCE(json_extract(CAST(bundle AS TEXT),'$.collector'),'null'),due,json_extract(CAST(page AS TEXT),'$.snapshot.updatedAt') FROM current_boards WHERE id=?",
+            [id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?.ok_or_else(not_found)?;
+        let spec: Option<collector::CollectorSpec> = serde_json::from_str(&spec)?;
+        let interval = Self::interval(&tx, id, spec.as_ref())?.unwrap_or(0);
+        tx.commit()?;
+        Ok(
+            json!({"collector":spec,"intervalSeconds":interval,"nextRunAt":due.and_then(|t| chrono::DateTime::from_timestamp(t,0)).map(|t| t.to_rfc3339()),
+            "dataUpdatedAt":updated,"logs":self.history(id)?}),
+        )
+    }
     fn inspect(&self, id: &str) -> Result<Value> {
         let (bundle, _) = self.current(id)?;
-        let interval = Self::interval(&self.db()?, id, &bundle)?;
+        let interval = Self::interval(&self.db()?, id, bundle.collector.as_ref())?;
         let logs = self.history(id)?;
         Ok(
             json!({"intervalSeconds":interval.unwrap_or(0),"dataUpdatedAt":bundle.document["snapshot"]["updatedAt"],"files":bundle.files,"collector":bundle.collector,"sources":bundle.document["manifest"]["sources"],"logs":logs}),
@@ -414,7 +434,7 @@ impl Workspace {
                         return Ok(json!({"skipped":true}));
                     }
                 }
-                let interval = Self::interval(&tx, id, &bundle)?;
+                let interval = Self::interval(&tx, id, bundle.collector.as_ref())?;
                 tx.execute(
                     "UPDATE current_boards SET due=? WHERE id=? AND generation=?",
                     params![interval.map(next_due).transpose()?, id, generation],
@@ -522,7 +542,6 @@ fn route(
         }
         return match rest{
             []=>Ok(bytes(format!("<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Charts Design</title>{}<link rel=\"stylesheet\" href=\"app.css\"><div id=\"root\"></div><script>window.__chartsBoot={{mode:'static',workspacePublication:true}}</script><script src=\"app.js\"></script></html>",assets::favicon_link()).into_bytes(),"text/html; charset=utf-8")),
-            ["refresh-history.json"]=>Ok(json_response(json!({"logs":ws.history(id)?}))),
             ["document.json"]=>Ok(bytes(db.query_row("SELECT page FROM current_boards WHERE id=? AND access_key=?",params![id,key],|r|r.get(0))?,"application/json")),
             [name] if assets::UI_RESOURCES.contains(name) => published_asset(name),
             ["fonts",name] => published_asset(&format!("fonts/{name}")),
@@ -538,6 +557,7 @@ fn route(
         (Method::PUT, ["api", "boards", id]) => {
             ws.publish(id, &serde_json::from_slice(body)?, None)?
         }
+        (Method::GET, ["api", "boards", id, "collection"]) => ws.collection_status(id)?,
         (Method::GET, ["api", "boards", id, "management"]) => ws.inspect(id)?,
         (Method::PUT, ["api", "boards", id, "schedule"]) => ws.schedule(id, body)?,
         (Method::POST, ["api", "boards", id, "collect"]) => ws.collect(id, false)?,

@@ -51,16 +51,17 @@ pub struct Bundle {
 
 impl Bundle {
     pub fn key(&self) -> Result<String> {
-        let origin = Uuid::parse_str(&self.origin)
-            .map_err(|_| Error::new("INVALID_PROJECT", "Invalid publication origin"))?;
-        Ok(format!(
-            "board-{}",
-            Uuid::new_v5(&origin, string(&self.document, "id")?.as_bytes())
-        ))
+        publication_key(&self.origin, string(&self.document, "id")?)
     }
     pub fn token(&self) -> Result<String> {
         Ok(hex::encode(Sha256::digest(serde_json::to_vec(self)?)))
     }
+}
+
+fn publication_key(origin: &str, board: &str) -> Result<String> {
+    let origin = Uuid::parse_str(origin)
+        .map_err(|_| Error::new("INVALID_PROJECT", "Invalid publication origin"))?;
+    Ok(format!("board-{}", Uuid::new_v5(&origin, board.as_bytes())))
 }
 
 fn project(service: &Service) -> Result<&Path> {
@@ -89,6 +90,21 @@ fn read_project_file(root: &Path, name: &str) -> Result<String> {
     Ok(fs::read_to_string(file)?)
 }
 
+fn draft_config(root: &Path, board: &str) -> Result<(std::path::PathBuf, DraftConfig)> {
+    let folder = root.join("publication").join(board);
+    let config: DraftConfig = if folder.exists() {
+        require(
+            folder.canonicalize()?.starts_with(root),
+            "采集目录超出项目",
+            "INVALID_PATH",
+        )?;
+        serde_json::from_str(&read_project_file(&folder, "publication.json")?)?
+    } else {
+        DraftConfig::default()
+    };
+    Ok((folder, config))
+}
+
 fn prepare(service: &Service, args: &Value) -> Result<Bundle> {
     let root = project(service)?;
     let board = string(args, "dashboardId")?;
@@ -105,17 +121,7 @@ fn prepare(service: &Service, args: &Value) -> Result<Bundle> {
         "SNAPSHOT_REQUIRED",
     )?;
     check_dashboard(service, &doc)?;
-    let folder = root.join("publication").join(board);
-    let config: DraftConfig = if folder.exists() {
-        require(
-            folder.canonicalize()?.starts_with(root),
-            "采集目录超出项目",
-            "INVALID_PATH",
-        )?;
-        serde_json::from_str(&read_project_file(&folder, "publication.json")?)?
-    } else {
-        DraftConfig::default()
-    };
+    let (folder, config) = draft_config(root, board)?;
     let mut files = BTreeMap::new();
     for name in config.files {
         let content = read_project_file(&folder, &name)?;
@@ -290,6 +296,7 @@ impl Target {
 }
 pub const TOOLS: &[&str] = &[
     "workspace_targets",
+    "workspace_collection_status",
     "workspace_catalog",
     "workspace_preview",
     "workspace_publish",
@@ -327,6 +334,50 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
     }
     let settings = Targets::load(service)?;
     match name {
+        "workspace_collection_status" => {
+            let board = string(args, "dashboardId")?;
+            model::check_identifier(board)?;
+            let Some(root) = &service.project_root else {
+                return Ok(json!({"state":"noProject"}));
+            };
+            let (_, draft) = draft_config(root, board)?;
+            let mut status = json!({"state":"draft","collector":draft.collector,"files":draft.files,
+                "targetWorkspace":settings.default_workspace});
+            let Some(name) = &settings.default_workspace else {
+                return Ok(status);
+            };
+            let db = service.store.connect()?;
+            let initialized:bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='publication_origin' AND type='table')",[],|r|r.get(0))?;
+            if !initialized {
+                return Ok(status);
+            }
+            use rusqlite::OptionalExtension;
+            let origin: Option<String> = db
+                .query_row(
+                    "SELECT id FROM publication_origin WHERE singleton=1",
+                    [],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(origin) = origin {
+                let id = publication_key(&origin, board)?;
+                match settings.workspaces[name].request(
+                    reqwest::Method::GET,
+                    &format!("boards/{id}/collection"),
+                    None,
+                ) {
+                    Ok(mut info) => {
+                        info["state"] = json!("published");
+                        info["dashboardId"] = json!(id);
+                        info["targetWorkspace"] = json!(name);
+                        status = info;
+                    }
+                    Err(e) if e.status == 404 && e.code == "NOT_FOUND" => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            Ok(status)
+        }
         "workspace_targets" => Ok(
             json!({"workspaces":settings.workspaces.keys().map(|name|json!({"name":name})).collect::<Vec<_>>(),"defaultWorkspace":settings.default_workspace}),
         ),
