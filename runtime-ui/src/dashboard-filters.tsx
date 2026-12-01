@@ -9,6 +9,11 @@ import { FilterParameters } from "./filter-parameters";
 import { Button } from "./ui";
 import type { Document, Filter, ToolCall } from "./types";
 
+const choiceFromValue = (value: any) => ({
+  value: JSON.stringify(value),
+  label: String(value),
+});
+
 function SelectionFilter({
   filter,
   options,
@@ -38,10 +43,7 @@ function SelectionFilter({
         limit: 100,
       });
       return {
-        options: result.values.map((value: any) => ({
-          value: JSON.stringify(value),
-          label: String(value),
-        })),
+        options: result.values.map(choiceFromValue),
         hasMore: result.hasMore,
         total: result.totalValues,
       };
@@ -54,10 +56,7 @@ function SelectionFilter({
       labelHidden
       single={filter.selectionMode === "single"}
       emptyLabel={filter.required ? "请选择" : undefined}
-      options={[...options, ...filter.values].map((v) => ({
-        value: JSON.stringify(v),
-        label: String(v),
-      }))}
+      options={[...options, ...filter.values].map(choiceFromValue)}
       value={filter.values.map((v) => JSON.stringify(v))}
       onChange={(values) => onChange(values.map((v) => JSON.parse(v)))}
       loadOptions={load}
