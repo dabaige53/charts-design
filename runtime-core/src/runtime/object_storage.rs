@@ -796,10 +796,7 @@ impl CosConnection {
                 .join("&")
         );
         let sign_key = sha1_hmac(credentials.key.as_bytes(), &times);
-        let text = format!(
-            "sha1\n{times}\n{}\n",
-            format!("{:x}", Sha1::digest(http.as_bytes()))
-        );
+        let text = format!("sha1\n{times}\n{:x}\n", Sha1::digest(http.as_bytes()));
         let signature = sha1_hmac(sign_key.as_bytes(), &text);
         let authorization=format!("q-sign-algorithm=sha1&q-ak={}&q-sign-time={times}&q-key-time={times}&q-header-list={}&q-url-param-list={}&q-signature={signature}",credentials.id,hs.iter().map(|(k,_)|k.as_str()).collect::<Vec<_>>().join(";"),query.iter().map(|(k,_)|k.as_str()).collect::<Vec<_>>().join(";"));
         let path = key.split('/').map(encode).collect::<Vec<_>>().join("/");

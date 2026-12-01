@@ -1455,10 +1455,7 @@ impl LocalState {
         let encoded = URL_SAFE_NO_PAD.encode(board.as_bytes());
         let mut mac = Hmac::<Sha256>::new_from_slice(self.token.as_bytes()).unwrap();
         mac.update(encoded.as_bytes());
-        Ok(format!(
-            "view.{encoded}.{}",
-            format!("{:x}", mac.finalize().into_bytes())
-        ))
+        Ok(format!("view.{encoded}.{:x}", mac.finalize().into_bytes()))
     }
     fn browser_links(&self, board: &str) -> Result<Value> {
         self.service.store.revision(board)?;
