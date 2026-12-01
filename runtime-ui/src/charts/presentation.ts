@@ -171,3 +171,12 @@ export function presetTooltipStyle(borderColor: string) {
       "box-shadow: 0 4px 14px rgba(18, 59, 93, 0.08); border-radius: 6px;",
   };
 }
+
+export function presetValueTooltip(borderColor: string, tooltipLabel: string, unit: string) {
+  return {
+    trigger: "axis",
+    ...presetTooltipStyle(borderColor),
+    formatter: (params: any) =>
+      `<div class="font-bold text-primary-strong mb-1">${params[0].name}</div><div class="flex items-center justify-between gap-4"><span class="text-ink-muted">${tooltipLabel}:</span><span class="font-mono font-bold text-primary">${params[0].value}${unit ? ` ${unit}` : ""}</span></div>`,
+  };
+}

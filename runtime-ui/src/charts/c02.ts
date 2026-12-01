@@ -1,5 +1,5 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
-import { presetTooltipStyle } from "./presentation";
+import { presetValueTooltip } from "./presentation";
 import type { ChartDefinition } from "./types";
 const definition: ChartDefinition = {
   code: "c02",
@@ -19,12 +19,7 @@ const definition: ChartDefinition = {
     };
     return {
       ...tokens.commonOption,
-      tooltip: {
-        trigger: "axis",
-        ...presetTooltipStyle(tokens.palette.rule),
-        formatter: (params: any) =>
-          `<div class="font-bold text-primary-strong mb-1">${params[0].name}</div><div class="flex items-center justify-between gap-4"><span class="text-ink-muted">${tooltipLabel}:</span><span class="font-mono font-bold text-primary">${params[0].value}${unit ? ` ${unit}` : ""}</span></div>`,
-      },
+      tooltip: presetValueTooltip(tokens.palette.rule, tooltipLabel, unit),
       grid: {
         top: 38,
         bottom: scrollable ? 76 : 38,
