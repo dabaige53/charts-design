@@ -175,9 +175,6 @@ const definition: ChartDefinition = {
     const seriesLabels = presentation.seriesLabels || [];
     const tooltipLabels = presentation.tooltipValueLabels || seriesLabels;
     const units = presentation.units || [];
-    const labels = presentation.labels || [];
-    const thresholds = presentation.thresholds || {};
-    const totals = presentation.totals || {};
     const table = {
       headers: ["行维度", "列维度", "数值"],
       rows: d.matrix.map((cell: any) => [

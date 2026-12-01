@@ -1,6 +1,5 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
 import type { ChartDefinition } from "./types";
-const formatDelta = (value: number) => `${value > 0 ? "+" : ""}${value}`;
 const definition: ChartDefinition = {
   code: "fn01",
   optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {

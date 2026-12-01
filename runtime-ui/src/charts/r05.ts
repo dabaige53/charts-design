@@ -180,9 +180,6 @@ const definition: ChartDefinition = {
     const seriesLabels = presentation.seriesLabels || [];
     const tooltipLabels = presentation.tooltipValueLabels || seriesLabels;
     const units = presentation.units || [];
-    const labels = presentation.labels || [];
-    const thresholds = presentation.thresholds || {};
-    const totals = presentation.totals || {};
     const table = {
       headers: ["评估维度", "当期实测得分", "行业基准参考", "能力偏离"],
       rows: d.indicators.map((ind: any, i: any) => [

@@ -170,9 +170,6 @@ const definition: ChartDefinition = {
     const seriesLabels = presentation.seriesLabels || [];
     const tooltipLabels = presentation.tooltipValueLabels || seriesLabels;
     const units = presentation.units || [];
-    const labels = presentation.labels || [];
-    const thresholds = presentation.thresholds || {};
-    const totals = presentation.totals || {};
     const table = {
       headers: ["定级航段阶梯", "会员等级", "单航段积分兑换率"],
       rows: d.segments.map((s: any, i: any) => [

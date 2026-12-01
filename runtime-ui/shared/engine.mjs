@@ -1,5 +1,5 @@
 /* Pure field mapping and aggregation; shared by every browser delivery surface. */
-export const chartTypes = ['bar','line','area','pie','scatter','heatmap','funnel','waterfall'];
+const chartTypes = ['bar','line','area','pie','scatter','heatmap','funnel','waterfall'];
 // Row arrays are immutable snapshots. Share only the latest filter scope per dataset.
 const filteredCache=new WeakMap(),aggregateCache=new WeakMap(),groupCache=new WeakMap();
 const MAX_AGGREGATE_ENTRIES=256,MAX_GROUP_ENTRIES=8,MAX_GROUP_BYTES=8*1024*1024;
@@ -204,10 +204,6 @@ export function formatComparison(value, metric = {}) {
   if (!number) return shown;
   if (Number(number[0].replaceAll(',', '')) === 0) return shown.replace(/^-/, '');
   return value > 0 ? '+' + shown : shown;
-}
-export function chartTable(doc,id) {
-  const c=doc.manifest.components[id];
-  return grouped(doc,id).map(d=>Object.fromEntries([[c.x,d.x],...(c.series?[[c.series,d.group]]:[]),...c.measures.map(mid=>[doc.manifest.metrics[mid].label,d.values[mid]])]));
 }
 export function csv(rows) {
   const keys=[...new Set(rows.flatMap(r=>Object.keys(r)))];

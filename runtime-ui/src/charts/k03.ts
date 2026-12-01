@@ -165,9 +165,6 @@ const definition: ChartDefinition = {
     const seriesLabels = presentation.seriesLabels || [];
     const tooltipLabels = presentation.tooltipValueLabels || seriesLabels;
     const units = presentation.units || [];
-    const labels = presentation.labels || [];
-    const thresholds = presentation.thresholds || {};
-    const totals = presentation.totals || {};
     const table = {
       headers: ["机型机队", "在册资产估值 (亿元)", "资产占比"],
       rows: d.assets.map((a: any) => {

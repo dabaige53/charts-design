@@ -211,9 +211,6 @@ const definition: ChartDefinition = {
     const seriesLabels = presentation.seriesLabels || [];
     const tooltipLabels = presentation.tooltipValueLabels || seriesLabels;
     const units = presentation.units || [];
-    const labels = presentation.labels || [];
-    const thresholds = presentation.thresholds || {};
-    const totals = presentation.totals || {};
     const table = {
       headers: ["枢纽基地", "淡季基期客座率", "旺季当期客座率", "跃升跨度"],
       rows: d.hubs.map((h: any, i: any) => [

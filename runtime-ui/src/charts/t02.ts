@@ -195,7 +195,6 @@ const definition: ChartDefinition = {
     const units = presentation.units || [];
     const labels = presentation.labels || [];
     const thresholds = presentation.thresholds || {};
-    const totals = presentation.totals || {};
     const table = {
       headers: ["季度", "可用座公里 ASK (亿座公里)", "性质"],
       rows: d.quarters.map((q: any, i: any) => [

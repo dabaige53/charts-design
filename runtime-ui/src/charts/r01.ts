@@ -12,14 +12,6 @@ const definition: ChartDefinition = {
     const seriesLabel = (presentation.seriesLabels || ["数据点"])[0];
     const units = presentation.units || ["", ""];
     const thresholds = presentation.thresholds || { x: 0, y: 0 };
-    const quadrant = (x: any, y: any) =>
-      x >= thresholds.x
-        ? y >= thresholds.y
-          ? "第一象限"
-          : "第四象限"
-        : y >= thresholds.y
-          ? "第二象限"
-          : "第三象限";
     return {
       ...tokens.commonOption,
       tooltip: {

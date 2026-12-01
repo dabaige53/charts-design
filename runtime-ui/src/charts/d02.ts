@@ -174,9 +174,6 @@ const definition: ChartDefinition = {
     const seriesLabels = presentation.seriesLabels || [];
     const tooltipLabels = presentation.tooltipValueLabels || seriesLabels;
     const units = presentation.units || [];
-    const labels = presentation.labels || [];
-    const thresholds = presentation.thresholds || {};
-    const totals = presentation.totals || {};
     const table = {
       headers: ["基地枢纽", "最低单座 (元)", "中位数 (元)", "最高单座 (元)"],
       rows: d.categories.map((c: any, i: any) => [

@@ -201,7 +201,6 @@ const definition: ChartDefinition = {
     const units = presentation.units || [];
     const labels = presentation.labels || [];
     const thresholds = presentation.thresholds || {};
-    const totals = presentation.totals || {};
     const table = {
       headers: ["服务环节触点", "NPS 满意度得分", "服务评级"],
       rows: d.categories.map((c: any, i: any) => [

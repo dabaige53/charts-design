@@ -78,7 +78,7 @@ function tooltip(params: any) {
     ),
   ].join("\n");
 }
-export function encodedOption(config: Config, context?: ChartContext): Config {
+function encodedOption(config: Config, context?: ChartContext): Config {
   if (!["r02", "c03", "r03", "k01", "f02"].includes(config.code))
     throw Error(`图表 ${config.code} 不支持当前动态编码`);
   if (!context) throw Error("动态编码图表需要绑定指标与字段说明。");

@@ -210,7 +210,6 @@ const definition: ChartDefinition = {
     const units = presentation.units || [];
     const labels = presentation.labels || [];
     const thresholds = presentation.thresholds || {};
-    const totals = presentation.totals || {};
     const table = {
       headers: ["机场港口", "超支率 (%)", "5% 红线状态"],
       rows: d.airports.map((a: any, i: any) => [

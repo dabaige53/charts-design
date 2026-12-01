@@ -240,7 +240,6 @@ const definition: ChartDefinition = {
     const units = presentation.units || [];
     const labels = presentation.labels || [];
     const thresholds = presentation.thresholds || {};
-    const totals = presentation.totals || {};
     const table = {
       headers: [
         "延误主因分类",

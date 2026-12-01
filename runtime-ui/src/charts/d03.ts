@@ -173,8 +173,6 @@ const definition: ChartDefinition = {
     const tooltipLabels = presentation.tooltipValueLabels || seriesLabels;
     const units = presentation.units || [];
     const labels = presentation.labels || [];
-    const thresholds = presentation.thresholds || {};
-    const totals = presentation.totals || {};
     const table = {
       headers: ["客座率区间", "概率密度拟合值", "特征判定"],
       rows: d.plfRange.map((r: any, i: any) => [

@@ -170,7 +170,6 @@ const definition: ChartDefinition = {
     const tooltipLabels = presentation.tooltipValueLabels || seriesLabels;
     const units = presentation.units || [];
     const labels = presentation.labels || [];
-    const thresholds = presentation.thresholds || {};
     const totals = presentation.totals || {};
     const table = {
       headers: ["考核指标", "当前完成率", "基准目标", "考核判定"],

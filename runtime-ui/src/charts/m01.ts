@@ -208,7 +208,6 @@ const definition: ChartDefinition = {
     const units = presentation.units || [];
     const labels = presentation.labels || [];
     const thresholds = presentation.thresholds || {};
-    const totals = presentation.totals || {};
     const table = {
       headers: ["战略考核指标", "实际达成率 (%)", "考核基准线", "达标状态"],
       rows: d.metrics.map((m: any, i: any) => [

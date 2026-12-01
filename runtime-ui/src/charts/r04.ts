@@ -164,7 +164,6 @@ const definition: ChartDefinition = {
     const units = presentation.units || [];
     const labels = presentation.labels || [];
     const thresholds = presentation.thresholds || {};
-    const totals = presentation.totals || {};
     const table = {
       headers: ["枢纽机场节点", "辐射航线数", "节点等级"],
       rows: d.nodes.map((n: any) => [

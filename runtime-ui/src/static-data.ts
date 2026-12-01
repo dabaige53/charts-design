@@ -2,10 +2,10 @@ import { parquetMetadata, parquetRead } from 'hyparquet';
 
 const MAX_PARQUET_BYTES = 24 * 1024 * 1024;
 type Rows = Record<string, unknown>[];
-export type StaticData = Rows | { rows: Rows; ordinals: number[] };
+type StaticData = Rows | { rows: Rows; ordinals: number[] };
 
 /** Decode one immutable shard, including its original row order when partitioned. */
-export async function decodeParquetData(file: ArrayBuffer): Promise<StaticData> {
+async function decodeParquetData(file: ArrayBuffer): Promise<StaticData> {
   if (file.byteLength > MAX_PARQUET_BYTES) throw Error('Parquet 数据分片超过 24 MiB');
   const metadata = parquetMetadata(file);
   const properties = Object.fromEntries((metadata.key_value_metadata || []).map(item => [item.key, item.value]));

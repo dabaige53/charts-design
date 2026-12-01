@@ -13,7 +13,7 @@ function files(directory) {
   });
 }
 
-export function sourceId(repository) {
+function sourceId(repository) {
   const ui = path.join(repository, 'runtime-ui');
   const inputs = [
     ...['src', 'scripts', 'fixtures'].flatMap(dir => files(path.join(ui, dir))),
