@@ -9,3 +9,31 @@ fn sanitizes_active_svg() {
     assert!(output.contains("A &amp; B"));
     assert!(sanitize_svg("<!DOCTYPE svg><svg/>", &json!([0, 0, 1, 1])).is_err());
 }
+
+// @wu-test type=boundary | scope=structure::validate, normalize_component, update | protects=malformed component configuration or presentation reaches diagram handling with a different error
+#[test]
+fn structure_operations_agree_on_invalid_presentation() {
+    for (mut component, message) in [
+        (
+            json!({"kind":"legacy","config":null,"presentation":false}),
+            "Component config must be an object",
+        ),
+        (
+            json!({"kind":"legacy","config":{"presentation":false}}),
+            "Presentation must be an object",
+        ),
+        (
+            json!({"kind":"table","presentation":null}),
+            "Presentation must be an object",
+        ),
+    ] {
+        for error in [
+            validate(&component).unwrap_err(),
+            normalize_component(&mut component).unwrap_err(),
+            update(None, &mut component).unwrap_err(),
+        ] {
+            assert_eq!(error.code, "INVALID_DOCUMENT");
+            assert_eq!(error.message, message);
+        }
+    }
+}

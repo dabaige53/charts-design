@@ -299,7 +299,7 @@ pub fn normalize(diagram: &Value) -> Result<Value> {
     }
     Ok(result)
 }
-pub fn validate(c: &Value) -> Result<()> {
+fn validated_presentation(c: &Value) -> Result<&Value> {
     require(
         c["kind"] != "legacy" || c.get("config").is_none_or(Value::is_object),
         "Component config must be an object",
@@ -311,40 +311,23 @@ pub fn validate(c: &Value) -> Result<()> {
         "Presentation must be an object",
         "INVALID_DOCUMENT",
     )?;
-    if let Some(d) = p.get("structureDiagram") {
+    Ok(p)
+}
+pub fn validate(c: &Value) -> Result<()> {
+    if let Some(d) = validated_presentation(c)?.get("structureDiagram") {
         normalize(d)?;
     }
     Ok(())
 }
 pub fn normalize_component(c: &mut Value) -> Result<()> {
-    require(
-        c["kind"] != "legacy" || c.get("config").is_none_or(Value::is_object),
-        "Component config must be an object",
-        "INVALID_DOCUMENT",
-    )?;
-    require(
-        presentation(c).is_object(),
-        "Presentation must be an object",
-        "INVALID_DOCUMENT",
-    )?;
-    if let Some(d) = presentation(c).get("structureDiagram") {
+    if let Some(d) = validated_presentation(c)?.get("structureDiagram") {
         let normalized = normalize(d)?;
         presentation_mut(c)?["structureDiagram"] = normalized;
     }
     Ok(())
 }
 pub fn update(previous: Option<&Value>, c: &mut Value) -> Result<()> {
-    require(
-        c["kind"] != "legacy" || c.get("config").is_none_or(Value::is_object),
-        "Component config must be an object",
-        "INVALID_DOCUMENT",
-    )?;
-    let p = presentation(c);
-    require(
-        p.is_object(),
-        "Presentation must be an object",
-        "INVALID_DOCUMENT",
-    )?;
+    let p = validated_presentation(c)?;
     if let Some(d) = p.get("structureDiagram") {
         let mut d = normalize(d)?;
         d["status"] = "ready".into();
