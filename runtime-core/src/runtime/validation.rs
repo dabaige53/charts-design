@@ -681,8 +681,7 @@ pub fn validate(doc: &Value) -> Result<()> {
     }
     for r in refs.values().chain(table_refs.values()) {
         need(
-            r.is_object()
-                && r["version"].as_str().is_some_and(|v| is_lower_hex(v, 64)),
+            r.is_object() && r["version"].as_str().is_some_and(|v| is_lower_hex(v, 64)),
             "Local data version must be a content hash",
         )?;
         need(

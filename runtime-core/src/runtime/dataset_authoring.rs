@@ -253,8 +253,7 @@ pub fn parse_input(args: &Value) -> Result<(Vec<Value>, Value)> {
                     "string" | "date" => value.is_string(),
                     "boolean" => value.is_boolean(),
                     "number" => {
-                        value.as_i64().is_some()
-                            || value.is_f64() && is_finite_number(value)
+                        value.as_i64().is_some() || value.is_f64() && is_finite_number(value)
                     }
                     _ => false,
                 };

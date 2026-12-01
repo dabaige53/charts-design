@@ -2495,7 +2495,10 @@ async fn guard(
                 if let Ok(expected) = std::env::var("CHARTS_ORIGIN_TOKEN") {
                     if !expected.is_empty() {
                         require(
-                            constant_time_eq(&expected, header(request.headers(), "x-origin-token")),
+                            constant_time_eq(
+                                &expected,
+                                header(request.headers(), "x-origin-token"),
+                            ),
                             "Invalid origin token",
                             "FORBIDDEN",
                         )

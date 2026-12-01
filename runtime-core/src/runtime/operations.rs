@@ -40,9 +40,7 @@ pub fn cleanup() -> Result<Value> {
     )?;
     storage.put(
         "cleaner-status.json",
-        &serde_json::to_vec(
-            &json!({"executor":storage.executor(),"completedAt":unix_seconds()}),
-        )?,
+        &serde_json::to_vec(&json!({"executor":storage.executor(),"completedAt":unix_seconds()}))?,
         "application/json",
     )?;
     Ok(result)

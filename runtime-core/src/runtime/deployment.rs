@@ -213,9 +213,7 @@ fn valid_receipt(
                 .ok_or_else(|| Error::new("PARQUET_EXPORT_FAILED", "Invalid file size"))?;
             let hash = item["sha256"].as_str().unwrap_or("");
             require(
-                bytes > 0
-                    && bytes <= 24 * 1024 * 1024
-                    && super::validation::is_lower_hex(hash, 64),
+                bytes > 0 && bytes <= 24 * 1024 * 1024 && super::validation::is_lower_hex(hash, 64),
                 "Invalid Parquet checksum or size",
                 "PARQUET_EXPORT_FAILED",
             )?;

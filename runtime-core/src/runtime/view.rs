@@ -700,7 +700,9 @@ impl LocalView {
                                 (direction * a[mid].as_f64().unwrap_or(0.0))
                                     .total_cmp(&(direction * z[mid].as_f64().unwrap_or(0.0)))
                             })
-                            .then_with(|| string_or_json(&a[category]).cmp(&string_or_json(&z[category])))
+                            .then_with(|| {
+                                string_or_json(&a[category]).cmp(&string_or_json(&z[category]))
+                            })
                     });
                 }
                 let code = raw["code"].as_str().unwrap_or("").to_string();

@@ -280,10 +280,7 @@ impl ShareAnnotations {
     }
 }
 fn alive(scope: &Value, key: &str) -> bool {
-    scope[key].is_null()
-        || scope[key]
-            .as_i64()
-            .is_some_and(|v| unix_seconds() < v)
+    scope[key].is_null() || scope[key].as_i64().is_some_and(|v| unix_seconds() < v)
 }
 
 #[cfg(test)]

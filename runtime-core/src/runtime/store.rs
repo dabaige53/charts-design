@@ -654,7 +654,9 @@ impl Store {
     }
     pub(super) fn read_board_revision(db: &Connection, board: &str) -> Result<Option<i64>> {
         Ok(db
-            .query_row("SELECT revision FROM boards WHERE id=?", [board], |r| r.get(0))
+            .query_row("SELECT revision FROM boards WHERE id=?", [board], |r| {
+                r.get(0)
+            })
             .optional()?)
     }
     fn read_board_document(db: &Connection, board: &str) -> Result<Option<(i64, String)>> {

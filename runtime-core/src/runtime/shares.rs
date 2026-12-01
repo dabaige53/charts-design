@@ -108,7 +108,10 @@ fn truthy(v: &Value) -> bool {
     }
 }
 fn alive(control: &Value) -> bool {
-    control["expiresAt"].is_null() || control["expiresAt"].as_i64().is_some_and(|v| unix_seconds() < v)
+    control["expiresAt"].is_null()
+        || control["expiresAt"]
+            .as_i64()
+            .is_some_and(|v| unix_seconds() < v)
 }
 fn put_json(storage: &Storage, key: &str, value: &Value) -> Result<()> {
     storage.put(key, &json_bytes(value)?, "application/json")
