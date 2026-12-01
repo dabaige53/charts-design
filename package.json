@@ -10,6 +10,7 @@
     "setup": "bun bin/setup-environment.mjs",
     "native:install": "bun bin/install-native.mjs",
     "native:build": "bun bin/build-native.mjs",
+    "native:dev": "bun bin/build-native.mjs --dev",
     "release": "bun bin/release.mjs",
     "ui:install": "bun install --cwd runtime-ui --frozen-lockfile --ignore-scripts",
     "ui:build": "bun run --cwd runtime-ui --bun build",

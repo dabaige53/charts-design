@@ -6,8 +6,12 @@ Rust 运行后端与原生 CLI，Bun 管理前端和开发脚本。完整检查�
 
 ```sh
 bun run setup
-bun run native:build
+bun run native:dev
 ```
+
+本地 MCP 调试使用 `bun run native:dev`。它只构建当前平台的 `charts-design-core`，使用 Cargo 的 dev 配置和增量编译，成功后原子替换此工作树的原生程序。重新启动本项目的 MCP 或预览进程即可使用。已有运行进程继续使用启动时的程序。
+
+Cargo 自动在 `runtime-core/target/debug` 复用依赖、DuckDB/SQLite 的本机编译产物和增量状态。切换工作树时，可为这些工作树设置同一个绝对路径 `CARGO_TARGET_DIR`，安装出的程序仍属于各自工作树。锁文件、工具链、编译参数或原生依赖改变时，Cargo 会刷新受影响的缓存。只调整网页用 `bun run ui:prepare`；修改看板数据或布局可直接通过 MCP 保存并预览。
 
 macOS 的 `native:build` 使用独立的 Apple Command Line Tools，仅对本次构建设置 `DEVELOPER_DIR`。默认复用 `runtime-core/target` 下的 Cargo 产物；跨工作树复用时可将 `CARGO_TARGET_DIR` 设为固定的绝对路径。发布构建与开发测试分别使用 `release` 和 `debug` 子目录。
 

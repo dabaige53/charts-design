@@ -104,7 +104,7 @@ it("shows the SQL bound to the chart from its action menu", async () => {
   }
 });
 
-// @wu-test type=integration | scope=独立论文报告页 | protects=报告页携带看板筛选、导航、编辑和批注入口
+// @wu-test type=integration | scope=独立论文报告预览页 | protects=报告页携带看板筛选、导航、编辑和批注入口
 it("renders an academic report without dashboard controls", () => {
   const initial: Document = {
     id: "paper", revision: 1,
@@ -116,7 +116,7 @@ it("renders an academic report without dashboard controls", () => {
     snapshot: { datasets: {} },
   };
   const call = mock(async () => ({}));
-  render(<DashboardApp initial={initial} call={call} />);
+  render(<DashboardApp initial={initial} call={call} readOnly />);
   expect(screen.getByRole("main").classList.contains("analytical-report-page")).toBe(true);
   expect(screen.getAllByRole("heading", { name: "收入研究" })).toHaveLength(1);
   expect(screen.getByText("研究结论")).toBeTruthy();
