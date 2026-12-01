@@ -54,6 +54,263 @@ fn doctor_rejects_digits_only_in_filter_titles() {
     }
 }
 
+// @wu-test type=integration | scope=dashboard_doctor layout warnings | protects=KPI mixing and undersized cards are missed, lack repair evidence, or prevent saving and publishing
+#[test]
+fn doctor_warns_about_layout_without_blocking_delivery() {
+    let temp = TempDir::new().unwrap();
+    let service = service(&temp);
+    let declarations = discovery::declarations(&json!({"code":"c01"})).unwrap();
+    let chart_config = &declarations["legacy"]["chartCodes"]["c01"]["example"]["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|op| op["op"] == "put_component")
+        .unwrap()["value"]["config"];
+    let saved = service
+        .call(
+            "dashboard_submit",
+            &json!({"dashboardId":"board", "createTitle":"Revenue", "operations":[
+                {"op":"put_source","id":"fixture","value":{"kind":"fixture","name":"Revenue"}},
+                {"op":"put_dataset","id":"sales","meta":{"sourceId":"fixture","fields":{"amount":{"type":"number"}}},"rows":[{"amount":10}]},
+                {"op":"put_metric","id":"revenue","value":{"datasetId":"sales","field":"amount","aggregation":"sum","label":"Revenue","unit":"USD","definition":"Total revenue"}},
+                {"op":"put_component","id":"total","value":{"kind":"kpi","title":"Revenue","datasetId":"sales","measures":["revenue"]}},
+                {"op":"put_component","id":"comparison","value":{"kind":"legacy","family":"kpi","title":"Comparison","config":{"type":"mc06","label":"Comparison","leftVal":12,"rightVal":10}}},
+                {"op":"put_component","id":"detail","value":{"kind":"table","title":"Detail","datasetId":"sales"}},
+                {"op":"put_component","id":"trend","value":{"kind":"legacy","family":"chart","title":"Trend","config":chart_config}},
+                {"op":"set_layout","breakpoint":"desktop","value":[
+                    {"id":"total","x":0,"y":0,"w":4,"h":4},
+                    {"id":"comparison","x":4,"y":0,"w":4,"h":2},
+                    {"id":"detail","x":8,"y":2,"w":4,"h":6},
+                    {"id":"trend","x":0,"y":8,"w":12,"h":6}
+                ]},
+                {"op":"set_layout","breakpoint":"tablet","value":[
+                    {"id":"total","x":0,"y":0,"w":4,"h":4},
+                    {"id":"detail","x":0,"y":4,"w":8,"h":4},
+                    {"id":"comparison","x":0,"y":8,"w":4,"h":4},
+                    {"id":"trend","x":4,"y":10,"w":4,"h":8}
+                ]},
+                {"op":"set_layout","breakpoint":"mobile","value":[
+                    {"id":"total","x":0,"y":0,"w":2,"h":4},
+                    {"id":"trend","x":2,"y":2,"w":2,"h":8},
+                    {"id":"comparison","x":0,"y":10,"w":2,"h":4},
+                    {"id":"detail","x":0,"y":14,"w":4,"h":8}
+                ]}
+            ]}),
+        )
+        .unwrap();
+    assert_eq!(saved["ok"], true);
+    let quick = service
+        .call(
+            "dashboard_doctor",
+            &json!({"dashboardId":"board","mode":"quick"}),
+        )
+        .unwrap();
+    let full = service
+        .call(
+            "dashboard_doctor",
+            &json!({"dashboardId":"board","mode":"full"}),
+        )
+        .unwrap();
+    for report in [&saved["doctor"], &quick, &full] {
+        assert_eq!(report["passed"], true);
+        let warnings = report["warnings"].as_array().unwrap();
+        assert_eq!(warnings.len(), 6, "{warnings:?}");
+        for (breakpoint, kpi_id, other_id, kpi_range, other_range) in [
+            ("desktop", "total", "detail", [0, 4], [2, 8]),
+            ("tablet", "comparison", "trend", [8, 12], [10, 18]),
+            ("mobile", "total", "trend", [0, 4], [2, 10]),
+        ] {
+            let warning = warnings
+                .iter()
+                .find(|w| w["code"] == "KPI_MIXED_ROW" && w["breakpoint"] == breakpoint)
+                .unwrap();
+            assert_eq!(warning["componentId"], kpi_id);
+            assert_eq!(warning["relatedComponentId"], other_id);
+            assert_eq!(
+                warning["actual"],
+                json!({"kpiYRange":kpi_range,"otherYRange":other_range,"overlapRows":2})
+            );
+            assert_eq!(warning["expected"]["overlapRows"], 0);
+            assert!(warning["rule"].as_str().unwrap().contains("[y, y + h)"));
+        }
+        for (code, id, breakpoint, actual, expected) in [
+            (
+                "KPI_CARD_SIZE",
+                "comparison",
+                "desktop",
+                json!({"widthColumns":4,"heightRows":2}),
+                json!({"minHeightRows":4}),
+            ),
+            (
+                "KPI_CARD_SIZE",
+                "comparison",
+                "mobile",
+                json!({"widthColumns":2,"heightRows":4}),
+                json!({"minHeightRows":4,"minWidthColumns":4}),
+            ),
+            (
+                "CHART_CARD_HEIGHT",
+                "trend",
+                "desktop",
+                json!({"widthColumns":12,"heightRows":6}),
+                json!({"minHeightRows":8}),
+            ),
+        ] {
+            let warning = warnings
+                .iter()
+                .find(|w| {
+                    w["code"] == code && w["componentId"] == id && w["breakpoint"] == breakpoint
+                })
+                .unwrap();
+            assert_eq!(warning["actual"], actual);
+            assert_eq!(warning["expected"], expected);
+            assert!(!warning["rule"].as_str().unwrap().is_empty());
+        }
+    }
+    let published = service
+        .call(
+            "dashboard_publish",
+            &json!({"dashboardId":"board","revision":saved["revision"]}),
+        )
+        .unwrap();
+    assert_eq!(published["ok"], true);
+    assert_eq!(published["publishedRevision"], saved["revision"]);
+
+    let arranged = service
+        .call(
+            "dashboard_submit",
+            &json!({
+                "dashboardId":"board","expectedRevision":saved["revision"],
+                "operations":[{"op":"apply_layout_template","template":"sidebar"}]
+            }),
+        )
+        .unwrap();
+    assert_eq!(arranged["ok"], true);
+    assert_eq!(arranged["doctor"]["warnings"], json!([]));
+}
+
+// @wu-test type=integration | scope=dashboard_doctor table capacity and grid gaps | protects=confirmed table and empty-row layout risks are missed, hidden columns or clear rows are misreported, or warnings block delivery
+#[test]
+fn doctor_warns_about_table_capacity_and_full_width_gaps() {
+    let temp = TempDir::new().unwrap();
+    let service = service(&temp);
+    let mut fields = json!({"region":{"type":"string"}});
+    for i in 1..16 {
+        fields[format!("field{i}")] = json!({"type":"number"});
+    }
+    let rows: Vec<_> = (0..12)
+        .map(|i| {
+            json!({
+                "region": if i < 2 { "east" } else { "west" }, "field1": i
+            })
+        })
+        .collect();
+    let saved = service.call("dashboard_submit", &json!({
+        "dashboardId":"board", "createTitle":"Tables", "operations":[
+            {"op":"put_source","id":"fixture","value":{"kind":"fixture","name":"Sales"}},
+            {"op":"put_dataset","id":"sales","meta":{"sourceId":"fixture","fields":fields},"rows":rows},
+            {"op":"put_component","id":"detail","value":{"kind":"table","title":"Sales","datasetId":"sales"}},
+            {"op":"put_component","id":"filtered","value":{"kind":"table","title":"East only","datasetId":"sales","presentation":{"tableState":{"visible":["region"]}}}},
+            {"op":"set_filters","value":[{"id":"region","label":"Region","field":"region","op":"in","values":["east"],"componentIds":["filtered"]}]},
+            {"op":"set_layout","breakpoint":"desktop","value":[
+                {"id":"detail","x":0,"y":9,"w":6,"h":8},
+                {"id":"filtered","x":0,"y":17,"w":6,"h":5}
+            ]},
+            {"op":"set_layout","breakpoint":"tablet","value":[
+                {"id":"detail","x":0,"y":0,"w":4,"h":5},
+                {"id":"filtered","x":4,"y":1,"w":4,"h":5}
+            ]},
+            {"op":"set_layout","breakpoint":"mobile","value":[
+                {"id":"detail","x":0,"y":0,"w":4,"h":3},
+                {"id":"filtered","x":0,"y":7,"w":4,"h":5}
+            ]}
+        ]
+    })).unwrap();
+    assert_eq!(saved["ok"], true);
+    let expected = [
+        (
+            "TABLE_ROW_CAPACITY",
+            "detail",
+            "desktop",
+            "maxCompleteRows",
+            json!(6),
+            "minCompleteRows",
+            json!(10),
+        ),
+        (
+            "TABLE_ROW_CAPACITY",
+            "detail",
+            "mobile",
+            "maxCompleteRows",
+            json!(0),
+            "minCompleteRows",
+            json!(1),
+        ),
+        (
+            "TABLE_COLUMN_CAPACITY",
+            "detail",
+            "tablet",
+            "visibleColumns",
+            json!(16),
+            "maxPossibleColumnsWithoutHorizontalScroll",
+            json!(10),
+        ),
+        (
+            "LAYOUT_EMPTY_GRID_ROWS",
+            "detail",
+            "desktop",
+            "emptyYRange",
+            json!([0, 9]),
+            "emptyRows",
+            json!(0),
+        ),
+        (
+            "LAYOUT_EMPTY_GRID_ROWS",
+            "filtered",
+            "mobile",
+            "emptyYRange",
+            json!([3, 7]),
+            "emptyRows",
+            json!(0),
+        ),
+    ];
+    assert_eq!(saved["doctor"]["passed"], true);
+    let warnings = saved["doctor"]["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), expected.len(), "{warnings:?}");
+    for (code, id, breakpoint, actual_key, actual, expected_key, expected) in expected {
+        let warning = warnings
+            .iter()
+            .find(|warning| {
+                warning["code"] == code
+                    && warning["componentId"] == id
+                    && warning["breakpoint"] == breakpoint
+            })
+            .unwrap();
+        assert_eq!(warning["actual"][actual_key], actual);
+        assert_eq!(warning["expected"][expected_key], expected);
+        assert!(!warning["rule"].as_str().unwrap().is_empty());
+    }
+
+    let doc = service.store.get("board", false).unwrap();
+    let cached = service.doctor(&doc, "full", true).unwrap();
+    assert_eq!(cached["warnings"], saved["doctor"]["warnings"]);
+    let quick = service
+        .call(
+            "dashboard_doctor",
+            &json!({"dashboardId":"board","mode":"quick"}),
+        )
+        .unwrap();
+    assert_eq!(quick["passed"], true);
+    assert_eq!(quick["warnings"], saved["doctor"]["warnings"]);
+    let published = service
+        .call(
+            "dashboard_publish",
+            &json!({"dashboardId":"board","revision":saved["revision"]}),
+        )
+        .unwrap();
+    assert_eq!(published["ok"], true);
+}
+
 // @wu-test type=boundary | scope=CSV initialization | protects=missing values, identifiers and invalid structure are silently reinterpreted
 #[test]
 fn csv_initialization_preserves_types_and_rejects_lossy_input() {

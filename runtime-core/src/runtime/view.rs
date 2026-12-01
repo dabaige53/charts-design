@@ -224,8 +224,10 @@ impl LocalView {
         self.prepare_select(doc, filters, table_states, granularities, None, true)
     }
     pub fn check_component(&self, doc: &Value, key: &str) -> Result<()> {
+        self.prepare_component(doc, key).map(|_| ())
+    }
+    pub(super) fn prepare_component(&self, doc: &Value, key: &str) -> Result<Value> {
         self.prepare_select(doc, None, None, None, Some(&[key.into()]), false)
-            .map(|_| ())
     }
     pub fn prepare_select(
         &self,

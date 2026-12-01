@@ -110,6 +110,8 @@ Agent 用 `dashboard_submit` 一次提交相关修改，服务端检查并保存
 
 `dashboard_doctor` 的 quick/full 模式检查定义、数据引用与组件计算。结果带请求编号，设计、数据和 UI 版本。完整批次检查失败不生成检查点。`runtime_diagnostics` 支持看板、请求编号、阶段及错误码过滤。页面提供运行诊断入口。
 
+两种模式也检查桌面、平板和手机的保存网格。`warnings` 返回 KPI 混排 `KPI_MIXED_ROW`、KPI 尺寸 `KPI_CARD_SIZE`、图表高度 `CHART_CARD_HEIGHT`、表格行容量 `TABLE_ROW_CAPACITY`、表格列容量 `TABLE_COLUMN_CAPACITY` 和整行留白 `LAYOUT_EMPTY_GRID_ROWS` 风险。每项包含 `componentId`、`breakpoint`、`actual`、`expected` 和 `rule`，混排会附 `relatedComponentId`。这些风险不影响 `passed`。quick 模式额外读取下方表格的默认页为布局提供证据。报告视图使用 Markdown 排版，不执行网格检查。规则见[布局规范](../../skills/executive-charts/references/layout_templates.md#尺寸与自适应)。
+
 常规同步直接保存。同一 Runtime 进程内，草稿内容未变且已通过完整检查时，保存复用定义和组件检查结果，并检查数据引用。
 
 每轮组件检查共享只读定义和静态编码大小，仍独立检查每个组件，并保留完整响应大小与有限 JSON 校验。统计图后端返回的渲染错误会使该组件检查失败，不再被当作成功产物；失败不阻止其余组件返回诊断结果。

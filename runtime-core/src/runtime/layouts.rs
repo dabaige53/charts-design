@@ -42,6 +42,9 @@ pub fn kpi_type(c: &Value) -> &str {
 fn primary(c: &Value) -> bool {
     c["layoutPriority"] == "primary"
 }
+pub(super) fn kpi_full_width_on_mobile(c: &Value) -> bool {
+    MOBILE.contains(&kpi_type(c)) || primary(c)
+}
 fn height(role: &str) -> i64 {
     match role {
         "kpi" => 4,
@@ -162,7 +165,7 @@ fn kpis(flow: &mut Flow, keys: &[String], per: usize, components: &Value, bp: &s
         .map(|k| {
             let c = &components[k];
             if bp == "mobile" {
-                if MOBILE.contains(&kpi_type(c)) || primary(c) {
+                if kpi_full_width_on_mobile(c) {
                     per
                 } else {
                     1
@@ -281,24 +284,6 @@ pub fn compute_layout(manifest: &Value, template: &str, order: Option<&[Value]>)
         } else {
             1
         };
-        if template == "sidebar" && desktop && !kpi_keys.is_empty() && !body.is_empty() {
-            let mut top = 0;
-            for k in &kpi_keys {
-                let h = kpi_height(&components[k]);
-                f.place(k, 0, top, 3, h);
-                top += h;
-            }
-            let mut y = 0;
-            for k in &body {
-                let h = height(role(&components[k]));
-                f.place(k, 3, y, 9, h);
-                y += h;
-            }
-            f.y = top.max(y);
-            f.full(&tables, 8);
-            result[bp] = json!(f.placements);
-            continue;
-        }
         kpis(&mut f, &kpi_keys, per, components, bp);
         if template == "focus" && !charts.is_empty() {
             let hero = &charts[0];
@@ -366,6 +351,7 @@ pub fn compute_layout(manifest: &Value, template: &str, order: Option<&[Value]>)
         } else {
             let mut per = match template {
                 "focus" | "grid3" | "scorecard" => 3,
+                "sidebar" => 1,
                 _ => 2,
             };
             if tablet {
@@ -472,7 +458,7 @@ pub fn templates_catalog() -> Value {
         ("executive","经典三段式","Executive three-tier","KPI row(s), charts in two balanced columns, detail tables full width.","Monthly reviews with 3-4 headline metrics and 2-6 evidence charts."),
         ("focus","主图聚焦","Hero focus","KPI strip, then the first chart full width and tall as the hero; supporting charts in three columns.","One decisive trend or comparison with several supporting views."),
         ("bento","便当格拼贴","Bento mosaic","Charts alternate wide/narrow rows (8+4, 4+8, 6+6, 4+4+4) for a varied, magazine-like rhythm.","Mixed evidence of different importance; 4-9 charts."),
-        ("sidebar","侧栏指标","Sidebar metrics","KPIs stacked in a left column beside a wide chart column; tables full width below.","Monitoring pages where metrics stay visible next to long charts."),
+        ("sidebar","指标总览","Metrics overview","KPI-only rows at the top, followed by full-width charts, text and tables.","Monitoring pages with summary metrics and wide evidence charts."),
         ("grid3","三列小多图","Small multiples","Compact charts three per row for side-by-side comparison of the same measure across segments.","Regional/product splits of one measure; 3, 6 or 9 similar charts."),
         ("narrative","图文叙事","Narrative briefing","Reading order top to bottom; a text component that follows a chart sits beside it as commentary (8+4).","Briefings where each chart carries a written takeaway."),
         ("scorecard","指标墙","KPI wall","Readable KPI grid (up to 4 per row on desktop, 2 on tablet, 1 on phones), then compact charts.","Operations scorecards with 6-20 or more metrics and few charts.")];
