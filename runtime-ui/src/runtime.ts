@@ -31,7 +31,7 @@ export function linkageConsumers(document: Document, sourceId: string, field: st
       datasets[targetDataset]?.fields?.[field]?.type === type;
   }).map(([id]) => id);
 }
-export function mergeView(document: Document, patch: Config, currentIds?: ReadonlySet<string>): Document {
+function mergeView(document: Document, patch: Config, currentIds?: ReadonlySet<string>): Document {
   const componentEntries = (values: Config | undefined) => currentIds
     ? Object.fromEntries(Object.entries(values ?? {}).filter(([id]) => currentIds.has(id)))
     : values;

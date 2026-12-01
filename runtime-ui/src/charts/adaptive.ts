@@ -6,7 +6,7 @@
  * so each option is adjusted to its actual canvas width. Adjustments only
  * trigger when content would not fit, and never change data or series. */
 let context: any = null;
-export function textWidth(text: any, size: any = 12, weight: any = "normal") {
+function textWidth(text: any, size: any = 12, weight: any = "normal") {
   const value: any = String(text ?? "");
   if (!context && typeof document !== "undefined")
     context = document.createElement("canvas").getContext("2d");
@@ -32,9 +32,6 @@ function label(value: any) {
   return value && typeof value === "object"
     ? (value.value ?? value.name ?? "")
     : value;
-}
-export function widthBucket(width: any) {
-  return width < 400 ? "xs" : width < 560 ? "sm" : width < 760 ? "md" : "lg";
 }
 function fitPresentation(option: any, scale: number) {
   option.textStyle = { fontSize: 12, ...option.textStyle };
