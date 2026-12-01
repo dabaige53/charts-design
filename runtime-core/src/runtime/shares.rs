@@ -9,7 +9,7 @@ use super::{
     model,
     object_storage::Storage,
     serialization::{canonical_json, json_bytes, unix_seconds, utcnow},
-    service::Service,
+    service::{integer, string, Service},
     share_annotations::ShareAnnotations,
     store::Store,
     versions::Versions,
@@ -88,12 +88,6 @@ fn lifetime(expiration: &str) -> Result<Option<i64>> {
             "expiration must be never, 7d or 30d",
         )),
     }
-}
-fn string<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
-    super::service::string(v, key)
-}
-fn integer(v: &Value, key: &str) -> Result<i64> {
-    super::service::integer(v, key)
 }
 fn merge(base: &Value, updates: &Value) -> Value {
     let mut value = base.clone();
