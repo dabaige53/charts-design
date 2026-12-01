@@ -869,6 +869,12 @@ pub fn validate(doc: &Value) -> Result<()> {
             optional(c, "presentation", &empty)
         };
         need(p.is_object(), "Presentation must be an object")?;
+        if kind == "table" || (kind == "legacy" && c["family"] == "table") {
+            need(
+                p.get("freezeHeader").is_none_or(Value::is_boolean),
+                "Table freezeHeader must be a boolean",
+            )?;
+        }
         let calculations = object(
             optional(p, "calculatedColumns", &empty),
             "calculatedColumns must be an object",

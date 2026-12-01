@@ -23,3 +23,19 @@ it("keeps existing table content mounted while state and data update", () => {
   fireEvent.click(header.closest("button")!);
   expect(onChange).toHaveBeenCalled();
 });
+
+it("uses the row scroller for sticky headers only when requested", () => {
+  Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
+  const config = { columns: [{ key: "name", title: "名称" }], rows: [{ name: "华东" }] };
+  const state = { page: 1, pageSize: 10 };
+  const { rerender } = render(<DataTable config={config} state={state} />);
+  const header = screen.getByRole("columnheader").closest("thead")!;
+  const container = header.closest('[data-slot="table-container"]')!;
+  expect(header.classList.contains("sticky")).toBe(false);
+  expect(container.classList.contains("overflow-x-auto")).toBe(true);
+
+  rerender(<DataTable config={{ ...config, freezeHeader: true }} state={state} />);
+  expect(header.classList.contains("sticky")).toBe(true);
+  expect(container.classList.contains("overflow-x-auto")).toBe(false);
+  expect(container.parentElement?.classList.contains("overflow-auto")).toBe(true);
+});
