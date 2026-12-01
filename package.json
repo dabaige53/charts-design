@@ -45,6 +45,7 @@
     "bin/postinstall.mjs",
     "skills/executive-charts/SKILL.md",
     "skills/executive-charts/references/",
+    "skills/executive-charts/scripts/card.py",
     "skills/analytical-reports/",
     "runtime-core/Cargo.toml",
     "runtime-ui/dist/app.js",
