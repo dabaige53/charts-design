@@ -13,7 +13,7 @@ For an external report migration, first delegate a [page-by-page source audit an
 
 Read [shared MCP delivery](../executive-charts/references/mcp-delivery.md) for project routing and the editing flow. On an existing report, read `dashboard_get`, its Markdown, referenced components and data before changing it.
 
-For a reader link to a report saved in the self-hosted workspace, use `dashboard_share` with `access: "view"`. For an independent copy pinned to a saved revision, use `dashboard_share_publish`. See the [shared delivery routes](../executive-charts/references/mcp-delivery.md#export-and-publication).
+To publish a report, use `workspace_preview` in the original project and submit its token and revision to `workspace_publish` for the configured local or cloud workspace. Use the returned stable `viewUrl` in the product. Readers can interact with the published charts and add position annotations. Make revisions in the original project and republish to the same workspace. See the [shared delivery routes](../executive-charts/references/mcp-delivery.md#export-and-publication).
 
 When readers need filter controls, use `filtered-report` and the shared [filter and selection defaults](../executive-charts/references/best.md#操作与更新). Authored Markdown does not recalculate with reader filters: identify the scope of numeric claims and avoid implying they describe every filtered state.
 
@@ -61,7 +61,7 @@ The renderer numbers notes in a final 注释 section with links back to the text
 
 Preserve accepted Markdown, captions, notes, sources and stable component IDs outside the requested change. For refreshed data, recompute affected statements and figures together. If a report intentionally describes a fixed snapshot, retain and identify that snapshot.
 
-Use `dashboard_annotations` to find the referenced component and comment context. Check a questioned number against the source before changing it. Historical versions and export routes follow the shared delivery workflow.
+Use `dashboard_annotations` for comments in the original project. Open the published preview to read comments saved in its workspace. Check a questioned number against the source before changing it. Historical versions and export routes follow the shared delivery workflow.
 
 ## Statistical figures
 

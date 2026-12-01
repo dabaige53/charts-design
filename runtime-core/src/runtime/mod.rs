@@ -22,7 +22,6 @@ pub mod operations;
 pub mod publication;
 pub mod publication_collector;
 pub mod publication_server;
-pub mod query;
 pub mod serialization;
 pub mod server;
 pub mod service;

@@ -8,6 +8,30 @@ import type { Config, Document } from "./types";
 
 afterEach(cleanup);
 
+// @wu-test type=boundary | scope=DashboardApp 发布权限 | protects=远程仅编辑者看到无法使用的发布和采集入口或本机缺省隐藏入口
+it("shows publication controls unless the document explicitly disables them", () => {
+  const initial: Document = {
+    id: "paper", revision: 1, publicationAvailable: false,
+    manifest: {
+      title: "报告", viewMode: "report", report: { markdown: "# 报告" },
+      components: {}, datasets: {}, filters: [], layout: {}, metrics: {},
+    },
+    snapshot: { datasets: {} },
+  };
+  const call = mock(async () => ({}));
+  const page = (document: Document) => <TooltipProvider><DashboardApp key={String(document.publicationAvailable)}
+    initial={document} call={call} browserAnnotationUrl="https://example.com/preview" /></TooltipProvider>;
+  const view = render(page(initial));
+  expect(screen.getByRole("button", { name: "预览" })).toBeTruthy();
+  for (const name of ["发布", "采集配置", "工作区目录"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  for (const available of [undefined, true]) {
+    view.rerender(page({ ...initial, publicationAvailable: available }));
+    for (const name of ["发布", "采集配置", "工作区目录"])
+      expect(screen.getByRole("button", { name })).toBeTruthy();
+  }
+});
+
 // @wu-test type=behavior | scope=看板组件筛选空态 | protects=清空必选筛选或条件无匹配时继续显示旧值
 it("renders a hyphen in the affected card for missing and unmatched filters", () => {
   const doc: Document = {

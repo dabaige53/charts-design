@@ -22,7 +22,7 @@ impl Gateway for FailedGateway {
 #[test]
 fn chunked_failure_keeps_tool_error_and_complete_resource() {
     let directory = tempfile::tempdir().unwrap();
-    let service = Arc::new(Service::new(directory.path(), None, None).unwrap());
+    let service = Arc::new(Service::new(directory.path(), None).unwrap());
     let failure = json!({
         "ok":false,
         "error":{"code":"DOCTOR_FAILED","message":"Draft checks failed"},

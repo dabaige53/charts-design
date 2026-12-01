@@ -1,13 +1,14 @@
 import {test, expect} from 'bun:test';
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {mkdtempSync, mkdirSync, renameSync, writeFileSync, rmSync} from 'node:fs';
+import {chmodSync, mkdtempSync, mkdirSync, renameSync, writeFileSync, rmSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import nativeRuntime from '../../bin/native-runtime.js';
 
-const binary = process.env.CHARTS_CORE_BIN;
+const binary = process.env.CHARTS_CORE_BIN || nativeRuntime.nativeRuntime().binary;
 function put(file, data) {writeFileSync(file, JSON.stringify(data));}
 async function freePort() {
   const server = createServer();
@@ -42,7 +43,7 @@ async function start(folder, name, env) {
   } catch(error) {await stop(); throw error;}
 }
 
-// @wu-test type=integration | scope=工作区发布、目录与独立采集 | protects=草稿外改动未经验证上线、读者越权、跨工作区互相覆盖、刷新时间失真或原项目离线后无法按设置采集
+// @wu-test type=integration | scope=工作区发布、目录与独立采集 | protects=草稿外改动未经验证上线、读者越权、跨工作区互相覆盖、批注越权或重复、刷新时间失真、原项目离线后无法执行已发布的辅助脚本或工作区查询给出错误地址和预览链接
 test('publish, replace and collect through two independent publication services',async()=>{
   const folder=mkdtempSync(path.join(tmpdir(),'charts-publication-'));
   const project=path.join(folder,'author'), runtime=path.join(folder,'author-runtime');
@@ -73,9 +74,12 @@ test('publish, replace and collect through two independent publication services'
     const sourceFiles=path.join(project,'publication','sales');
     mkdirSync(sourceFiles,{recursive:true});
     const script=path.join(sourceFiles,'collect.sh');
-    const collectScript="printf '%s' '{\"sales\":[{\"amount\":23}]}' > /output/datasets.json\n";
+    const helper=path.join(sourceFiles,'helper.sh');
+    const collectScript="./helper.sh\n";
+    writeFileSync(helper, `#!/bin/sh\nprintf '%s' '{"sales":[{"amount":23}]}' > /output/datasets.json\n`);
+    chmodSync(helper,0o755);
     writeFileSync(script,collectScript);
-    put(path.join(sourceFiles,'publication.json'),{product:'Analytics',files:['collect.sh'],collector:{entry:'collect.sh',interpreter:'sh'}});
+    put(path.join(sourceFiles,'publication.json'),{product:'Analytics',files:['collect.sh','helper.sh'],collector:{entry:'collect.sh',interpreter:'sh'}});
     const draft={dashboardId:'sales',expectedRevision:saved.revision};
     expect(call('workspace_collection_status',{dashboardId:'sales'})).toMatchObject({state:'draft',collector:{entry:'collect.sh'}});
     const preview=call('workspace_preview',draft);
@@ -85,13 +89,29 @@ test('publish, replace and collect through two independent publication services'
     expect(call('workspace_collection_status',{dashboardId:'sales'})).toMatchObject({state:'published',dashboardId:east.dashboardId,targetWorkspace:'east',intervalSeconds:0,nextRunAt:null});
     expect((await read(east)).snapshot.datasets).toEqual(preview.document.snapshot.datasets);
     expect((await fetch(east.viewUrl)).status).toBe(200);
-    for (const asset of ['app.js','app.css','static-worker.js']) {
+    for (const asset of ['preview.js','app.css']) {
       expect((await fetch(east.viewUrl+asset,{method:'GET'})).status).toBe(200);
     }
+    const publishedPage=await read(east);
+    const notesUrl=new URL(publishedPage.annotationAccess.endpoint,east.viewUrl);
+    const note={id:'note-sales',componentId:'table',text:'请核对销售额',createdAt:'2026-11-30T10:00:00Z',
+      anchor:{scope:'component',kind:'element',quote:'Sales',rect:{x:0,y:0,width:1,height:1}}};
+    const append={method:'POST',headers:{Origin:first.url,'Content-Type':'application/json'},body:JSON.stringify({append:note})};
+    expect((await fetch(notesUrl,{...append,headers:{Origin:'https://elsewhere.example'}})).status).toBe(403);
+    expect((await fetch(notesUrl,append)).status).toBe(200);
+    expect((await fetch(notesUrl,append)).status).toBe(200);
+    expect((await (await fetch(notesUrl)).json()).annotations).toHaveLength(1);
+    expect((await fetch(east.viewUrl+'collection',{method:'POST'})).ok).toBe(false);
     expect(call('workspace_inspect',{targetWorkspace:'east',dashboardId:east.dashboardId}).logs).toEqual([]);
     const catalog=call('workspace_catalog',{});
     expect(catalog.dashboards.map(d=>d.targetWorkspace).sort()).toEqual(['east','west']);
     expect(catalog.unavailable).toEqual([]);
+    expect(call('workspace_targets',{})).toEqual({defaultWorkspace:'east',
+      workspaces:[{name:'east',url:first.url},{name:'west',url:second.url}]});
+    expect(catalog.dashboards).toEqual(expect.arrayContaining([
+      expect.objectContaining({dashboardId:east.dashboardId,targetWorkspace:'east',viewUrl:east.viewUrl,
+        projectId:expect.any(String),projectName:'author'}),
+    ]));
     const before=await read(east);
     writeFileSync(script,collectScript+'# edited draft\n');
     expect(refused('workspace_publish',{...draft,previewToken:preview.previewToken})).toBe(true);
@@ -130,7 +150,7 @@ test('publish, replace and collect through two independent publication services'
     expect(refused('workspace_collect',{targetWorkspace:'east',dashboardId:east.dashboardId})).toBe(true);
     expect(await read(invalidData)).toEqual(beforeInvalid);
     writeFileSync(script,collectScript);
-    put(path.join(sourceFiles,'publication.json'),{product:'Analytics',files:['collect.sh'],
+    put(path.join(sourceFiles,'publication.json'),{product:'Analytics',files:['collect.sh','helper.sh'],
       collector:{entry:'collect.sh',interpreter:'sh',intervalSeconds:3600}});
     const scheduled=publish(call('workspace_preview',draft).previewToken,'west');
     const target={targetWorkspace:'west',dashboardId:west.dashboardId};

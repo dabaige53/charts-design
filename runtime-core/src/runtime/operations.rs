@@ -135,6 +135,7 @@ pub fn cleanup_server() -> Result<()> {
             .map_err(Error::from)
     })
 }
+#[cfg(any(feature = "postgres-storage", test))]
 pub fn adapt_migration(source: &str, role: &str) -> Result<String> {
     let valid = role.len() <= 63
         && !role.is_empty()
@@ -161,6 +162,7 @@ pub fn adapt_migration(source: &str, role: &str) -> Result<String> {
         .replace_all(&removed, role)
         .into_owned())
 }
+#[cfg(feature = "postgres-storage")]
 pub fn migrate_neon() -> Result<Value> {
     let role = std::env::var("CHARTS_NEON_RUNTIME_ROLE")
         .map_err(|_| Error::new("INVALID_CONFIG", "Set CHARTS_NEON_RUNTIME_ROLE"))?;
@@ -499,7 +501,17 @@ pub fn run(args: &[String]) -> Option<Result<()>> {
                     "migrate-neon takes configuration from environment",
                     "INVALID_ARGUMENT",
                 )?;
-                migrate_neon()?
+                #[cfg(feature = "postgres-storage")]
+                {
+                    migrate_neon()?
+                }
+                #[cfg(not(feature = "postgres-storage"))]
+                {
+                    return Err(Error::new(
+                        "INVALID_CONFIG",
+                        "This build does not include PostgreSQL storage support",
+                    ));
+                }
             }
             _ => {
                 let mut project = None;

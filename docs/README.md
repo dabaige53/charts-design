@@ -5,7 +5,7 @@
 ## 产品与设计
 
 - [产品上下文](agent/PRODUCT.md)：使用者、目标、能力边界与强约束。
-- [交付术语](agent/GLOSSARY.md)：本机、在线和独立分享的访问方式。
+- [交付术语](agent/GLOSSARY.md)：原项目、发布工作区、固定预览链接与批注。
 - [设计规范](reference/DESIGN.md)：视觉、交互、可访问性、组件复用与外部报告保真。
 - [图表参考](design-system/project/chart-ui.md)、[React 组件](design-system/project/react-ui.md)：设计资产与生产组件映射。
 
@@ -28,14 +28,14 @@
 | [动态编码](implementation/dynamic-encoding.md) | 系列、散点、比例、比较与下钻 |
 | [渲染入口](implementation/echarts-options.md) | 预设、ECharts、HTML/JavaScript 和隔离 |
 | [统计图](implementation/statistical-charts.md) | 原始观测、统计声明、SVG/PNG 与数值限制 |
-| [位置批注](implementation/annotation-composer.md) | 锚点、独立权限、冲突、保存与分享反馈 |
+| [位置批注](implementation/annotation-composer.md) | 锚点、批注权限、冲突、保存与项目归属 |
 
 ## 运行与交付
 
-- [发布工作区](operations/publication-workspace.md)：从原项目发布当前看板，独立采集数据并浏览跨工作区目录。
-
+- [工作区运维 Skill](../skills/workspace-operations/SKILL.md)：查询目标地址、已发布项目和固定预览链接。
+- [发布工作区](operations/publication-workspace.md)：配置本机或云端目标、发布当前看板、查看固定链接与配置可选采集。
 - [本地安装与更新](operations/local-mcp-update.md)：原生程序、共享 UI、连接与构建标识。
 - [大响应与诊断](operations/mcp-transport-diagnostics.md)：完整资源、分块、过期响应与日志。
 - [静态部署包](operations/static-deployment.md)：完整资源、Parquet、JSON 分片、离线与权限边界。
-- [自托管服务](operations/self-hosted-server.md)：远程 MCP、签名链接、分享服务和物理清理。
+- [部署工作区预览服务](operations/self-hosted-server.md)：原生、容器与反向代理配置。
 - [开发检查与 CI](operations/testing.md)：环境、定向验证、构建与发布流程。

@@ -43,7 +43,7 @@ const queue = createToolQueue();
 // Editors immediately consume the updated document; Agent calls default to receipts.
 const documentWrites = new Set([
   "dashboard_create", "dashboard_patch", "dashboard_restore",
-  "dataset_import", "dataset_attach", "query_execute",
+  "dataset_import",
   "dashboard_migrate", "dashboard_migration_rollback",
 ]);
 const send = (name: string, args: Config) =>
@@ -308,8 +308,6 @@ function Root() {
       annotationHeaders={annotationHeaders}
       browserAnnotationUrl={doc.browserLinks?.viewUrl || boot.browserLinks?.viewUrl}
       annotationsInitiallyOpen={boot.annotationsOpen === true}
-      publicationApiBase={boot.publicationApiBase}
-      browserWorkspaceUrl={doc.browserLinks?.editUrl || boot.browserLinks?.editUrl}
       onOpenBrowser={openBrowser}
     />
     </>

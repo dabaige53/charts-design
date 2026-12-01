@@ -23,12 +23,12 @@
 
 ## 数据版本与查询
 
-- 配置别名和 schema 由项目提供。SQLite 挂接使用只读连接。SQL 使用类型化参数、明确列名；日期和布尔值需要时显式声明类型。结果超限时按业务范围聚合。
-- `query_execute(mode: "snapshot")` 固定结果；`mode: "live"` 在读取时执行查询，需要上游在线。相关实时组件在一次 `dashboard_view` 内读取。固定版本交付使用独立快照。
+- SQLite 表挂接使用已配置的只读来源别名。日期和布尔值需要时显式声明字段类型。
+- 发布前确认原项目的固定数据版本。发布后如需定期更新，在原项目维护可选采集脚本，由目标工作区运行。
 - 配置编辑沿用不可变数据引用。数据集自身的 `version` 与看板的 `dataVersion` 分开；预览传回执中的 `expectedRevision`、`dataVersion`。恢复历史配置时使用该版引用。
 - `dashboard_view.tableStates` 按组件设置页码、页长、排序、关键词；`granularities` 设置粒度。完整表格导出传 `componentId`、筛选及列、排序、搜索条件。统计组件最多 5,000 条原始观测。
 - 本地项目的 `data.sqlite3` 保存快照数据，`dashboards.sqlite3` 保存配置与版本引用。显式 `dataMode: "snapshot"` 受大小限制；`LOCAL_DATA_REQUIRED` 时用本地引用或导出 CSV。离线组件快照保留当前结果页。
 
 ## 性能排查
 
-固定数据版本、筛选、入口和缓存状态；分别记录首屏、首次筛选及重复筛选耗时。区分预计算、浏览器查询和 live SQL。文件快照按 `staticFiles[datasetId]` 统计实际请求的 Parquet 文件，`staticOptions` 单独计数；同源图表复用数据引用。
+固定数据版本、筛选、入口和缓存状态。分别记录首屏、首次筛选及重复筛选耗时，区分预计算与浏览器查询。文件快照按 `staticFiles[datasetId]` 统计实际请求的 Parquet 文件，`staticOptions` 单独计数；同源图表复用数据引用。

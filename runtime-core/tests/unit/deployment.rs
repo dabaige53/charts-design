@@ -201,7 +201,6 @@ fn json_static_site_is_self_contained_and_removes_author_capabilities() {
     let directory = tempfile::tempdir().unwrap();
     let service = super::super::service::Service::new(
         &directory.path().join("runtime"),
-        None,
         Some(&directory.path().join("project")),
     )
     .unwrap();

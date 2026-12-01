@@ -63,7 +63,7 @@ export function mergeView(document: Document, patch: Config, currentIds?: Readon
   };
 }
 
-export function useDashboardRuntime(initial: Document, call: ToolCall) {
+export function useDashboardRuntime(initial: Document, call: ToolCall, usePreparedView = false) {
   const [document, setDocument] = useState(initial),
     [view, setView] = useState<View>({
       filters: initial.manifest.filters,
@@ -212,14 +212,21 @@ export function useDashboardRuntime(initial: Document, call: ToolCall) {
   );
   const accept = useCallback(
     (doc: Document, preserveView = false) => {
+      if (doc.id === current.current.id && doc.publicationAvailable === undefined &&
+          current.current.publicationAvailable !== undefined) {
+        doc = { ...doc, publicationAvailable: current.current.publicationAvailable };
+      }
       generation.current++;
       queued.current.clear();
       pending.current.clear();
       versions.current.clear();
       loaded.current.clear();
-      if (!preserveView && doc.storageFormat === "cos-v1") {
-        for (const id of [...Object.keys(doc.computed?.components || {}), ...Object.keys(doc.computed?.grouped || {})])
-          loaded.current.add(id);
+      if (!preserveView && (usePreparedView || doc.storageFormat === "cos-v1")) {
+        for (const id of [
+          ...Object.keys(doc.computed?.components || {}),
+          ...Object.keys(doc.computed?.grouped || {}),
+          ...(usePreparedView ? Object.keys(doc.computed?.filterUnavailable || {}) : []),
+        ]) loaded.current.add(id);
       }
       setLoading([]);
       setError("");
@@ -272,7 +279,7 @@ export function useDashboardRuntime(initial: Document, call: ToolCall) {
       );
       void request([...active.current]);
     },
-    [request],
+    [request, usePreparedView],
   );
   useEffect(() => {
     live.current = true;
@@ -362,6 +369,29 @@ export function useDashboardRuntime(initial: Document, call: ToolCall) {
       ],
       tables: {},
     }, targets);
+  };
+  const selectPoint = (id: string, point: Config) => {
+    const doc = current.current;
+    const c = doc.manifest.components[id],
+      binding = c.binding;
+    if (!binding?.categoryField || !binding.datasetId) return;
+    const raw =
+      c.config?.code === "r02" ? (point.value?.[3] ?? point.name) : point.name;
+    if (raw == null) return;
+    const type = doc.manifest.datasets[binding.datasetId]?.fields[binding.categoryField]?.type;
+    const value = type === "number" ? Number(raw) : type === "boolean" ? String(raw) === "true" : raw;
+    if (type === "number" && !Number.isFinite(value)) return;
+    const old = reader.current.filters.find((f) => f.id === "runtime-linkage");
+    const consumers = linkageConsumers(doc, id, binding.categoryField);
+    if (!consumers.length) return;
+    link({
+      id: "runtime-linkage",
+      label: c.title,
+      field: binding.categoryField,
+      op: "in",
+      values: reader.current.linkageSource === id && old?.values[0] === value ? [] : [value],
+      componentIds: consumers,
+    }, id);
   };
   const reload = async () => {
     const doc = current.current;
@@ -457,22 +487,6 @@ export function useDashboardRuntime(initial: Document, call: ToolCall) {
       setSaving(false);
     }
   };
-  const restore = async (revision: number) => {
-    setSaving(true);
-    setError("");
-    try {
-      const result = await call("dashboard_restore", {
-        dashboardId: current.current.id,
-        expectedRevision: current.current.revision,
-        revision,
-      });
-      accept(result.document);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setSaving(false);
-    }
-  };
   const setAnnotations = useCallback((annotations: Config[]) => {
     current.current = {
       ...current.current,
@@ -499,9 +513,9 @@ export function useDashboardRuntime(initial: Document, call: ToolCall) {
     setGrain,
     clear,
     link,
+    selectPoint,
     reload,
     save,
-    restore,
     accept,
     setError,
     setAnnotations,

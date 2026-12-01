@@ -11,18 +11,20 @@ const commonDir = execFileSync('git', ['rev-parse', '--path-format=absolute', '-
 }).trim();
 const primaryRoot = path.dirname(commonDir);
 const hostSkills = path.join(primaryRoot, '.agents', 'skills');
-const source = fs.existsSync(hostSkills) ? hostSkills : path.join(root, 'skills');
+const repoSkills = path.join(root, 'skills');
 const destination = path.join(root, '.agents', 'skills');
-
-if (source !== hostSkills) console.log('首次检出：从仓库 skills/ 建立项目技能入口。');
+const sources = new Map();
+for (const directory of [repoSkills, hostSkills].filter(file => fs.existsSync(file))) {
+  for (const entry of fs.readdirSync(directory, {withFileTypes: true})) {
+    if (entry.name.startsWith('.') || (!entry.isDirectory() && !entry.isSymbolicLink())) continue;
+    sources.set(entry.name, path.join(directory, entry.name));
+  }
+}
 
 const links = [];
-for (const entry of fs.readdirSync(source, {withFileTypes: true})) {
-  if (entry.name.startsWith('.')) continue;
-  const original = path.join(source, entry.name);
-  if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+for (const [name, original] of sources) {
   if (!fs.existsSync(path.join(original, 'SKILL.md'))) {
-    console.warn(`未同步 ${entry.name}：缺少 SKILL.md 或链接已失效`);
+    console.warn(`未同步 ${name}：缺少 SKILL.md 或链接已失效`);
     continue;
   }
   const resolved = fs.realpathSync(original);
@@ -34,15 +36,15 @@ for (const entry of fs.readdirSync(source, {withFileTypes: true})) {
   if (!fs.existsSync(path.join(target, 'SKILL.md'))) {
     throw new Error(`当前 worktree 缺少技能源文件：${target}`);
   }
-  const link = path.join(destination, entry.name);
+  const link = path.join(destination, name);
   if (fs.existsSync(link) || fs.lstatSync(link, {throwIfNoEntry: false})) {
     if (fs.realpathSync(link) !== fs.realpathSync(target)) {
       throw new Error(`已有技能入口指向其他位置，请先检查：${link}`);
     }
-    console.log(`已保留 ${entry.name}`);
+    console.log(`已保留 ${name}`);
     continue;
   }
-  links.push({name: entry.name, link, target});
+  links.push({name, link, target});
 }
 
 fs.mkdirSync(destination, {recursive: true});

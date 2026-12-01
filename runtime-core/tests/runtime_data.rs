@@ -1,6 +1,5 @@
 use charts_design_core::runtime::{
     data::LocalData,
-    query::QueryRunner,
     statistics,
     view::{formatted, LocalView},
 };
@@ -317,178 +316,7 @@ fn csv_is_complete_safe_and_cannot_overwrite_database() {
     assert_eq!(d.all_rows(&r).unwrap().len(), 2);
 }
 
-// @wu-test type=integration | scope=native SQLite source | protects=source SQL remains bounded read-only and uses declared scalar types
-#[test]
-fn sqlite_sources_reject_side_effects_and_multiple_statements() {
-    let temp = tempfile::tempdir().unwrap();
-    let file = temp.path().join("source.sqlite3");
-    let db = rusqlite::Connection::open(&file).unwrap();
-    db.execute_batch(
-        "CREATE TABLE sample(n INTEGER,flag BOOLEAN);INSERT INTO sample VALUES(1,1),(2,0)",
-    )
-    .unwrap();
-    drop(db);
-    let cfg = temp.path().join("sources.json");
-    fs::write(
-        &cfg,
-        serde_json::to_vec(&json!({"source":{"engine":"sqlite","path":file}})).unwrap(),
-    )
-    .unwrap();
-    let q = QueryRunner::new(Some(&cfg)).unwrap();
-    let fields = json!({"n":{"type":"number"},"flag":{"type":"boolean"}});
-    let r = q
-        .execute(
-            "source",
-            "SELECT n,flag FROM sample WHERE n>=:minimum",
-            Some(&json!({"minimum":1})),
-            5.0,
-            Some(&fields),
-            Some("sqlite"),
-        )
-        .unwrap();
-    assert_eq!(r.rows[0], json!({"n":1,"flag":true}));
-    for sql in [
-        "DELETE FROM sample RETURNING n",
-        "SELECT load_extension('no')",
-        "SELECT 1;SELECT 2",
-        "ATTACH ':memory:' AS other",
-        "SELECT n,n FROM sample",
-    ] {
-        assert!(
-            q.execute("source", sql, None, 5.0, None, None).is_err(),
-            "{sql}"
-        );
-    }
-    assert!(q
-        .execute("missing", "SELECT 1", None, 5.0, None, None)
-        .is_err());
-    assert_eq!(
-        q.execute(
-            "source",
-            "SELECT COUNT(*) AS n FROM sample",
-            None,
-            5.0,
-            None,
-            None
-        )
-        .unwrap()
-        .rows[0]["n"],
-        2
-    );
-}
 
-// @wu-test type=integration | scope=native DuckDB source | protects=single SELECT boundaries, bounded results and supported scalar types
-#[test]
-fn duckdb_native_parser_enforces_one_readonly_select() {
-    let temp = tempfile::tempdir().unwrap();
-    let file = temp.path().join("source.duckdb");
-    let db = duckdb::Connection::open(&file).unwrap();
-    db.execute_batch("CREATE TABLE sample(n INTEGER);INSERT INTO sample VALUES(1),(2)")
-        .unwrap();
-    drop(db);
-    let cfg = temp.path().join("sources.json");
-    fs::write(
-        &cfg,
-        serde_json::to_vec(&json!({"source":{"engine":"duckdb","path":file}})).unwrap(),
-    )
-    .unwrap();
-    let q = QueryRunner::new(Some(&cfg)).unwrap();
-    let result = q
-        .execute(
-            "source",
-            "SELECT n FROM sample WHERE n >= $minimum",
-            Some(&json!({"minimum":2})),
-            5.0,
-            None,
-            None,
-        )
-        .unwrap();
-    assert_eq!(result.rows, json!([{"n":2}]).as_array().unwrap().clone());
-    for sql in [
-        "-- query\n/* outer /* nested */ end */ SELECT n FROM sample",
-        "WITH selected AS (SELECT n FROM sample) SELECT n FROM selected",
-        "(SELECT n FROM sample)",
-        "VALUES (1), (2)",
-        "FROM sample SELECT n",
-        "TABLE sample",
-    ] {
-        assert_eq!(
-            q.execute("source", sql, None, 5.0, None, None)
-                .unwrap_or_else(|error| panic!("{sql}: {error:?}"))
-                .rows
-                .len(),
-            2,
-            "{sql}"
-        );
-    }
-    for sql in [
-        "SELECT 1;DELETE FROM sample",
-        "SELECT 1;SELECT 2",
-        "PRAGMA version",
-        "; -- command\r\n /* outer /* nested */ end */ pRaGmA version;",
-        "CALL pragma_version()",
-        "SET threads = 2",
-        "EXPLAIN SELECT n FROM sample",
-        "COPY sample TO '/tmp/charts-should-not-exist.csv'",
-        "SELECT * FROM read_csv('/etc/passwd')",
-    ] {
-        assert!(
-            q.execute("source", sql, None, 5.0, None, None).is_err(),
-            "{sql}"
-        );
-    }
-    // This result cannot be materialized within the query budget. Fetching the
-    // first 10001 rows must reach the explicit result limit instead of timing
-    // out or allocating memory for the full source relation.
-    let oversized = q
-        .execute(
-            "source",
-            "SELECT i FROM range(1000000000) AS numbers(i)",
-            None,
-            2.0,
-            None,
-            None,
-        )
-        .err()
-        .expect("Oversized source queries must be rejected");
-    assert_eq!(oversized.code, "INVALID_ARGUMENT");
-    assert!(oversized.message.contains("10000"));
-    let scalars = q.execute(
-        "source",
-        "SELECT '550e8400-e29b-41d4-a716-446655440000'::UUID AS id, 'active'::ENUM('active','closed') AS state, 7::UHUGEINT AS unsigned, TIMESTAMPTZ '2026-11-28 12:34:56+08' AS moment",
-        None, 5.0, None, None,
-    ).unwrap();
-    assert_eq!(
-        scalars.rows[0],
-        json!({
-            "id":"550e8400-e29b-41d4-a716-446655440000",
-            "state":"active","unsigned":7,"moment":"2026-11-28T04:34:56+00:00"
-        })
-    );
-    assert!(q
-        .execute(
-            "source",
-            "SELECT TIMESTAMP_S 'infinity' AS moment",
-            None,
-            5.0,
-            None,
-            None
-        )
-        .is_err());
-    assert_eq!(
-        q.execute(
-            "source",
-            "SELECT COUNT(*) AS n FROM sample",
-            None,
-            5.0,
-            None,
-            None
-        )
-        .unwrap()
-        .rows[0]["n"],
-        2
-    );
-}
 
 // @wu-test type=unit | scope=native statistical mathematics | protects=equal-width counts, linear quartiles and stable large-offset OLS remain unchanged
 #[test]
@@ -546,7 +374,7 @@ fn simple_document(data: &LocalData) -> Value {
 fn local_view_resolves_kpi_without_shipping_source_rows() {
     let data = LocalData::new(None).unwrap();
     let doc = simple_document(&data);
-    let view = LocalView::new(data, None);
+    let view = LocalView::new(data);
     let first = view.prepare(&doc, None, None, None).unwrap();
     assert_eq!(first["computed"]["components"]["kpi"]["value"], "30 元");
     assert!(first["snapshot"]["datasets"]

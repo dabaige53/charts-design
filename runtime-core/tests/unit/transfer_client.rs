@@ -85,7 +85,6 @@ impl Drop for Host {
 fn source(directory: &Path) -> (Service, Value, Value) {
     let service = Service::new(
         &directory.join("runtime"),
-        None,
         Some(&directory.join("project")),
     )
     .unwrap();

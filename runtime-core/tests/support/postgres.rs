@@ -100,7 +100,6 @@ impl Database {
     pub fn service(&self, project: &str, cache: &str) -> Service {
         Service::new(
             &self.path(cache),
-            None,
             Some(&self.path("workspaces").join(project)),
         )
         .unwrap()

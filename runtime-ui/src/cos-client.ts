@@ -38,7 +38,7 @@ export function createVersionReader(doc: Document, workerUrl: string, headers: R
         binary += String.fromCharCode(...bytes.subarray(offset, offset + 16384));
       return { export: { filename: (componentId || "data") + ".csv", mimeType: "text/csv", content: btoa(binary) } };
     }
-    throw Error("历史版本为只读内容，不支持此操作");
+    throw Error("当前预览不支持此操作");
   };
   return { call, destroy: () => worker?.destroy() };
 }

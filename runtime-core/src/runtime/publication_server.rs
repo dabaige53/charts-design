@@ -101,7 +101,7 @@ fn private_root(path: &Path, uid: u32, marker: &str) -> Result<PathBuf> {
 }
 impl Workspace {
     fn open(settings: Settings) -> Result<Self> {
-        super::local_shares::validate_service_url(&settings.public_url)?;
+        publication::validate_workspace_url(&settings.public_url)?;
         require(
             !cloud::cloud_enabled()?,
             "发布服务使用独立本机存储",
@@ -176,7 +176,7 @@ impl Workspace {
         };
         value.db()?.execute_batch("CREATE TABLE IF NOT EXISTS current_boards(
           id TEXT PRIMARY KEY,access_key TEXT NOT NULL,generation TEXT NOT NULL, product TEXT NOT NULL,title TEXT NOT NULL,
-          preview TEXT NOT NULL,updated TEXT NOT NULL,bundle BLOB NOT NULL,page BLOB NOT NULL, due INTEGER); CREATE TABLE IF NOT EXISTS refresh_schedules(board TEXT PRIMARY KEY, seconds INTEGER NOT NULL)")?;
+          preview TEXT NOT NULL,updated TEXT NOT NULL,bundle BLOB NOT NULL,page BLOB NOT NULL, due INTEGER); CREATE TABLE IF NOT EXISTS board_projects(board TEXT PRIMARY KEY,origin TEXT NOT NULL,name TEXT); CREATE TABLE IF NOT EXISTS board_notes(board TEXT NOT NULL,id TEXT NOT NULL,note TEXT NOT NULL,PRIMARY KEY(board,id)); CREATE TABLE IF NOT EXISTS refresh_schedules(board TEXT PRIMARY KEY, seconds INTEGER NOT NULL)")?;
         value.logs()?.execute_batch("CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY,board TEXT NOT NULL,started TEXT NOT NULL,
           duration_ms INTEGER NOT NULL,status TEXT NOT NULL,error TEXT);CREATE INDEX IF NOT EXISTS runs_board ON runs(board,id)")?;
         let logs = value.logs()?;
@@ -227,14 +227,21 @@ impl Workspace {
     }
     fn list(&self, manager: bool) -> Result<Value> {
         let db = self.db()?;
-        let mut stmt=db.prepare("SELECT id,access_key,product,title,preview,updated FROM current_boards ORDER BY product,title,id")?;
+        let mut stmt = db.prepare(
+            "SELECT b.id,b.access_key,b.product,b.title,b.preview,
+                json_extract(CAST(b.page AS TEXT),'$.snapshot.updatedAt'),
+                COALESCE(p.origin,json_extract(CAST(b.bundle AS TEXT),'$.origin')),p.name
+             FROM current_boards AS b LEFT JOIN board_projects AS p ON p.board=b.id
+             ORDER BY b.product,b.title,b.id",
+        )?;
         let mut rows = stmt.query([])?;
         let mut dashboards = Vec::new();
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let preview: Value = serde_json::from_str(&row.get::<_, String>(4)?)?;
             dashboards.push(json!({"dashboardId":id,"viewUrl":self.view_url(&id,&row.get::<_,String>(1)?),
-                "product":row.get::<_,String>(2)?,"title":row.get::<_,String>(3)?,"preview":preview,"updatedAt":row.get::<_,String>(5)?,"canManage":manager}));
+                "product":row.get::<_,String>(2)?,"title":row.get::<_,String>(3)?,"preview":preview,"updatedAt":row.get::<_,Option<String>>(5)?,"canManage":manager,
+                "projectId":row.get::<_,Option<String>>(6)?,"projectName":row.get::<_,Option<String>>(7)?}));
         }
         Ok(json!({"dashboards":dashboards}))
     }
@@ -257,6 +264,14 @@ impl Workspace {
             "产品名称无效",
             "INVALID_ARGUMENT",
         )?;
+        require(
+            bundle
+                .executable_files
+                .iter()
+                .all(|name| bundle.files.contains_key(name)),
+            "可执行文件必须位于发布文件清单中",
+            "INVALID_ARGUMENT",
+        )?;
         if let Some(spec) = &bundle.collector {
             collector::validate(
                 &bundle.files,
@@ -276,14 +291,20 @@ impl Workspace {
             "发布内容必须包含完整本地数据",
             "INVALID_DOCUMENT",
         )?;
-        assets::require_preview()?;
+        for resource in ["preview.js", "app.css"] {
+            require(
+                assets::dist().join(resource).is_file(),
+                "工作区预览资源未安装",
+                "UI_UNAVAILABLE",
+            )?;
+        }
         let candidate = tempfile::Builder::new()
             .prefix("validate-")
             .tempdir_in(&self.run_root)?;
-        let service = Service::new(candidate.path(), None, None)?;
+        let service = Service::new(candidate.path(), None)?;
         let compact = service.store.compact(doc)?;
         publication::check_dashboard(&service, &compact)?;
-        let page = publication::reader_document(&service, bundle, &compact)?;
+        let mut page = publication::reader_document(&service, bundle, &compact)?;
         let preview: Vec<_> = doc["manifest"]["components"]
             .as_object()
             .unwrap()
@@ -297,6 +318,9 @@ impl Workspace {
             "发布包超过 256 MiB",
             "PAYLOAD_TOO_LARGE",
         )?;
+        let generation = Uuid::new_v4().simple().to_string();
+        page["annotationAccess"] = json!({"endpoint":format!("annotations/{generation}"),"scope":id,
+            "canRead":true,"canAnnotate":true,"canManageAnnotations":false,"author":{"name":"访客","verified":false}});
         let page = serde_json::to_vec(&page)?;
         let mut db = self.db()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -323,8 +347,13 @@ impl Workspace {
         let key:String=tx.query_row("INSERT INTO current_boards(id,access_key,generation,product,title,preview,updated,bundle,page,due)
             VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET generation=excluded.generation,product=excluded.product,
             title=excluded.title,preview=excluded.preview,updated=excluded.updated,bundle=excluded.bundle,page=excluded.page,due=excluded.due
-            RETURNING access_key",params![id,Uuid::new_v4().simple().to_string(),Uuid::new_v4().to_string(),bundle.product,
+            RETURNING access_key",params![id,Uuid::new_v4().simple().to_string(),generation,bundle.product,
             string(&doc["manifest"],"title")?,serde_json::to_string(&preview)?,updated,packed,page,due],|r|r.get(0))?;
+        tx.execute(
+            "INSERT INTO board_projects(board,origin,name) VALUES(?,?,?)
+             ON CONFLICT(board) DO UPDATE SET origin=excluded.origin,name=excluded.name",
+            params![id, bundle.origin, bundle.project_name],
+        )?;
         tx.commit()?;
         Ok(json!({"ok":true,"dashboardId":id,"viewUrl":self.view_url(id,&key),"updatedAt":updated}))
     }
@@ -360,7 +389,7 @@ impl Workspace {
         };
         let mut db = self.db()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let has_collector: bool = tx.query_row("SELECT json_type(CAST(bundle AS TEXT),'$.collector')='object' FROM current_boards WHERE id=?", [id], |r| r.get(0)).optional()?.ok_or_else(not_found)?;
+        let has_collector: bool = tx.query_row("SELECT COALESCE(json_type(CAST(bundle AS TEXT),'$.collector')='object', 0) FROM current_boards WHERE id=?", [id], |r| r.get(0)).optional()?.ok_or_else(not_found)?;
         require(has_collector, "此看板未配置采集脚本", "NO_COLLECTOR")?;
         tx.execute("INSERT INTO refresh_schedules(board,seconds) VALUES(?,?) ON CONFLICT(board) DO UPDATE SET seconds=excluded.seconds", params![id,seconds as i64])?;
         tx.execute(
@@ -395,6 +424,89 @@ impl Workspace {
         Ok(
             json!({"collector":spec,"intervalSeconds":interval,"nextRunAt":due.and_then(|t| chrono::DateTime::from_timestamp(t,0)).map(|t| t.to_rfc3339()),
             "dataUpdatedAt":updated,"logs":self.history(id)?}),
+        )
+    }
+    fn annotations(&self, id: &str, generation: &str, body: Option<&[u8]>) -> Result<Value> {
+        let mut db = self.db()?;
+        let tx = db.transaction_with_behavior(if body.is_some() {
+            TransactionBehavior::Immediate
+        } else {
+            TransactionBehavior::Deferred
+        })?;
+        let current: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM current_boards WHERE id=? AND generation=?)",
+            params![id, generation],
+            |row| row.get(0),
+        )?;
+        require(
+            current,
+            "页面已更新，请重新打开后批注",
+            "PUBLICATION_CHANGED",
+        )?;
+        if let Some(body) = body {
+            let input: Value = serde_json::from_slice(body)?;
+            let source = &input["append"];
+            let mut note = json!({});
+            for field in ["id", "componentId", "anchor", "text", "createdAt", "view"] {
+                if let Some(value) = source.get(field) {
+                    note[field] = value.clone();
+                }
+            }
+            require(
+                note["anchor"].is_object(),
+                "批注缺少位置",
+                "INVALID_ARGUMENT",
+            )?;
+            super::model::validate_annotations(&json!([note]), None)?;
+            let author = input["authorName"].as_str().unwrap_or("").trim();
+            require(
+                author.chars().count() <= 80,
+                "署名最多 80 字",
+                "INVALID_ARGUMENT",
+            )?;
+            note["author"] =
+                json!({"name":if author.is_empty() {"访客"} else {author},"verified":false});
+            let note_id = string(&note, "id")?;
+            let existing: Option<String> = tx
+                .query_row(
+                    "SELECT note FROM board_notes WHERE board=? AND id=?",
+                    params![id, note_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(existing) = existing {
+                require(
+                    serde_json::from_str::<Value>(&existing)? == note,
+                    "批注已存在",
+                    "CONFLICT",
+                )?;
+            } else {
+                if let Some(component) = note["componentId"].as_str() {
+                    let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM current_boards,json_each(CAST(current_boards.page AS TEXT),'$.manifest.components') AS c WHERE current_boards.id=? AND c.key=?)",
+                        params![id,component], |r| r.get(0))?;
+                    require(exists, "组件已不存在", "INVALID_ARGUMENT")?;
+                }
+                let count: i64 = tx.query_row(
+                    "SELECT count(*) FROM board_notes WHERE board=?",
+                    [id],
+                    |r| r.get(0),
+                )?;
+                require(count < 100, "此看板的批注已满", "INVALID_ARGUMENT")?;
+                tx.execute(
+                    "INSERT INTO board_notes(board,id,note) VALUES(?,?,?)",
+                    params![id, note_id, serde_json::to_string(&note)?],
+                )?;
+            }
+            tx.commit()?;
+            return Ok(json!({"revision":1,"annotation":note,"independentSave":true}));
+        }
+        let mut stmt = tx.prepare("SELECT note FROM board_notes WHERE board=? ORDER BY rowid")?;
+        let mut notes = Vec::<Value>::new();
+        for row in stmt.query_map([id], |r| r.get::<_, String>(0))? {
+            notes.push(serde_json::from_str(&row?)?);
+        }
+        Ok(
+            json!({"revision":1,"annotations":notes,"independentSave":true,"canAnnotate":true,"canManageAnnotations":false}),
         )
     }
     fn inspect(&self, id: &str) -> Result<Value> {
@@ -443,6 +555,7 @@ impl Workspace {
             }
             let data = collector::collect(
                 &bundle.files,
+                &bundle.executable_files,
                 spec,
                 self.runner
                     .as_ref()
@@ -523,10 +636,10 @@ fn route(
     path: &str,
     role: Option<bool>,
     body: &[u8],
+    headers: &axum::http::HeaderMap,
 ) -> Result<Response> {
     let segments: Vec<_> = path.trim_matches('/').split('/').collect();
     if let ["view", id, key, rest @ ..] = segments.as_slice() {
-        require(method == Method::GET, "需要 GET", "INVALID_REQUEST")?;
         if rest.is_empty() && !path.ends_with('/') {
             return Err(not_found());
         }
@@ -540,11 +653,35 @@ fn route(
         if !valid {
             return Err(not_found());
         }
+        if let ["annotations", generation] = rest {
+            if method == Method::POST {
+                let origin = url::Url::parse(&ws.public_url)
+                    .map_err(|_| invalid("工作区地址无效"))?
+                    .origin()
+                    .ascii_serialization();
+                if headers.get(header::ORIGIN).and_then(|h| h.to_str().ok())
+                    != Some(origin.as_str())
+                {
+                    return Err(Error::new("FORBIDDEN", "批注需要同源访问").with_status(403));
+                }
+            }
+            require(
+                method == Method::GET || method == Method::POST,
+                "需要 GET 或 POST",
+                "INVALID_REQUEST",
+            )?;
+            return Ok(json_response(ws.annotations(
+                id,
+                generation,
+                (method == Method::POST).then_some(body),
+            )?));
+        }
+        require(method == Method::GET, "需要 GET", "INVALID_REQUEST")?;
         return match rest{
-            []=>Ok(bytes(format!("<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Charts Design</title>{}<link rel=\"stylesheet\" href=\"app.css\"><div id=\"root\"></div><script>window.__chartsBoot={{mode:'static',workspacePublication:true}}</script><script src=\"app.js\"></script></html>",assets::favicon_link()).into_bytes(),"text/html; charset=utf-8")),
+            []=>Ok(bytes(format!("<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Charts Design</title>{}<link rel=\"stylesheet\" href=\"app.css\"><div id=\"root\"></div><script src=\"preview.js\"></script></html>",assets::favicon_link()).into_bytes(),"text/html; charset=utf-8")),
             ["document.json"]=>Ok(bytes(db.query_row("SELECT page FROM current_boards WHERE id=? AND access_key=?",params![id,key],|r|r.get(0))?,"application/json")),
-            [name] if assets::UI_RESOURCES.contains(name) => published_asset(name),
-            ["fonts",name] => published_asset(&format!("fonts/{name}")),
+            ["preview.js"]=>Ok(bytes(fs::read(assets::dist().join("preview.js"))?,"application/javascript")),
+            ["app.css"]=>Ok(bytes(fs::read(assets::dist().join("app.css"))?,"text/css")),
             _=>Err(not_found()),
         };
     }
@@ -566,17 +703,6 @@ fn route(
     Ok(json_response(answer))
 }
 
-fn published_asset(name: &str) -> Result<Response> {
-    let build: Value = serde_json::from_slice(&fs::read(assets::dist().join("build.json"))?)?;
-    let (file, mime) = assets::web_asset(
-        build["webId"]
-            .as_str()
-            .or(build["id"].as_str())
-            .unwrap_or(""),
-        name,
-    )?;
-    Ok(bytes(fs::read(file)?, mime))
-}
 fn failure(e: Error) -> Response {
     (
         StatusCode::from_u16(e.status).unwrap_or(StatusCode::BAD_REQUEST),
@@ -587,6 +713,12 @@ fn failure(e: Error) -> Response {
 async fn handle(State(ws): State<Arc<Workspace>>, req: Request<Body>) -> Response {
     let path = req.uri().path().to_owned();
     let method = req.method().clone();
+    if path == "/health" && method == Method::GET {
+        return json_response(
+            json!({"ok":true,"role":"publication","release":{"commit":env::var("CHARTS_IMAGE_COMMIT").ok()}}),
+        );
+    }
+    let headers = req.headers().clone();
     let role = if path.starts_with("/api/") {
         match ws.role(
             req.headers()
@@ -600,17 +732,28 @@ async fn handle(State(ws): State<Arc<Workspace>>, req: Request<Body>) -> Respons
     } else {
         None
     };
-    let body = if method == Method::PUT && role == Some(true) {
-        match to_bytes(req.into_body(), publication::MAX_BODY).await {
+    let note =
+        method == Method::POST && path.starts_with("/view/") && path.contains("/annotations/");
+    let body = if note || method == Method::PUT && role == Some(true) {
+        let limit = if note {
+            32 * 1024
+        } else {
+            publication::MAX_BODY
+        };
+        match to_bytes(req.into_body(), limit).await {
             Ok(b) => b,
             Err(_) => {
-                return failure(Error::new("PAYLOAD_TOO_LARGE", "发布包超过限制").with_status(413))
+                return failure(
+                    Error::new("PAYLOAD_TOO_LARGE", "请求内容超过限制").with_status(413),
+                )
             }
         }
     } else {
         Default::default()
     };
-    match tokio::task::spawn_blocking(move || route(&ws, method, &path, role, &body)).await {
+    match tokio::task::spawn_blocking(move || route(&ws, method, &path, role, &body, &headers))
+        .await
+    {
         Ok(Ok(res)) => res,
         Ok(Err(e)) => failure(e),
         Err(_) => failure(Error::new("INTERNAL_ERROR", "工作区请求失败").with_status(500)),

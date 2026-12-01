@@ -1,7 +1,6 @@
 import { DataUpdate } from "./publication-refresh";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, mock } from "bun:test";
-import { VersionCenter } from "./version-center";
 import { WorkspaceCatalog, WorkspacePublish } from "./workspace-center";
 import type { Config, Document } from "./types";
 
@@ -36,25 +35,44 @@ it("shows the returned page before publishing its token to the selected workspac
   });
 });
 
-// @wu-test type=integration | scope=VersionCenter 工作区发布 | protects=切换草稿后旧预览返回并允许发布过期内容
+// @wu-test type=integration | scope=WorkspacePublish 发布链接 | protects=发布成功但链接缺失时误显示无效链接且没有错误提示
+it("reports a missing publication link after publishing", async () => {
+  const doc = {
+    id: "board", revision: 1,
+    manifest: { title: "Board", viewMode: "report", report: { markdown: "# 内容" }, components: {}, datasets: {}, filters: [], layout: {}, metrics: {} },
+    snapshot: { datasets: {} },
+  } as Document;
+  const call = mock(async (name: string) => {
+    if (name === "workspace_targets") return { workspaces: [{ name: "A" }], defaultWorkspace: "A" };
+    if (name === "workspace_preview") return { previewToken: "token", document: doc };
+    if (name === "workspace_publish") return {};
+    throw Error(`Unexpected tool ${name}`);
+  });
+  render(<WorkspacePublish document={doc} call={call} />);
+  await waitFor(() => expect((screen.getByLabelText("发布工作区") as HTMLSelectElement).value).toBe("A"));
+  fireEvent.click(screen.getByRole("button", { name: "预览当前内容" }));
+  await screen.findByText("内容");
+  fireEvent.keyDown(document, { key: "Escape" });
+  fireEvent.click(await screen.findByRole("button", { name: "确认发布" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("发布成功，但服务未返回有效的预览链接。");
+  expect(screen.queryByRole("link")).toBeNull();
+});
+
+// @wu-test type=integration | scope=WorkspacePublish 工作区发布 | protects=切换草稿后旧预览返回并允许发布过期内容
 it("discards a pending publication preview when the draft changes", async () => {
   let resolvePreview!: (result: Config) => void;
   const pending = new Promise<Config>((resolve) => { resolvePreview = resolve; });
   const call = mock(async (name: string) => {
-    if (name === "dashboard_version_status") return { draftRevision: 1, releases: [] };
-    if (name === "dashboard_history") return { history: [] };
     if (name === "workspace_targets") return { workspaces: [{ name: "团队" }], defaultWorkspace: "团队" };
     if (name === "workspace_preview") return pending;
     throw Error(`Unexpected tool ${name}`);
   });
   const doc = { id: "board", revision: 1, manifest: { title: "Board", components: {}, datasets: {} } } as Document;
-  const props = { open: true, onOpenChange: () => {}, call, onRestore: async () => {}, onSaved: async () => {} };
-  const view = render(<VersionCenter {...props} document={doc} />);
-  fireEvent.click(screen.getByRole("tab", { name: "发布到工作区" }));
+  const view = render(<WorkspacePublish key={doc.revision} document={doc} call={call} />);
   await waitFor(() => expect((screen.getByLabelText("发布工作区") as HTMLSelectElement).value).toBe("团队"));
   fireEvent.click(screen.getByRole("button", { name: "预览当前内容" }));
   expect(call).toHaveBeenCalledWith("workspace_preview", { dashboardId: "board", expectedRevision: 1 });
-  view.rerender(<VersionCenter {...props} document={{ ...doc, revision: 2 }} />);
+  view.rerender(<WorkspacePublish key={2} document={{ ...doc, revision: 2 }} call={call} />);
   await act(async () => { resolvePreview({ previewToken: "old", document: doc, product: "dashboard", files: [] }); });
   expect(screen.queryByRole("button", { name: "确认发布" })).toBeNull();
   expect(call.mock.calls.some(([name]) => name === "workspace_publish")).toBe(false);
@@ -69,8 +87,6 @@ it("embeds published pages with no management controls", async () => {
         { dashboardId: "manage", title: "管理页面", product: "dashboard", targetWorkspace: "B", viewUrl: "https://example.com/manage", updatedAt: "today", canManage: true, preview: [] },
       ], unavailable: ["C"],
     };
-    if (name === "workspace_inspect") return { files: { "collector.toml": "schedule = daily" }, logs: [], collector: { enabled: true } };
-    if (name === "workspace_collect" || name === "workspace_schedule") return {};
     throw Error(`Unexpected tool ${name}`);
   });
   render(<WorkspaceCatalog call={call} />);
@@ -113,8 +129,10 @@ it("opens the editor collection menu and updates the resolved publication", asyn
   });
   render(<DataUpdate call={call} dashboardId="sales" />);
   expect(call).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "数据更新" }));
+  fireEvent.click(screen.getByRole("button", { name: "采集配置" }));
   await screen.findByText("scripts/sales.sh");
+  expect(screen.getByRole("heading", { name: "运行日志" })).toBeTruthy();
+  expect(screen.getByText("暂无采集日志").closest("details")).toBeNull();
   expect(call).toHaveBeenCalledWith("workspace_collection_status", { dashboardId: "sales" });
   expect(call.mock.calls.some(([name]) => name === "workspace_collect")).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "立即采集" }));

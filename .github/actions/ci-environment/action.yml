@@ -133,7 +133,7 @@ runs:
     - name: Materialize runtime dependencies once
       if: steps.root.outputs.cache-hit != 'true'
       shell: bash
-      run: bun install --frozen-lockfile --production --ignore-scripts
+      run: bun install --frozen-lockfile --ignore-scripts
     - name: Save installed runtime dependencies
       if: steps.root.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4

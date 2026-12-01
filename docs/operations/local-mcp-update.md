@@ -1,6 +1,6 @@
 # 本地 MCP 安装与更新
 
-`charts-design-runtime` 和直接二进制 `charts-design-core` 使用同一套命令。安装包提供两个 Skill 与共享 UI，原生程序按操作系统和架构选择；无需 Python 环境。
+`charts-design-runtime` 和直接二进制 `charts-design-core` 使用同一套命令。安装包提供创作和工作区运维 Skill 及共享 UI，原生程序按操作系统和架构选择；无需 Python 环境。
 
 ## 安装
 

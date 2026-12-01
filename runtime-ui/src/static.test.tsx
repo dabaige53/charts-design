@@ -104,8 +104,8 @@ it("adds and reloads a report annotation through the share service while content
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
     await screen.findByRole("button", { name: "批注列表（1）" });
-    expect((screen.getByRole("button", { name: "编辑布局" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "版本与分享" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "编辑布局" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "发布" })).toBeNull();
     expect(notes[0].anchor).toMatchObject({ scope: "text", quote: "原报告中的经营判断。", occurrence: 0 });
     expect(notes[0].view.revision).toBe(5);
     expect(requests.filter(request => request.body)).toHaveLength(1);
@@ -128,35 +128,5 @@ it("adds and reloads a report annotation through the share service while content
       if (descriptors[index]) Object.defineProperty(globalThis, key, descriptors[index]!);
       else Reflect.deleteProperty(globalThis, key);
     });
-  }
-});
-
-// @wu-test type=integration | scope=工作区发布页面 | protects=看板展示访问时间或读者获得采集管理入口
-it("shows the timestamp of the displayed data without collection controls", async () => {
-  const previous = window.__chartsBoot;
-  const observer = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
-  Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: class { observe() {} disconnect() {} } });
-  window.__chartsBoot = { mode: "static", workspacePublication: true };
-  const base = "https://charts.example/view/board/key/";
-  Object.defineProperty(globalThis, "location", { configurable: true, value: new URL(base) });
-  const updatedAt = "2026-11-14T05:20:00Z";
-  const doc: Document = { id: "board", revision: 1, snapshot: { datasets: {}, updatedAt },
-    manifest: { title: "经营看板", components: {}, filters: [], layout: {}, metrics: {}, datasets: {} } };
-  const requests: string[] = [];
-  globalThis.fetch = (async (url: RequestInfo | URL) => {
-    requests.push(String(url));
-    return Response.json(String(url).endsWith("document.json") ? doc :
-      { logs: [{ startedAt: updatedAt, trigger: "scheduled", status: "failed", durationMs: 42 }] });
-  }) as typeof fetch;
-  try {
-    render(<TooltipProvider><StaticSite /></TooltipProvider>);
-    await screen.findByRole("heading", { name: "经营看板" });
-    expect(screen.getByText("数据更新时间").querySelector("time")?.dateTime).toBe(updatedAt);
-    expect(requests).toEqual([base + "document.json"]);
-    expect(screen.queryByRole("button", { name: "数据更新" })).toBeNull();
-  } finally {
-    window.__chartsBoot = previous;
-    if (observer) Object.defineProperty(globalThis, "ResizeObserver", observer);
-    else Reflect.deleteProperty(globalThis, "ResizeObserver");
   }
 });

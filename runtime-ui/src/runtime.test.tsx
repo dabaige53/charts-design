@@ -162,6 +162,22 @@ it("reloads live data at the same revision with the active linkage and table sta
   expect(result.current.view.linkageSource).toBe("source");
 });
 
+// @wu-test type=boundary | scope=useDashboardRuntime 文档权限 | protects=实时刷新响应缺少权限字段导致仅编辑者重新看到发布入口
+it("retains publication availability when refreshing the same document", async () => {
+  const initial = document();
+  initial.publicationAvailable = false;
+  initial.manifest.datasets.sales = { mode: "live" };
+  const refreshed = { ...initial, publicationAvailable: undefined };
+  const call = mock(async () => ({ document: refreshed }));
+  const { result } = renderHook(() => useDashboardRuntime(initial, call));
+  await act(async () => result.current.reload());
+  expect(result.current.document.publicationAvailable).toBe(false);
+  act(() => result.current.accept({ ...refreshed, publicationAvailable: true }));
+  expect(result.current.document.publicationAvailable).toBe(true);
+  act(() => result.current.accept({ ...refreshed, id: "another" }));
+  expect(result.current.document.publicationAvailable).toBeUndefined();
+});
+
 // @wu-test type=integration | scope=作者工作区保存 | protects=一次保存拆成多次修改往返，或省略检查点和版本校验
 it("submits the author edit once and then reads its saved document", async () => {
   const initial = { ...document(), progressive: true };

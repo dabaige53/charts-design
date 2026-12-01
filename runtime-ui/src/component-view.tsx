@@ -136,6 +136,7 @@ export function ComponentView({
   onTableChange,
   editing = false,
   reading = false,
+  preview = false,
   onGrain,
   onInspect,
   onReadData,
@@ -158,6 +159,7 @@ export function ComponentView({
   onTableChange?: (s: TableState) => void;
   editing?: boolean;
   reading?: boolean;
+  preview?: boolean;
   onGrain?: (g: string) => void;
   onInspect?: () => Promise<Config>;
   onReadData?: (state: TableState) => Promise<Config>;
@@ -280,21 +282,21 @@ export function ComponentView({
           data-family={family}
           aria-busy={loading}
         >
-          {!reading && <CardHeader className={`shrink-0${family === "chart" || family === "table" ? " component-header-with-tools" : ""}`}>
-            <CardTitle className="flex items-start gap-2">
+          {(!reading || preview && family === "chart") && <CardHeader className={`shrink-0${family === "chart" || family === "table" ? " component-header-with-tools" : ""}`}>
+            {!reading && <CardTitle className="flex items-start gap-2">
               {editing && (
                 <GripVertical className="resize-handle mt-1 size-4 shrink-0 text-muted-foreground" />
               )}
               <span className="min-w-0 break-words">{c.title}</span>
-            </CardTitle>
-            {family !== "kpi" && (c.subtitle || config.subtitle) && (
+            </CardTitle>}
+            {!reading && family !== "kpi" && (c.subtitle || config.subtitle) && (
               <CardDescription>
                 {c.subtitle || config.subtitle}
               </CardDescription>
             )}
             <CardAction className="component-actions screen-only flex min-w-0 flex-wrap items-center gap-2">
               {family === "table" && <div ref={setTableToolbarTarget} />}
-              {family === "statistical" && <IconAction label="查看 SQL" onClick={() => setSqlOpen(true)}><CodeXml /></IconAction>}
+              {!preview && family === "statistical" && <IconAction label="查看 SQL" onClick={() => setSqlOpen(true)}><CodeXml /></IconAction>}
               {family === "chart" ? (
                 <ChartToolbar
                   chartType={!custom && editing && onChartType && ["c01", "c02"].includes(config.code) ? config.code : undefined}
@@ -303,9 +305,9 @@ export function ComponentView({
                   onGrain={!custom && config.hasGranularity ? onGrain : undefined}
                   showTable={table}
                   onToggle={hasChartTable ? () => setTable(!table) : undefined}
-                  onExport={ready && hasChartTable ? () => run(csv) : undefined}
+                  onExport={!preview && ready && hasChartTable ? () => run(csv) : undefined}
                   onImage={
-                    !table && ready && hasChartImage
+                    !preview && !table && ready && hasChartImage
                       ? () =>
                           run(async () =>
                             download({
@@ -317,6 +319,7 @@ export function ComponentView({
                       : undefined
                   }
                   onCopy={
+                    !preview &&
                     !table &&
                     ready &&
                     hasChartImage &&
@@ -334,7 +337,7 @@ export function ComponentView({
                   expanded={expanded}
                   onExpand={() => setExpanded((value) => !value)}
                   onInfo={() => void inspect()}
-                  onSql={() => setSqlOpen(true)}
+                  onSql={preview ? undefined : () => setSqlOpen(true)}
                 />
               ) : (
                 <IconAction
@@ -391,7 +394,7 @@ export function ComponentView({
                 visible: tableState?.visible ?? config.tableState?.visible,
               }}
               onChange={onTableChange}
-              reading={reading}
+              reading={reading && !preview}
               onSaveState={editing ? onSaveTable : undefined}
               onExport={onExport ? () => run(onExport) : undefined}
               loading={loading}

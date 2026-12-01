@@ -5,7 +5,6 @@ use super::{
     dataset_authoring, discovery, doctor,
     error::{require, Error, Result},
     exports, model,
-    query::QueryRunner,
     statistics,
     store::Store,
     transport::Transport,
@@ -81,7 +80,6 @@ fn live_ids(doc: &Value) -> BTreeSet<String> {
 
 pub struct Service {
     pub store: Store,
-    pub queries: QueryRunner,
     pub views: LocalView,
     pub project_root: Option<PathBuf>,
     pub project_name: String,
@@ -89,10 +87,9 @@ pub struct Service {
     doctor_reports: Mutex<BTreeMap<String, (String, Value)>>,
 }
 impl Service {
-    pub fn new(root: &Path, sources: Option<&Path>, project: Option<&Path>) -> Result<Self> {
+    pub fn new(root: &Path, project: Option<&Path>) -> Result<Self> {
         let store = Store::new(root, project)?;
-        let queries = QueryRunner::new(sources)?;
-        let views = LocalView::new(store.data.clone(), Some(queries.clone()));
+        let views = LocalView::new(store.data.clone());
         let transport = Transport::new(&store.runtime_root)?;
         Ok(Self {
             project_root: store.project_root.clone(),
@@ -103,7 +100,6 @@ impl Service {
                 .map(|v| v.to_string_lossy().to_string())
                 .unwrap_or_default(),
             store,
-            queries,
             views,
             transport,
             doctor_reports: Mutex::new(BTreeMap::new()),
@@ -173,27 +169,6 @@ impl Service {
             )?;
         }
         Ok(doc)
-    }
-    pub fn live_dataset(&self, doc: &Value, id: &str) -> Result<(LocalData, Value)> {
-        let meta = &doc["manifest"]["datasets"][id];
-        require(
-            meta["mode"] == "live",
-            "Dataset is not live",
-            "INVALID_ARGUMENT",
-        )?;
-        let source_id = string(meta, "sourceId")?;
-        let query = &doc["manifest"]["sources"][source_id]["query"];
-        let output = self.queries.execute(
-            string(query, "connection")?,
-            string(query, "sql")?,
-            query.get("parameters"),
-            30.0,
-            Some(&meta["fields"]),
-            query["engine"].as_str(),
-        )?;
-        let data = LocalData::new(None)?;
-        let reference = data.import_rows(&output.rows, &output.fields)?;
-        Ok((data, reference))
     }
     pub fn doctor(&self, doc: &Value, mode: &str, reuse: bool) -> Result<Value> {
         require(
@@ -292,22 +267,8 @@ impl Service {
     }
     fn patch_operations(&self, current: &Value, operations: &[Value]) -> Result<Vec<Value>> {
         let mut result = operations.to_vec();
-        let live_sources: BTreeSet<&str> = current["manifest"]["datasets"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(_, v)| v["mode"] == "live")
-            .filter_map(|(_, v)| v["sourceId"].as_str())
-            .collect();
         for op in &mut result {
             let name = string(op, "op")?.to_owned();
-            require(
-                name != "put_live_dataset"
-                    && !(name == "put_source"
-                        && op["id"].as_str().is_some_and(|v| live_sources.contains(v))),
-                "Use query_execute to configure live SQL",
-                "INVALID_OPERATION",
-            )?;
             require(
                 name != "set_chart",
                 "Use set_original_chart with an original code",
@@ -545,32 +506,6 @@ impl Service {
                 saved["revision"] = json!(revision);
                 Ok(saved)
             }
-            "dashboard_publish" => {
-                contract::validate_args(tool, args)?;
-                self.project_required()?;
-                let versions = Versions::new(&self.store)?;
-                let status = versions.status(board)?;
-                let expected = args
-                    .get("expectedRevision")
-                    .and_then(Value::as_i64)
-                    .or(status["draftRevision"].as_i64())
-                    .ok_or_else(|| Error::new("INVALID_ARGUMENT", "Missing revision"))?;
-                require(
-                    status["draftRevision"] == expected,
-                    "Reload before publishing",
-                    "REVISION_CONFLICT",
-                )?;
-                let revision = integer(args, "revision")?;
-                let report = self.doctor(&versions.read(board, revision)?, "full", true)?;
-                if report["passed"] != true {
-                    return Ok(
-                        json!({"ok":false,"error":{"code":"DOCTOR_FAILED","message":"Version checks failed; the published version was not changed."},"doctor":report}),
-                    );
-                }
-                Ok(
-                    json!({"ok":true,"dashboardId":board,"publishedRevision":revision,"versionStatus":versions.publish(board,expected,revision)?}),
-                )
-            }
             "dashboard_annotations_update" => {
                 self.project_required()?;
                 if args.get("append").is_some() {
@@ -601,14 +536,12 @@ impl Service {
             | "dataset_transfer_chunk"
             | "dataset_transfer_finish"
             | "dataset_transfer_status"
-            | "dataset_transfer_cleanup"
-            | "dashboard_share_publish"
-            | "dashboard_share_status"
-            | "dashboard_share_delete"
-            | "dashboard_share_replace" => super::cloud::call(self, tool, args),
+            | "dataset_transfer_cleanup" => {
+                contract::validate_args(tool, args)?;
+                super::transfer::call(self, tool, args)
+            }
             "dashboard_version_status"
             | "dashboard_version_get"
-            | "dashboard_version_publish"
             | "dashboard_version_delete"
             | "dashboard_version_delete_preview"
             | "dashboard_version_delete_status"
@@ -664,11 +597,7 @@ impl Service {
                         integer(args, "revision")?,
                         args["confirmation"].as_str(),
                     ),
-                    _ => versions.publish(
-                        board,
-                        integer(args, "expectedRevision")?,
-                        integer(args, "revision")?,
-                    ),
+                    _ => unreachable!("matched project version tools"),
                 }
             }
             "dashboard_version_label" => {
@@ -997,33 +926,6 @@ impl Service {
             "dashboard_migration_rollback" => Ok(
                 json!({"document":self.store.rollback_migration(board,integer(args,"expectedRevision")?,string(args,"backupId")?)?}),
             ),
-            "dataset_attach" => {
-                contract::validate_args(tool, args)?;
-                let doc = self.store.get(board, false)?;
-                let expected = integer(args, "expectedRevision")?;
-                require(
-                    doc["revision"] == expected,
-                    "Reload before attaching data",
-                    "REVISION_CONFLICT",
-                )?;
-                let started = Instant::now();
-                let ds = string(args, "datasetId")?;
-                let path = self.queries.sqlite_path(string(args, "connection")?)?;
-                let reference = self.store.data.import_sqlite(
-                    &path,
-                    string(args, "table")?,
-                    args.get("fields"),
-                )?;
-                let source = dataset_authoring::source_id("local", ds)?;
-                let operations = vec![
-                    json!({"op":"put_source","id":source,"value":{"kind":"file","name":format!("{}:{}",string(args,"connection")?,string(args,"table")?),"verification":"runtime-executed"}}),
-                    json!({"op":"put_dataset_ref","id":ds,"meta":{"fields":reference["fields"],"sourceId":source},"ref":reference}),
-                    json!({"op":"set_data_mode","value":"local"}),
-                ];
-                Ok(
-                    json!({"document":self.store.mutate(board,expected,Some(&operations),None,false,None)?,"import":{"rowCount":reference["rowCount"],"logicalBytes":reference["bytes"],"durationMs":started.elapsed().as_secs_f64()*1000.0}}),
-                )
-            }
             "dataset_preview" => {
                 contract::validate_args(tool, args)?;
                 dataset_authoring::preview(self, args, pinned)
@@ -1117,7 +1019,7 @@ impl Service {
                 let info = component_evidence(&doc, id)?;
                 if tool == "query_inspect" {
                     Ok(
-                        json!({"source":info["source"],"snapshotUpdatedAt":info["snapshotUpdatedAt"],"filters":info["filters"],"localVersion":info["localVersion"],"note":if info["dataset"]["mode"]=="live"{"The registered SQL runs on data reads. Interactive filters apply to its result."}else{"Interactive filters query the immutable local data version; upstream source SQL is not re-executed."}}),
+                        json!({"source":info["source"],"snapshotUpdatedAt":info["snapshotUpdatedAt"],"filters":info["filters"],"localVersion":info["localVersion"],"note":"Interactive filters use the collected data."}),
                     )
                 } else {
                     let c = &doc["manifest"]["components"][id];
@@ -1170,7 +1072,7 @@ impl Service {
                     json!({"html":assets::export_component(&doc,id)?,"scope":"component","componentId":id}),
                 )
             }
-            "dataset_import" | "query_execute" => self.import_dataset(tool, board, args),
+            "dataset_import" => self.import_dataset(tool, board, args),
             _ => Err(
                 Error::new("UNKNOWN_TOOL", format!("Unsupported tool: {tool}")).with_status(404),
             ),
@@ -1194,56 +1096,12 @@ impl Service {
             "Reload before importing data",
             "REVISION_CONFLICT",
         )?;
-        let live = tool == "query_execute" && args["mode"] == "live";
-        let (rows, mut fields, source, source_id) = if tool == "dataset_import" {
-            let (rows, fields) = dataset_authoring::parse_input(args)?;
-            let id = dataset_authoring::source_id("import", ds)?;
-            (
-                rows,
-                fields,
-                json!({"kind":"file","name":args["name"].as_str().unwrap_or(ds),"verification":"supplied"}),
-                id,
-            )
-        } else {
-            require(
-                live || args.get("fields").is_none(),
-                "fields is only supported in live mode",
-                "INVALID_ARGUMENT",
-            )?;
-            let declared = if live {
-                args.get("fields")
-                    .or_else(|| doc["manifest"]["datasets"][ds].get("fields"))
-            } else {
-                None
-            };
-            let output = self.queries.execute(
-                string(args, "connection")?,
-                string(args, "sql")?,
-                args.get("parameters"),
-                30.0,
-                declared,
-                None,
-            )?;
-            let id = format!("query-{}", string(&output.source["query"], "id")?);
-            (output.rows, output.fields, output.source, id)
-        };
-        if rows.is_empty() && tool == "query_execute" {
-            if let Some(previous) = doc["manifest"]["datasets"][ds]["fields"].as_object() {
-                for (key, info) in fields.as_object_mut().unwrap() {
-                    if let Some(old) = previous.get(key) {
-                        *info = old.clone();
-                    }
-                }
-            }
-        }
-        let mut operations = vec![json!({"op":"put_source","id":source_id,"value":source})];
-        if live {
-            let transient = LocalData::new(None)?;
-            transient.import_rows(&rows, &fields)?;
-            operations.push(json!({"op":"put_live_dataset","id":ds,"meta":{"fields":fields,"sourceId":source_id}}));
-        } else {
-            operations.push(json!({"op":"put_dataset","id":ds,"meta":{"fields":fields,"sourceId":source_id},"rows":rows}));
-        }
+        let (rows, fields) = dataset_authoring::parse_input(args)?;
+        let source_id = dataset_authoring::source_id("import", ds)?;
+        let mut operations = vec![
+            json!({"op":"put_source","id":source_id,"value":{"kind":"file","name":args["name"].as_str().unwrap_or(ds),"verification":"supplied"}}),
+            json!({"op":"put_dataset","id":ds,"meta":{"fields":fields,"sourceId":source_id},"rows":rows}),
+        ];
         for (key, field) in fields.as_object().unwrap() {
             let identity = Uuid::new_v5(&Uuid::NAMESPACE_URL, format!("{ds}:{key}").as_bytes())
                 .simple()
@@ -1256,11 +1114,7 @@ impl Service {
         let updated = self
             .store
             .mutate(board, expected, Some(&operations), None, false, None)?;
-        if tool == "query_execute" {
-            Ok(json!({"document":updated,"execution":source["query"]}))
-        } else {
-            Ok(json!({"semanticChanges":semantic_diff(&doc,&updated),"document":updated}))
-        }
+        Ok(json!({"semanticChanges":semantic_diff(&doc,&updated),"document":updated}))
     }
     fn component_data(&self, board: &str, args: &Value, pinned: Option<&Value>) -> Result<Value> {
         let doc = self
@@ -1273,7 +1127,6 @@ impl Service {
         let ds = component["datasetId"]
             .as_str()
             .or(component["binding"]["datasetId"].as_str());
-        let live = ds.is_some_and(|id| doc["manifest"]["datasets"][id]["mode"] == "live");
         let filters = active_filters(&doc, args, Some(key), ds)?;
         let offset = unsigned(args, "offset", 0)?;
         let limit = unsigned(args, "limit", 1000)?;
@@ -1288,16 +1141,14 @@ impl Service {
             "Table search must contain at most 1000 characters",
             "INVALID_ARGUMENT",
         )?;
-        let (data, reference) = if live {
-            self.live_dataset(&doc, ds.unwrap())?
-        } else {
+        let (data, reference) = {
             let reference = ds
                 .and_then(|id| doc["snapshot"]["datasetRefs"].get(id))
                 .or_else(|| doc["snapshot"]["componentDataRefs"].get(key))
                 .ok_or_else(|| Error::new("INVALID_ARGUMENT", "Component has no row dataset"))?;
             (self.store.data.clone(), reference.clone())
         };
-        let mut result = data.rows(
+        let result = data.rows(
             &reference,
             &filters,
             None,
@@ -1306,9 +1157,6 @@ impl Service {
             limit as usize,
             search,
         )?;
-        if live {
-            result["transient"] = json!(true);
-        }
         Ok(result)
     }
     fn dataset_export(&self, board: &str, args: &Value, pinned: Option<&Value>) -> Result<Value> {
@@ -1320,7 +1168,6 @@ impl Service {
         let ds = component
             .and_then(|c| c["datasetId"].as_str())
             .or(args["datasetId"].as_str());
-        let live = ds.is_some_and(|id| doc["manifest"]["datasets"][id]["mode"] == "live");
         let filters = active_filters(&doc, args, key, ds)?;
         let mut presentation = component
             .map(|c| c["presentation"].clone())
@@ -1340,9 +1187,7 @@ impl Service {
                     .collect::<Result<_>>()?,
             );
         }
-        let (data, reference) = if live {
-            self.live_dataset(&doc, ds.unwrap())?
-        } else {
+        let (data, reference) = {
             let reference = ds
                 .and_then(|id| doc["snapshot"]["datasetRefs"].get(id))
                 .or_else(|| key.and_then(|k| doc["snapshot"]["componentDataRefs"].get(k)))
@@ -1356,17 +1201,13 @@ impl Service {
         };
         let sort = array(args, "sort")?;
         let id = Uuid::new_v4().simple().to_string();
-        let directory = (!live).then(|| self.store.root.join("exports").join(&id));
-        let path = directory
-            .as_ref()
-            .map(|dir| dir.join(format!("{board}.csv")));
+        let directory = self.store.root.join("exports").join(&id);
+        let path = directory.join(format!("{board}.csv"));
         let result = (|| -> Result<Value> {
-            if let Some(directory) = &directory {
-                exports::private_directory(directory)?;
-            }
+            exports::private_directory(&directory)?;
             let exported = data.export_csv(
                 &reference,
-                path.as_deref(),
+                Some(&path),
                 &filters,
                 columns.as_deref(),
                 sort,
@@ -1375,28 +1216,18 @@ impl Service {
                 sums.as_deref(),
                 presentation.get("calculatedColumns"),
             )?;
-            if let Some(path) = &path {
-                exports::private_file(path)?;
-            }
+            exports::private_file(&path)?;
             Ok(exported)
         })();
         if result.is_err() {
-            if let Some(directory) = &directory {
-                let _ = fs::remove_dir_all(directory);
-            }
+            let _ = fs::remove_dir_all(&directory);
         }
         let mut exported = result?;
         exported["filename"] = json!(format!("{board}.csv"));
         exported["format"] = json!("csv");
         exported["mimeType"] = json!("text/csv");
-        if !live {
-            exported["id"] = json!(id);
-        }
-        let mut result = json!({"export":exported});
-        if live {
-            result["transient"] = json!(true);
-        }
-        Ok(result)
+        exported["id"] = json!(id);
+        Ok(json!({"export":exported}))
     }
     fn annotations(&self, board: &str, args: &Value) -> Result<Value> {
         let targets = args.get("includeTargets").map_or(Ok(true), |v| {

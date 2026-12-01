@@ -469,3 +469,15 @@ article.prose-report > h3 {
 @keyframes semantic-definition-in { from { opacity: .7; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 .semantic-definition { animation: semantic-definition-in 180ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .semantic-definition { animation: none; } }
+
+.preview-page { container-type: inline-size; }
+.preview-layout { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: 48px; }
+.preview-cell { grid-column: var(--desktop-col); grid-row: var(--desktop-row); }
+@container (width < 1000px) {
+  .preview-layout { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  .preview-cell { grid-column: var(--tablet-col); grid-row: var(--tablet-row); }
+}
+@container (width < 600px) {
+  .preview-layout { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .preview-cell { grid-column: var(--mobile-col); grid-row: var(--mobile-row); }
+}

@@ -4,6 +4,7 @@ pub use super::cloud_assets::{restore_file, save_file};
 pub use super::cloud_data::CloudData;
 use super::error::{require, Error, Result};
 pub use super::shares::{version_delete_checkpoint, version_delete_preview, version_delete_status};
+#[cfg(feature = "postgres-storage")]
 use postgres_native_tls::MakeTlsConnector;
 use serde_json::{json, Value};
 use std::{env, time::Duration};
@@ -90,6 +91,11 @@ impl CloudDatabase {
             database_url: String::new(),
         };
         if db.uses_postgres() {
+            require(
+                cfg!(feature = "postgres-storage"),
+                "This build does not include PostgreSQL storage support",
+                "INVALID_CONFIG",
+            )?;
             db.database_url = env::var("DATABASE_URL").unwrap_or_default();
             require(
                 !db.database_url.is_empty(),
@@ -195,6 +201,7 @@ impl CloudDatabase {
         Ok(result)
     }
 
+    #[cfg(feature = "postgres-storage")]
     fn postgres(&self, action: &str, project: &str, payload: &Value) -> Result<Value> {
         let connector = native_tls::TlsConnector::new().map_err(|_| {
             Error::new(
@@ -258,38 +265,13 @@ impl CloudDatabase {
             .map(|value| value.unwrap_or(Value::Null))
             .map_err(map_error)
     }
-}
 
-/// External storage and publication operations keep one dispatch path.
-pub fn call(
-    service: &super::service::Service,
-    tool: &str,
-    args: &serde_json::Value,
-) -> Result<serde_json::Value> {
-    use super::service::{integer, string};
-    super::contract::validate_args(tool, args)?;
-    if tool.starts_with("dataset_") {
-        return super::transfer::call(service, tool, args);
-    }
-    let shares = super::local_shares::LocalShares::new(service)?;
-    let board = string(args, "dashboardId")?;
-    match tool {
-        "dashboard_share_publish" => shares.publish(
-            board,
-            integer(args, "revision")?,
-            args["expiration"].as_str().unwrap_or("7d"),
-            args["annotationMode"].as_str().unwrap_or("view"),
-            string(args, "requestId")?,
-        ),
-        "dashboard_share_replace" => shares.replace(
-            board,
-            string(args, "shareId")?,
-            integer(args, "expectedRevision")?,
-            args["expiration"].as_str().unwrap_or("7d"),
-        ),
-        "dashboard_share_status" => shares.status(board, args["shareId"].as_str()),
-        "dashboard_share_delete" => shares.revoke(board, string(args, "shareId")?),
-        _ => Err(Error::new("UNKNOWN_TOOL", "Unknown cloud operation")),
+    #[cfg(not(feature = "postgres-storage"))]
+    fn postgres(&self, _action: &str, _project: &str, _payload: &Value) -> Result<Value> {
+        Err(Error::new(
+            "INVALID_CONFIG",
+            "This build does not include PostgreSQL storage support",
+        ))
     }
 }
 

@@ -276,7 +276,7 @@ fn dashboard_filter_flags_unavailable_components_without_hiding_valid_zero() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::new(root.path(), None).unwrap();
     let doc = store.compact(&doc).unwrap();
-    let view = LocalView::new(store.data.clone(), None);
+    let view = LocalView::new(store.data.clone());
     let read = |values| {
         view.prepare(&doc, Some(&filter(values)), None, None)
             .unwrap()
@@ -342,7 +342,6 @@ fn dynamic_encoding_and_packed_records_preserve_category_series_and_attributes()
     let root = tempfile::tempdir().unwrap();
     let service = Service::new(
         &root.path().join("cache"),
-        None,
         Some(&root.path().join("project")),
     )
     .unwrap();
@@ -450,7 +449,7 @@ fn bound_kpi_comparisons_and_sparklines_use_filtered_aggregates() {
     let mut doc = add(&base(), "kpi", component);
     doc = model::apply_operations(&doc, &[json!({"op":"set_filters","value":[{"id":"region","field":"region","op":"in","values":["East"],"componentIds":["kpi"]}]})]).unwrap();
     let compact = store.compact(&doc).unwrap();
-    let view = LocalView::new(store.data.clone(), None)
+    let view = LocalView::new(store.data.clone())
         .prepare(&compact, None, None, None)
         .unwrap();
     let kpi = &view["computed"]["components"]["kpi"];
@@ -469,7 +468,7 @@ fn bound_kpi_comparisons_and_sparklines_use_filtered_aggregates() {
         vec![Some(12.0), Some(18.0)]
     );
     let filtered = json!([{"id":"region","field":"region","op":"in","values":["West"],"componentIds":["kpi"]}]);
-    let view = LocalView::new(store.data.clone(), None)
+    let view = LocalView::new(store.data.clone())
         .prepare(&compact, Some(&filtered), None, None)
         .unwrap();
     assert_eq!(view["computed"]["components"]["kpi"]["mom"], "—");
@@ -496,7 +495,7 @@ fn grouped_table_formats_ratios_and_keeps_exportable_numeric_results() {
     }});
     let doc = add(&base(), "table", component);
     let compact = store.compact(&doc).unwrap();
-    let view = LocalView::new(store.data.clone(), None)
+    let view = LocalView::new(store.data.clone())
         .prepare(&compact, None, None, None)
         .unwrap();
     assert_eq!(view["computed"]["tables"]["table"]["page"], 1);
@@ -529,7 +528,7 @@ fn grouped_table_formats_ratios_and_keeps_exportable_numeric_results() {
         json!({"keyword":3}),
         json!({"keyword":"x".repeat(1001)}),
     ] {
-        assert!(LocalView::new(store.data.clone(), None)
+        assert!(LocalView::new(store.data.clone())
             .prepare(&compact, None, Some(&json!({"table":state})), None)
             .is_err());
     }

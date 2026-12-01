@@ -4,7 +4,6 @@ fn projects(root: &std::path::Path, project: bool) -> LocalProjects {
     LocalProjects::new(
         Service::new(
             &root.join("runtime"),
-            None,
             project.then(|| root.join("default")).as_deref(),
         )
         .unwrap(),

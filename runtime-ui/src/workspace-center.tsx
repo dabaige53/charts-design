@@ -1,29 +1,17 @@
 import React, { useEffect, useState } from "react";
 import { Button } from "./ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./components/ui/dialog";
-import { DashboardApp } from "./dashboard";
-import { createVersionReader } from "./cos-client";
+import { PreviewPage } from "./preview-page";
 import type { Config, Document, ToolCall } from "./types";
 
-function webUrl(value: string): string | null {
+function webUrl(value: unknown): string | null {
   try {
+    if (typeof value !== "string" || !value.trim()) return null;
     const url = new URL(value, window.location.href);
     return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password ? url.href : null;
   } catch {
     return null;
   }
-}
-
-function ReadOnlyPreview({ document }: { document: Document }) {
-  const [reader, setReader] = useState<ReturnType<typeof createVersionReader> | null>(null);
-  useEffect(() => {
-    const value = createVersionReader({ ...document, staticFiles: undefined }, "");
-    setReader(value);
-    return () => value.destroy();
-  }, [document]);
-  return reader ? <DashboardApp initial={document} call={reader.call} readOnly staticMode
-    annotationAccess={{ endpoint: "", scope: "", canRead: false, canAnnotate: false, canManageAnnotations: false }} />
-    : <p>正在打开预览…</p>;
 }
 
 export function WorkspacePublish({ document, call, onOpenBrowser }: {
@@ -81,9 +69,10 @@ export function WorkspacePublish({ document, call, onOpenBrowser }: {
         });
         setPublished(result);
         setPreview(null);
+        if (!webUrl(result.viewUrl)) throw Error("发布成功，但服务未返回有效的预览链接。");
       })}>确认发布</Button>
     </div>}
-    {url && <p>只读链接 <a className="break-all text-primary underline" href={url}
+    {url && <p>预览链接 <a className="break-all text-primary underline" href={url}
       target="_blank" rel="noreferrer" onClick={onOpenBrowser ? (event) => {
         event.preventDefault();
         void onOpenBrowser(url).catch(e => setError(String(e.message || e)));
@@ -91,7 +80,7 @@ export function WorkspacePublish({ document, call, onOpenBrowser }: {
     <Dialog open={previewOpen && !!preview} onOpenChange={setPreviewOpen}>
       <DialogContent className="h-[92vh] max-w-[96vw] overflow-y-auto sm:max-w-[96vw]">
         <DialogHeader><DialogTitle>发布预览</DialogTitle></DialogHeader>
-        {preview && <ReadOnlyPreview document={preview.document as Document} />}
+        {preview && <PreviewPage document={preview.document as Document} />}
       </DialogContent>
     </Dialog>
   </div>;

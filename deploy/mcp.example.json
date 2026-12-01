@@ -1,10 +1,10 @@
 {
   "mcpServers": {
     "charts-design": {
-      "type": "http",
-      "url": "https://charts.example.com/mcp",
-      "headers": {
-        "Authorization": "Bearer ${CHARTS_SERVER_TOKEN}"
+      "command": "npx",
+      "args": ["--package", "charts-design", "charts-design-runtime", "mcp"],
+      "env": {
+        "CHARTS_PUBLICATION_TARGETS": "/absolute/path/publication-targets.json"
       }
     }
   }

@@ -3,7 +3,7 @@
 | 条件 | 操作 |
 | --- | --- |
 | 新建，字段和口径已知 | `dashboard_submit(projectRoot, dashboardId, createTitle, operations)`；同批提交来源、数据、指标、组件、筛选和布局 |
-| 新建，需先检查数据 | `dashboard_create` → 按回执修订导入 → `dataset_preview`。CSV 或行用 `dataset_import`（二选一，空行集需 `fields`）；SQLite 用 `dataset_attach`；已配置的只读 SQL 用 `query_execute` |
+| 新建，需先检查数据 | `dashboard_create` → 按回执修订导入 → `dataset_preview`。CSV 或行用 `dataset_import`（二选一，空行集需 `fields`） |
 | 修改或刷新 | `dashboard_get` → `dashboard_submit(expectedRevision, operations)`。同一看板串行写入；刷新后重算受影响的指标与正文 |
 | 已有 JSON 或旧工作区 | 按[文件命令](#声明文件与-cli)验证、导入或提交 |
 
@@ -35,7 +35,7 @@
 
 ## 上传大文件
 
-已有远程看板用 `charts-design-runtime remote upload`，迁入新页面用 `charts-design-runtime transfer`。中断后沿用状态文件；校验完成后用 `put_dataset_ref` 绑定已传版本。SQL 快照与实时数据见[数据规则](mcp-read.md#数据版本与查询)。
+迁移已有远程原项目时，可用 `charts-design-runtime remote upload` 更新数据，或用 `charts-design-runtime transfer` 迁入新页面。中断后沿用状态文件；校验完成后用 `put_dataset_ref` 绑定已传版本。日常产品交付沿用[工作区发布](mcp-delivery.md#export-and-publication)。
 
 ## 渲染方式
 

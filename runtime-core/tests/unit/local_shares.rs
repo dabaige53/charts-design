@@ -92,7 +92,6 @@ fn publication_requests_preserve_server_errors_and_reject_unconfirmed_responses(
     let directory = tempfile::tempdir().unwrap();
     let service = Service::new(
         &directory.path().join("runtime"),
-        None,
         Some(&directory.path().join("project")),
     )
     .unwrap();
@@ -139,7 +138,6 @@ fn replacement_keeps_the_new_receipt_until_previous_revocation_is_confirmed() {
     let directory = tempfile::tempdir().unwrap();
     let service = Service::new(
         &directory.path().join("runtime"),
-        None,
         Some(&directory.path().join("project")),
     )
     .unwrap();

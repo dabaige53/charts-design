@@ -18,6 +18,7 @@
     "ui:typecheck": "bun run --cwd runtime-ui --bun typecheck",
     "ui:package": "bun runtime-ui/scripts/package.mjs",
     "ui:package:design": "bun runtime-ui/scripts/package-design.mjs",
+    "verify:local": "bun bin/verify-local.mjs",
     "test": "bun bin/test-local.mjs",
     "test:unit": "bun run native:test && bun run test:js",
     "test:js": "bun test ./tests/runtime ./tests/development ./tests/deploy",
@@ -30,10 +31,7 @@
     "runtime:serve": "bun bin/dashboard-runtime.js serve",
     "runtime:mcp": "bun bin/dashboard-runtime.js mcp",
     "deploy:init": "bun deploy/init.mjs",
-    "test:data": "bun tests/acceptance/run.mjs seed",
-    "test:function": "bun tests/acceptance/run.mjs verify",
-    "test:performance": "bun tests/acceptance/run.mjs perf",
-    "test:million": "bun tests/acceptance/run.mjs perf --rows 1000000",
+    "test:function": "bun test tests/integration/publication-workspace.test.mjs",
     "native:check": "cargo fmt --manifest-path runtime-core/Cargo.toml --check && cargo clippy --locked --manifest-path runtime-core/Cargo.toml --all-targets -- -D warnings",
     "native:test": "cargo test --locked --manifest-path runtime-core/Cargo.toml",
     "postinstall": "node bin/postinstall.mjs"
@@ -49,8 +47,10 @@
     "skills/executive-charts/references/",
     "skills/executive-charts/scripts/card.py",
     "skills/analytical-reports/",
+    "skills/workspace-operations/SKILL.md",
     "runtime-core/Cargo.toml",
     "runtime-ui/dist/app.js",
+    "runtime-ui/dist/preview.js",
     "runtime-ui/dist/app.css",
     "runtime-ui/dist/static-worker.js",
     "runtime-ui/dist/build.json",
@@ -62,8 +62,7 @@
     "docs/implementation/",
     "docs/operations/",
     "docs/reference/",
-    "docs/agent/",
-    "cloudbase/migrations/"
+    "docs/agent/"
   ],
   "keywords": [
     "mckinsey",
@@ -89,7 +88,7 @@
   "engines": {
     "node": ">=22"
   },
-  "dependencies": {
+  "devDependencies": {
     "@noble/hashes": "1.8.0"
   }
 }

@@ -4,7 +4,7 @@ const path = require('node:path');
 const {spawn} = require('node:child_process');
 function nativeCommand(args) {
   if (args.some(arg => arg === '--help' || arg === '-h')) return null;
-  const globals = new Set(['--project-root', '--runtime-root', '--root', '--sources']);
+  const globals = new Set(['--project-root', '--runtime-root', '--root']);
   for (let index = 0; index < args.length; index++) {
     const argument = args[index];
     if (argument === '--') return null;

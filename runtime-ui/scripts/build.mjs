@@ -22,6 +22,17 @@ const css = await postcss([tailwindcss()]).process(
 const out = path.join(root, "dist");
 await mkdir(out, { recursive: true });
 
+await build({
+  entryPoints: [path.join(root, "src/published-preview.tsx")],
+  outfile: path.join(out, "preview.js"),
+  bundle: true, jsx: "automatic", format: "iife", target: "es2022", minify: true,
+  define: { "process.env.NODE_ENV": '"production"' },
+});
+if (process.argv.includes("--publication")) {
+  await writeFile(path.join(out, "app.css"), css.css);
+  process.exit(0);
+}
+
 // Claude Design supplies React 18. Keep a single React instance across x-import and the library.
 const reactExports = [
   "Children",

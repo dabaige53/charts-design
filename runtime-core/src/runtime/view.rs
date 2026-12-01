@@ -3,7 +3,6 @@ use super::{
     data::{semantic_filters, LocalData, QueryCache},
     error::{require, Error, Result},
     model::apply_operations,
-    query::{LiveQueryRequest, QueryRunner},
     serialization::{canonical_json, json_bytes},
 };
 use rust_decimal::{prelude::ToPrimitive, Decimal, RoundingStrategy};
@@ -120,14 +119,12 @@ fn object(value: Option<&Value>) -> Map<String, Value> {
 #[derive(Clone)]
 pub struct LocalView {
     pub data: LocalData,
-    pub queries: Option<QueryRunner>,
     pub query_cache: QueryCache,
 }
 impl LocalView {
-    pub fn new(data: LocalData, queries: Option<QueryRunner>) -> Self {
+    pub fn new(data: LocalData) -> Self {
         Self {
             data,
-            queries,
             query_cache: QueryCache::default(),
         }
     }
@@ -308,8 +305,6 @@ impl LocalView {
                     .prepare_indexes(reference, &keys.into_iter().collect::<Vec<_>>())?;
             }
         }
-        let mut live = LiveQueryRequest::new(self.queries.clone(), &m)?;
-        let live_view = LocalView::new(live.data.clone(), None);
         let mut computed = json!({"components":{},"tables":{},"grouped":{},"filterUnavailable":{},"filterOptions":{},"filterPages":{},"cacheHits":0});
         let mut hits = 0u64;
         for key in selected {
@@ -349,18 +344,14 @@ impl LocalView {
             });
             let binding = c.get("binding").filter(|b| b.is_object());
             let ds = c["datasetId"].as_str();
-            let is_live = ds.is_some_and(|ds| m["datasets"][ds]["mode"] == "live");
-            let reference = if is_live {
-                Some(live.reference(ds.unwrap())?)
-            } else if let Some(ds) = ds {
+            let reference = if let Some(ds) = ds {
                 refs.get(ds).cloned()
             } else {
                 snapshot["componentDataRefs"].get(&key).cloned()
             };
-            let view = if is_live { &live_view } else { self };
             if !active.is_empty()
                 && match &reference {
-                    Some(reference) => !view.data.has_matching_rows(reference, &active)?,
+                    Some(reference) => !self.data.has_matching_rows(reference, &active)?,
                     None => true,
                 }
             {
@@ -436,7 +427,7 @@ impl LocalView {
                         .and_then(|p| p.checked_mul(size as u64))
                         .ok_or_else(|| Error::new("INVALID_ARGUMENT", "Invalid table page"))?;
                     if groups.is_empty() {
-                        view.data.rows(
+                        self.data.rows(
                             &reference,
                             &active,
                             Some(&selected_fields),
@@ -446,7 +437,7 @@ impl LocalView {
                             search,
                         )
                     } else {
-                        view.data.grouped_rows(
+                        self.data.grouped_rows(
                             &reference,
                             &active,
                             Some(&selected_fields),
@@ -494,7 +485,7 @@ impl LocalView {
                 continue;
             }
             if binding.is_some() && raw.get("encoding").is_some() {
-                raw["data"] = json!({"records":super::encoding::resolve_encoding(view,&reference,&m,c,&active)?});
+                raw["data"] = json!({"records":super::encoding::resolve_encoding(self,&reference,&m,c,&active)?});
                 computed["components"][&key] = raw;
                 continue;
             }
@@ -517,7 +508,7 @@ impl LocalView {
             let definitions_value = Value::Object(definitions.clone());
             if family == "kpi" {
                 let (result, hit) =
-                    view.aggregate(&reference, &definitions_value, &active, &[], None)?;
+                    self.aggregate(&reference, &definitions_value, &active, &[], None)?;
                 hits += u64::from(hit);
                 let values = result.first().cloned().unwrap_or(json!({}));
                 if let Some(b) = binding {
@@ -639,7 +630,7 @@ impl LocalView {
                         } else {
                             c["measures"][0].as_str().unwrap_or("")
                         };
-                        let (spark, hit) = view.aggregate(
+                        let (spark, hit) = self.aggregate(
                             &reference,
                             &json!({mid:definitions[mid]}),
                             &active,
@@ -686,7 +677,7 @@ impl LocalView {
                 if let Some(g) = &grain {
                     raw["defaultGranularity"] = json!(g);
                 }
-                let (mut grouped, hit) = view.aggregate(
+                let (mut grouped, hit) = self.aggregate(
                     &reference,
                     &definitions_value,
                     &active,
@@ -783,7 +774,7 @@ impl LocalView {
                     groups.push(s.into());
                 }
                 let (grouped, hit) =
-                    view.aggregate(&reference, &definitions_value, &active, &groups, None)?;
+                    self.aggregate(&reference, &definitions_value, &active, &groups, None)?;
                 hits += u64::from(hit);
                 computed["grouped"][&key]=json!(grouped.iter().map(|r|json!({"x":r[&groups[0]],"group":groups.get(1).map(|k|r[k].clone()),"values":definitions.keys().map(|k|(k.clone(),r[k].clone())).collect::<Map<_,_>>()})).collect::<Vec<_>>());
             }
@@ -792,7 +783,7 @@ impl LocalView {
             for f in &declared_filters {
                 if f["op"] == "in" {
                     let id = f["id"].as_str().unwrap_or("");
-                    let options = self.filter_options_with(&doc, id, "", 0, 100, &mut live)?;
+                    let options = self.filter_options(&doc, id, "", 0, 100)?;
                     computed["filterOptions"][id] = options["values"].clone();
                     computed["filterPages"][id] = options;
                 }
@@ -828,18 +819,6 @@ impl LocalView {
         offset: u64,
         limit: usize,
     ) -> Result<Value> {
-        let mut live = LiveQueryRequest::new(self.queries.clone(), &document["manifest"])?;
-        self.filter_options_with(document, id, search, offset, limit, &mut live)
-    }
-    fn filter_options_with(
-        &self,
-        document: &Value,
-        id: &str,
-        search: &str,
-        offset: u64,
-        limit: usize,
-        live: &mut LiveQueryRequest,
-    ) -> Result<Value> {
         let m = &document["manifest"];
         let filter = m["filters"]
             .as_array()
@@ -850,41 +829,15 @@ impl LocalView {
             .ok_or_else(|| Error::new("INVALID_DOCUMENT", "Filter consumers must be declared"))?;
         let refs = &document["snapshot"]["datasetRefs"];
         let mut consumers = Vec::new();
-        let mut live_ids = Vec::new();
         for id in ids {
             let c = &m["components"][id.as_str().unwrap_or("")];
             if let Some(ds) = c["datasetId"].as_str() {
                 if let Some(r) = refs.get(ds) {
                     consumers.push(r.clone());
                 }
-                if m["datasets"][ds]["mode"] == "live" && !live_ids.contains(&ds.to_string()) {
-                    live_ids.push(ds.to_string());
-                }
             }
         }
         let field = filter["field"].as_str().unwrap_or("");
-        if live_ids.is_empty() {
-            return self
-                .data
-                .option_page(&consumers, field, search, offset, limit);
-        }
-        let kind = m["datasets"][&live_ids[0]]["fields"][field]["type"]
-            .as_str()
-            .unwrap_or("");
-        let mut unique = BTreeMap::new();
-        for ds in live_ids {
-            let reference = live.reference(&ds)?;
-            for v in live.data.distinct(&reference, field, &[])? {
-                unique.insert(canonical_json(&v)?, v);
-            }
-        }
-        self.data.option_page_extra(
-            &consumers,
-            field,
-            search,
-            offset,
-            limit,
-            Some((kind, &unique.into_values().collect::<Vec<_>>())),
-        )
+        self.data.option_page(&consumers, field, search, offset, limit)
     }
 }

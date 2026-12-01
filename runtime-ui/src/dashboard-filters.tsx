@@ -1,0 +1,245 @@
+import React, { useState } from "react";
+import { RotateCcw, Search, SlidersHorizontal } from "lucide-react";
+import { Badge } from "./components/ui/badge";
+import { Field, FieldLabel } from "./components/ui/field";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "./components/ui/input-group";
+import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover";
+import { ActiveFilters, DateRangeFilter, IconAction, MultiSelect, RangeFilter, type ChoiceLoader } from "./controls";
+import { FilterParameters } from "./filter-parameters";
+import { Button } from "./ui";
+import type { Document, Filter, ToolCall } from "./types";
+
+function SelectionFilter({
+  filter,
+  options,
+  call,
+  onChange,
+  dashboardId,
+  revision,
+  dataVersion,
+}: {
+  filter: Filter;
+  options: any[];
+  call: ToolCall;
+  onChange: (values: any[]) => void;
+  dashboardId: string;
+  revision: number;
+  dataVersion?: string;
+}) {
+  const load: ChoiceLoader = React.useCallback(
+    async (search, offset) => {
+      const result = await call("dashboard_filter_options", {
+        dashboardId,
+        expectedRevision: revision,
+        ...(dataVersion ? { dataVersion } : {}),
+        filterId: filter.id,
+        search,
+        offset,
+        limit: 100,
+      });
+      return {
+        options: result.values.map((value: any) => ({
+          value: JSON.stringify(value),
+          label: String(value),
+        })),
+        hasMore: result.hasMore,
+        total: result.totalValues,
+      };
+    },
+    [call, dashboardId, revision, dataVersion, filter.id],
+  );
+  return (
+    <MultiSelect
+      label={filter.label}
+      labelHidden
+      single={filter.selectionMode === "single"}
+      emptyLabel={filter.required ? "请选择" : undefined}
+      options={[...options, ...filter.values].map((v) => ({
+        value: JSON.stringify(v),
+        label: String(v),
+      }))}
+      value={filter.values.map((v) => JSON.stringify(v))}
+      onChange={(values) => onChange(values.map((v) => JSON.parse(v)))}
+      loadOptions={load}
+    />
+  );
+}
+function FilterControl({
+  filter: f,
+  document: doc,
+  call,
+  onChange,
+}: {
+  filter: Filter;
+  document: Document;
+  call: ToolCall;
+  onChange: (id: string, values: any[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const field = Object.values(doc.manifest.datasets)
+    .map((ds) => ds.fields?.[f.field]).find(Boolean);
+  const range: [string, string] = [String(f.values[0] ?? ""), String(f.values[1] ?? "")];
+  if (f.op === "in")
+    return (
+      <SelectionFilter
+        filter={f}
+        options={doc.computed?.filterOptions?.[f.id] || []}
+        call={call}
+        dashboardId={doc.id}
+        revision={doc.revision}
+        dataVersion={doc.dataVersion}
+        onChange={(values) => onChange(f.id, values)}
+      />
+    );
+  if (f.op === "contains")
+    return (
+      <Field className="w-52 max-w-full">
+        <FieldLabel htmlFor={"filter-" + f.id} className="sr-only">{f.label}</FieldLabel>
+        <InputGroup>
+          <InputGroupAddon><Search /></InputGroupAddon>
+          <InputGroupInput
+            id={"filter-" + f.id}
+            value={f.values[0] ?? ""}
+            onChange={(e) => onChange(f.id, e.target.value ? [e.target.value] : [])}
+            placeholder={f.label}
+          />
+        </InputGroup>
+      </Field>
+    );
+  if (field?.type === "date")
+    return (
+      <DateRangeFilter
+        label={f.label}
+        labelHidden
+        emptyLabel={f.required ? "请选择" : undefined}
+        value={range}
+        onApply={(from, to) => onChange(f.id, from && to ? [from, to] : [])}
+      />
+    );
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button variant="outline" aria-label={`${f.label}范围`}>
+          <span className="text-muted-foreground">{f.label}</span>
+          {f.values.length ? f.values.join(" — ") : f.required ? "请选择" : "不限"}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-96 max-w-[calc(100vw-2rem)]">
+        <RangeFilter
+          label={f.label}
+          value={range}
+          type={field?.type === "number" ? "number" : "text"}
+          onApply={(from, to) => {
+            onChange(f.id, from && to
+              ? field?.type === "number" ? [Number(from), Number(to)] : [from, to]
+              : []);
+            setOpen(false);
+          }}
+        />
+      </PopoverContent>
+    </Popover>
+  );
+}
+export function FilterBar({
+  document: doc,
+  filters,
+  call,
+  onChange,
+  onApply,
+  onClear,
+  primaryFilterIds,
+  tableId,
+  readOnly = false,
+}: {
+  tableId?: string;
+  readOnly?: boolean;
+  document: Document;
+  filters: Filter[];
+  call: ToolCall;
+  onChange: (id: string, values: any[]) => void;
+  onApply: (updates: ReadonlyMap<string, any[]>) => void;
+  onClear: () => void;
+  primaryFilterIds?: string[];
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const advancedId = React.useId();
+  if (!filters.length) return null;
+  const declared = filters.filter((f) => f.id !== "runtime-linkage");
+  const primary = declared.some((filter) => filter.alwaysVisible !== undefined)
+    ? declared.filter((filter) => filter.alwaysVisible)
+    : primaryFilterIds
+      ? [...new Set(primaryFilterIds)].flatMap((id) => declared.filter((filter) => filter.id === id))
+      : declared.filter((filter) => filter.op !== "contains");
+  const advanced = declared.filter((f) => !primary.includes(f));
+  const activeAdvanced = advanced.filter((f) => f.values.length).length;
+  const active = filters.flatMap((f) =>
+    f.op === "in"
+      ? f.values.map((value, index) => ({
+          id: JSON.stringify([f.id, index]),
+          label: `${f.label}：${String(value)}`,
+        }))
+      : f.values.length
+        ? [{ id: JSON.stringify([f.id, -1]), label: `${f.label}：${f.values.join(" — ")}` }]
+        : [],
+  );
+  return (
+    <section
+      aria-label="看板筛选"
+      className="screen-only mb-3 flex flex-col gap-2 border border-border bg-card p-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-1">
+          {primary.map((f) => (
+            <FilterControl key={f.id} filter={f} document={doc} call={call} onChange={onChange} />
+          ))}
+          {!!advanced.length && (
+            <Button
+              variant={expanded ? "secondary" : "outline"}
+              aria-expanded={expanded}
+              aria-controls={advancedId}
+              onClick={() => setExpanded(!expanded)}
+            >
+              <SlidersHorizontal data-icon="inline-start" />
+              更多筛选
+              {activeAdvanced > 0 && <Badge variant="secondary">{activeAdvanced}</Badge>}
+            </Button>
+          )}
+          {!!active.length && (
+            <IconAction label="重置全部筛选" onClick={onClear} size="icon-sm">
+              <RotateCcw />
+            </IconAction>
+          )}
+        </div>
+        {!readOnly && !!declared.length && <FilterParameters call={call} tableId={tableId} document={doc} filters={declared} onApply={onApply} />}
+      </div>
+      {!!advanced.length && (
+        <div className="filter-advanced-row" data-expanded={expanded} inert={!expanded}>
+          <div className="min-h-0 overflow-hidden">
+            <div id={advancedId} aria-label="更多筛选条件" className="flex flex-wrap items-center gap-2">
+              {advanced.map((f) => (
+                <FilterControl key={f.id} filter={f} document={doc} call={call} onChange={onChange} />
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+      <div className="filter-active-row" data-active={!!active.length} inert={!active.length}>
+      <div className="min-h-0 overflow-hidden">
+      <ActiveFilters
+        items={active}
+        showClear={false}
+        onRemove={(token) => {
+          const [id, index] = JSON.parse(token);
+          const filter = filters.find((f) => f.id === id)!;
+          onChange(
+            id,
+            index < 0 ? [] : filter.values.filter((_, i) => i !== index),
+          );
+        }}
+        onClear={onClear}
+      />
+      </div>
+      </div>
+    </section>
+  );
+}

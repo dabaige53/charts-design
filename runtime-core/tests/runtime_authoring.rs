@@ -7,7 +7,6 @@ use tempfile::TempDir;
 fn service(temp: &TempDir) -> Service {
     Service::new(
         &temp.path().join("runtime"),
-        None,
         Some(&temp.path().join("project")),
     )
     .unwrap()
@@ -54,7 +53,7 @@ fn doctor_rejects_digits_only_in_filter_titles() {
     }
 }
 
-// @wu-test type=integration | scope=dashboard_doctor layout warnings | protects=KPI mixing and undersized cards are missed, lack repair evidence, or prevent saving and publishing
+// @wu-test type=integration | scope=dashboard_doctor layout warnings | protects=KPI mixing and undersized cards are missed, lack repair evidence, or prevent saving and publication preview
 #[test]
 fn doctor_warns_about_layout_without_blocking_delivery() {
     let temp = TempDir::new().unwrap();
@@ -167,14 +166,13 @@ fn doctor_warns_about_layout_without_blocking_delivery() {
             assert!(!warning["rule"].as_str().unwrap().is_empty());
         }
     }
-    let published = service
+    let preview = service
         .call(
-            "dashboard_publish",
-            &json!({"dashboardId":"board","revision":saved["revision"]}),
+            "workspace_preview",
+            &json!({"dashboardId":"board","expectedRevision":saved["revision"]}),
         )
         .unwrap();
-    assert_eq!(published["ok"], true);
-    assert_eq!(published["publishedRevision"], saved["revision"]);
+    assert!(preview["previewToken"].is_string());
 
     let arranged = service
         .call(
@@ -189,7 +187,7 @@ fn doctor_warns_about_layout_without_blocking_delivery() {
     assert_eq!(arranged["doctor"]["warnings"], json!([]));
 }
 
-// @wu-test type=integration | scope=dashboard_doctor table capacity and grid gaps | protects=confirmed table and empty-row layout risks are missed, hidden columns or clear rows are misreported, or warnings block delivery
+// @wu-test type=integration | scope=dashboard_doctor table capacity and grid gaps | protects=confirmed table and empty-row layout risks are missed, hidden columns or clear rows are misreported, or warnings block publication preview
 #[test]
 fn doctor_warns_about_table_capacity_and_full_width_gaps() {
     let temp = TempDir::new().unwrap();
@@ -302,13 +300,13 @@ fn doctor_warns_about_table_capacity_and_full_width_gaps() {
         .unwrap();
     assert_eq!(quick["passed"], true);
     assert_eq!(quick["warnings"], saved["doctor"]["warnings"]);
-    let published = service
+    let preview = service
         .call(
-            "dashboard_publish",
-            &json!({"dashboardId":"board","revision":saved["revision"]}),
+            "workspace_preview",
+            &json!({"dashboardId":"board","expectedRevision":saved["revision"]}),
         )
         .unwrap();
-    assert_eq!(published["ok"], true);
+    assert!(preview["previewToken"].is_string());
 }
 
 // @wu-test type=boundary | scope=CSV initialization | protects=missing values, identifiers and invalid structure are silently reinterpreted

@@ -5,7 +5,6 @@ use super::{
     error::{require, Error, Result},
     mcp::{Gateway, Lifetime},
     model,
-    query::QueryRunner,
     service::{string, Service},
     versions::Versions,
     view::LocalView,
@@ -48,34 +47,21 @@ const READING: &[&str] = &[
     "dataset_export",
 ];
 const PREVIEW: &[&str] = &[
-    "dashboard_saved_queries",
-    "dashboard_save_query",
     "dashboard_get",
     "dashboard_preview",
     "dashboard_list",
-    "dashboard_refresh",
     "dashboard_view",
     "dashboard_filter_options",
     "component_data",
-    "query_inspect",
-    "semantic_inspect",
     "runtime_info",
     "runtime_keepalive",
     "runtime_report_error",
-    "dashboard_export",
-    "dashboard_export_read",
-    "dataset_export",
 ];
 const VIEW: &[&str] = &[
-    "dashboard_saved_queries",
-    "dashboard_save_query",
     "dashboard_get",
     "dashboard_view",
-    "dashboard_refresh",
     "dashboard_filter_options",
     "component_data",
-    "query_inspect",
-    "semantic_inspect",
     "statistical_render",
     "dashboard_annotations",
     "dashboard_list",
@@ -83,14 +69,18 @@ const VIEW: &[&str] = &[
     "runtime_info",
     "runtime_keepalive",
     "runtime_report_error",
-    "dashboard_export",
-    "dashboard_export_read",
-    "dataset_export",
     "legacy_render",
 ];
 const EDIT: &[&str] = &[
+    "dashboard_saved_queries",
+    "dashboard_save_query",
+    "dashboard_refresh",
+    "dataset_export",
+    "dashboard_export",
+    "dashboard_export_read",
+    "query_inspect",
+    "semantic_inspect",
     "dashboard_submit",
-    "dashboard_publish",
     "dashboard_annotations_update",
     "dashboard_patch",
     "dashboard_edit_begin",
@@ -106,16 +96,11 @@ const EDIT: &[&str] = &[
     "dashboard_export_site",
     "dashboard_version_status",
     "dashboard_version_get",
-    "dashboard_version_publish",
     "dashboard_version_delete",
     "dashboard_version_delete_preview",
     "dashboard_version_delete_status",
     "dashboard_version_delete_retry",
     "dashboard_version_query",
-    "dashboard_share_status",
-    "dashboard_share_publish",
-    "dashboard_share_delete",
-    "dashboard_share_replace",
 ];
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
@@ -252,7 +237,6 @@ pub struct Settings {
     pub secret: Vec<u8>,
     pub share_hours: f64,
     pub default_project: String,
-    pub sources: Option<PathBuf>,
     pub stateless: bool,
     pub allowed_hosts: Vec<String>,
     pub insecure: bool,
@@ -425,7 +409,6 @@ impl Settings {
                 .collect()
         };
         let guard_hosts = explicit || !allowed_hosts.is_empty() || insecure;
-        let sources = get("sources", "CHARTS_SOURCES", "");
         let base = url.path().trim_end_matches('/').to_owned();
         Ok(Self {
             workspace,
@@ -438,11 +421,6 @@ impl Settings {
             secret,
             share_hours,
             default_project,
-            sources: if sources.is_empty() {
-                None
-            } else {
-                Some(PathBuf::from(sources))
-            },
             stateless: args["stateless"] == true
                 || !get("stateless", "CHARTS_STATELESS", "").is_empty()
                 || cloud::cloud_enabled()?,
@@ -562,7 +540,6 @@ pub struct RemoteServer {
     pub settings: Settings,
     pub signer: Signer,
     services: Mutex<BTreeMap<String, Arc<Service>>>,
-    queries: Option<QueryRunner>,
     database: Option<CloudDatabase>,
     pub shares: Option<super::shares::CloudShares>,
     attempts: Mutex<BTreeMap<(String, String), (usize, i64)>>,
@@ -583,12 +560,9 @@ impl RemoteServer {
         } else {
             None
         };
-        let queries = if settings.role == "workspace" {
+        if settings.role == "workspace" {
             fs::create_dir_all(&settings.workspace)?;
-            Some(QueryRunner::new(settings.sources.as_deref())?)
-        } else {
-            None
-        };
+        }
         if database.is_none() && settings.role == "workspace" {
             Connection::open(settings.runtime.join("server-state.sqlite3"))?.execute_batch("CREATE TABLE IF NOT EXISTS share_generations(project TEXT,dashboard TEXT,generation INTEGER,PRIMARY KEY(project,dashboard));")?;
         }
@@ -596,7 +570,6 @@ impl RemoteServer {
             settings,
             signer,
             services: Mutex::new(BTreeMap::new()),
-            queries,
             database,
             shares,
             attempts: Mutex::new(BTreeMap::new()),
@@ -692,16 +665,9 @@ impl RemoteServer {
         }
         let mut service = Service::new(
             &self.settings.runtime.join("projects").join(&name),
-            None,
             Some(&path),
         )?;
         service.project_name = name.clone();
-        service.queries = self
-            .queries
-            .as_ref()
-            .ok_or_else(|| Error::new("FORBIDDEN", "Sharing hosts have no author workspace"))?
-            .clone();
-        service.views = LocalView::new(service.store.data.clone(), Some(service.queries.clone()));
         let service = Arc::new(service);
         services.insert(name, service.clone());
         Ok(service)
@@ -952,6 +918,9 @@ impl RemoteServer {
                 }
             }
         }
+        if ["dashboard_get", "dashboard_preview"].contains(&name) && result["document"].is_object() {
+            result["document"]["publicationAvailable"] = json!(principal.admin);
+        }
         if !principal.admin {
             if name == "runtime_info" {
                 result.as_object_mut().unwrap().retain(|key, _| {
@@ -995,25 +964,6 @@ impl Gateway for RemoteServer {
         )?;
         Ok((self.service(&name)?, args))
     }
-    fn definitions(&self) -> Vec<Value> {
-        let mut tools = super::contract::tool_definitions(true, true);
-        tools.retain(|v| v["name"] != "dashboard_export_open");
-        for(name,description,properties)in[("dashboard_share","Create an expiring browser link to a saved dashboard. Share only when requested; use dashboard_share_publish for independent keyed copies.",json!({"dashboardId":{"type":"string"},"dashboardIds":{"type":"array","items":{"type":"string"},"uniqueItems":true},"access":{"enum":["view","edit"]},"annotationMode":{"enum":["view","annotate"]},"expiresInHours":{"type":"number","minimum":1,"maximum":8784},"projectRoot":{"type":"string"}})),("dashboard_share_revoke","Revoke previously issued browser links to a dashboard without deleting content.",json!({"dashboardId":{"type":"string"},"projectRoot":{"type":"string"}}))]{tools.push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":["dashboardId"],"additionalProperties":false},"annotations":{"readOnlyHint":false,"destructiveHint":name.ends_with("revoke"),"idempotentHint":false,"openWorldHint":false},"_meta":{"ui":{"visibility":["app"]}}}));}
-        tools
-    }
-    fn handle(&self, name: &str, args: &Value, service: &Arc<Service>) -> Result<Option<Value>> {
-        match name {
-            "dashboard_share" => Ok(Some(self.share(&service.project_name, args)?)),
-            "dashboard_share_revoke" => {
-                let board = string(args, "dashboardId")?;
-                service.store.revision(board)?;
-                Ok(Some(
-                    json!({"dashboardId":board,"revoked":true,"generation":self.generation(&service.project_name,board,true)?}),
-                ))
-            }
-            _ => Ok(None),
-        }
-    }
     fn decorate(
         &self,
         name: &str,
@@ -1021,7 +971,11 @@ impl Gateway for RemoteServer {
         result: Value,
         service: &Arc<Service>,
     ) -> Result<Value> {
-        self.decorate_result(name, result, service, true)
+        let mut result = self.decorate_result(name, result, service, true)?;
+        if ["dashboard_get", "dashboard_preview"].contains(&name) && result["document"].is_object() {
+            result["document"]["publicationAvailable"] = json!(true);
+        }
+        Ok(result)
     }
 }
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {

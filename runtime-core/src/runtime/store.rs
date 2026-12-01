@@ -308,7 +308,7 @@ impl Store {
                     None
                 }
             });
-        let view = super::view::LocalView::new(self.data.clone(), None);
+        let view = super::view::LocalView::new(self.data.clone());
         let prepared = view.prepare_select(doc, None, None, None, changed.as_deref(), false)?;
         let mut computed = prepared["computed"].clone();
         if let Some(filters) = doc["manifest"]["filters"].as_array() {

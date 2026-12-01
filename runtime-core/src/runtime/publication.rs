@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
+    io::Read,
     path::{Component, Path},
     time::Duration,
 };
@@ -43,9 +44,13 @@ struct DraftConfig {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Bundle {
     pub origin: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
     pub product: String,
     pub document: Value,
     pub files: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub executable_files: BTreeSet<String>,
     pub collector: Option<CollectorSpec>,
 }
 
@@ -71,7 +76,7 @@ fn project(service: &Service) -> Result<&Path> {
         .ok_or_else(|| Error::new("PROJECT_REQUIRED", "请选择原项目"))
 }
 
-fn read_project_file(root: &Path, name: &str) -> Result<String> {
+fn open_project_file(root: &Path, name: &str) -> Result<fs::File> {
     let relative = Path::new(name);
     require(
         relative
@@ -87,7 +92,7 @@ fn read_project_file(root: &Path, name: &str) -> Result<String> {
         "发布文件超出声明目录",
         "INVALID_PATH",
     )?;
-    Ok(fs::read_to_string(file)?)
+    Ok(fs::File::open(file)?)
 }
 
 fn draft_config(root: &Path, board: &str) -> Result<(std::path::PathBuf, DraftConfig)> {
@@ -98,7 +103,7 @@ fn draft_config(root: &Path, board: &str) -> Result<(std::path::PathBuf, DraftCo
             "采集目录超出项目",
             "INVALID_PATH",
         )?;
-        serde_json::from_str(&read_project_file(&folder, "publication.json")?)?
+        serde_json::from_reader(open_project_file(&folder, "publication.json")?)?
     } else {
         DraftConfig::default()
     };
@@ -123,8 +128,21 @@ fn prepare(service: &Service, args: &Value) -> Result<Bundle> {
     check_dashboard(service, &doc)?;
     let (folder, config) = draft_config(root, board)?;
     let mut files = BTreeMap::new();
+    #[cfg(unix)]
+    let mut executable_files = BTreeSet::new();
+    #[cfg(not(unix))]
+    let executable_files = BTreeSet::new();
     for name in config.files {
-        let content = read_project_file(&folder, &name)?;
+        let mut file = open_project_file(&folder, &name)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if file.metadata()?.permissions().mode() & 0o111 != 0 {
+                executable_files.insert(name.clone());
+            }
+        }
+        let mut content = String::new();
+        file.read_to_string(&mut content)?;
         require(
             files.insert(name, content).is_none(),
             "发布文件声明重复",
@@ -153,11 +171,13 @@ fn prepare(service: &Service, args: &Value) -> Result<Bundle> {
     }
     Ok(Bundle {
         origin,
+        project_name: Some(service.project_name.clone()),
         product: config
             .product
             .unwrap_or_else(|| service.project_name.clone()),
         document,
         files,
+        executable_files,
         collector: config.collector,
     })
 }
@@ -229,22 +249,25 @@ impl Targets {
                 settings.default_workspace = Some(name.to_owned());
             }
         }
-        for (name, target) in &settings.workspaces {
+        settings.validate()?;
+        Ok(settings)
+    }
+    fn validate(&self) -> Result<()> {
+        for (name, target) in &self.workspaces {
             model::check_identifier(name)?;
-            super::local_shares::validate_service_url(&target.url)?;
+            validate_workspace_url(&target.url)?;
         }
-        if let Some(name) = &settings.default_workspace {
+        if let Some(name) = &self.default_workspace {
             require(
-                settings.workspaces.contains_key(name),
+                self.workspaces.contains_key(name),
                 "默认发布工作区未配置",
                 "INVALID_CONFIG",
             )?;
         }
-        Ok(settings)
+        Ok(())
     }
-    fn select(&self, args: &Value) -> Result<(&str, &Target)> {
-        let name = args["targetWorkspace"]
-            .as_str()
+    fn select(&self, name: Option<&str>) -> Result<(&str, &Target)> {
+        let name = name
             .or(self.default_workspace.as_deref())
             .ok_or_else(|| Error::new("INVALID_ARGUMENT", "请选择目标工作区"))?;
         self.workspaces
@@ -253,6 +276,15 @@ impl Targets {
             .ok_or_else(|| Error::new("INVALID_ARGUMENT", "未知的发布工作区"))
     }
 }
+pub(super) fn validate_workspace_url(address: &str) -> Result<()> {
+    super::local_shares::validate_service_url(address).map_err(|_| {
+        Error::new(
+            "INVALID_CONFIG",
+            "工作区地址须使用 HTTPS，本机回环地址可以使用 HTTP",
+        )
+    })
+}
+
 impl Target {
     fn request(&self, method: reqwest::Method, path: &str, body: Option<Vec<u8>>) -> Result<Value> {
         let token = env::var(&self.token_env)
@@ -323,7 +355,7 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
             "PREVIEW_CHANGED",
         )?;
         let settings = Targets::load(service)?;
-        let (target_name, target) = settings.select(args)?;
+        let (target_name, target) = settings.select(args["targetWorkspace"].as_str())?;
         let mut result = target.request(
             reqwest::Method::PUT,
             &format!("boards/{}", bundle.key()?),
@@ -378,9 +410,14 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
             }
             Ok(status)
         }
-        "workspace_targets" => Ok(
-            json!({"workspaces":settings.workspaces.keys().map(|name|json!({"name":name})).collect::<Vec<_>>(),"defaultWorkspace":settings.default_workspace}),
-        ),
+        "workspace_targets" => {
+            let workspaces: Vec<_> = settings
+                .workspaces
+                .iter()
+                .map(|(name, target)| json!({"name":name,"url":target.url}))
+                .collect();
+            Ok(json!({"workspaces":workspaces,"defaultWorkspace":settings.default_workspace}))
+        }
         "workspace_catalog" => {
             let mut dashboards = Vec::new();
             let mut unavailable = Vec::new();
@@ -402,7 +439,7 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
             Ok(json!({"dashboards":dashboards,"unavailable":unavailable}))
         }
         "workspace_collect" | "workspace_inspect" | "workspace_schedule" => {
-            let (_, target) = settings.select(args)?;
+            let (_, target) = settings.select(args["targetWorkspace"].as_str())?;
             let id = string(args, "dashboardId")?;
             model::check_identifier(id)?;
             if name == "workspace_schedule" {

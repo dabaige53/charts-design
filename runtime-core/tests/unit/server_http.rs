@@ -9,7 +9,6 @@ fn local() -> (tempfile::TempDir, Arc<LocalState>) {
     let service = Arc::new(
         Service::new(
             &root.path().join("runtime"),
-            None,
             Some(&root.path().join("project")),
         )
         .unwrap(),
@@ -411,12 +410,7 @@ fn annotations_keep_separate_revision_and_author_management_rules() {
     );
     assert_eq!(removed["annotations"], json!([]));
     assert_eq!(state.service.store.revision("main").unwrap(), revision);
-    let legacy = Service::new(
-        &tempfile::tempdir().unwrap().path().join("legacy"),
-        None,
-        None,
-    )
-    .unwrap();
+    let legacy = Service::new(&tempfile::tempdir().unwrap().path().join("legacy"), None).unwrap();
     assert_eq!(
         annotation_response(&legacy, "main", None, true, true, None)
             .unwrap_err()

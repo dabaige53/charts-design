@@ -8,7 +8,7 @@ import type { Document } from "./types";
 export function AnalyticalReportPage({ document, component, refresh }: React.ComponentProps<typeof ReportView> & { refresh?: React.ReactNode }) {
   return (
     <main className="analytical-report-page">
-      <div className="flex flex-wrap items-center justify-between gap-2"><DataUpdatedAt value={document.snapshot?.updatedAt} />{refresh}</div>
+      <div className="flex flex-wrap items-center justify-end gap-2">{refresh ?? <DataUpdatedAt value={document.snapshot?.updatedAt} />}</div>
       <ReportView document={document} component={component} />
     </main>
   );

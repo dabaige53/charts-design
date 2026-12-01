@@ -11,8 +11,6 @@ pub const DOCUMENT_WRITES: &[&str] = &[
     "dashboard_patch",
     "dashboard_restore",
     "dataset_import",
-    "dataset_attach",
-    "query_execute",
     "dashboard_migrate",
     "dashboard_migration_rollback",
 ];
@@ -73,12 +71,15 @@ pub fn tool_definitions(remote: bool, include_clients: bool) -> Vec<Value> {
         if maintenance_tool(name) || remote && name == "dashboard_export_open" || !include_clients && !author_tool(name) { return None; }
         let mut definition = value.clone();
         definition["name"] = json!(name);
+        if remote && ["dashboard_get", "dashboard_preview"].contains(&name.as_str()) {
+            definition["description"] = json!(format!("{} Remote document.publicationAvailable indicates whether the caller can access publication workspace tools.", definition["description"].as_str().unwrap_or_default()));
+        }
         definition["inputSchema"]["properties"]["projectRoot"] = json!({"type":"string", "description": if remote { "Project name inside the server workspace. Pass it on every call; omission uses the startup default, never the last project." } else { "Absolute project asset directory. Pass it on every project request; omission uses only the startup default, never the last project." }});
         if DOCUMENT_WRITES.contains(&name.as_str()) {
             definition["description"] = json!(format!("{}{}", definition["description"].as_str().unwrap_or_default(), WRITE_RESPONSE_HELP));
             definition["inputSchema"]["properties"]["responseMode"] = json!({"type":"string","enum":["summary","full"],"default":"summary","description":"summary returns a compact write receipt; full retains the complete document for editors. MCP only."});
         }
-        definition["annotations"] = json!({"readOnlyHint":read_only(name),"destructiveHint":member("destructive",name),"idempotentHint":name=="dashboard_share_publish" || read_only(name) && name!="runtime_keepalive","openWorldHint":(["dashboard_share_publish","dashboard_share_replace","dashboard_share_delete","workspace_publish","workspace_collect","workspace_collection_status","workspace_schedule","workspace_catalog","workspace_inspect"].contains(&name.as_str()))});
+        definition["annotations"] = json!({"readOnlyHint":read_only(name),"destructiveHint":member("destructive",name),"idempotentHint":read_only(name) && name!="runtime_keepalive","openWorldHint":(["workspace_publish","workspace_collect","workspace_collection_status","workspace_schedule","workspace_catalog","workspace_inspect"].contains(&name.as_str()))});
         if !author_tool(name) { definition["_meta"] = json!({"ui":{"visibility":["app"]}}); }
         if name == "dashboard_preview" && super::assets::ui_build_id() != "unavailable" { definition["_meta"] = json!({"ui":{"resourceUri":super::assets::ui_resource_uri()}}); }
         Some(definition)
@@ -139,7 +140,7 @@ pub fn write_receipt(name: &str, args: &Value, result: &Value) -> Result<Value> 
                 }
             }
         }
-        "dataset_import" | "dataset_attach" | "query_execute" => {
+        "dataset_import" => {
             let id = args["datasetId"]
                 .as_str()
                 .ok_or_else(|| Error::new("INVALID_ARGUMENT", "datasetId required"))?;

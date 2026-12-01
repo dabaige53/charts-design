@@ -41,6 +41,55 @@ fn share_token(server: &RemoteServer, args: Value) -> String {
         .1
         .into()
 }
+
+// @wu-test type=boundary | scope=remote publication availability | protects=project editors being offered administrator-only publication tools
+#[test]
+fn publication_availability_follows_remote_principal() {
+    let (_dir, server) = host();
+    let service = board(&server, "main");
+    let token = share_token(&server, json!({"dashboardId":"main","access":"edit"}));
+    let editor = server.principal(&token, "project").unwrap();
+    let admin = server
+        .principal("native-test-author-credential", "project")
+        .unwrap();
+    for (principal, available) in [(&editor, false), (&admin, true)] {
+        for name in ["dashboard_get", "dashboard_preview"] {
+            let result = server
+                .call_viewer("project", name, json!({"dashboardId":"main"}), principal)
+                .unwrap();
+            assert_eq!(result["document"]["publicationAvailable"], available);
+        }
+    }
+    assert_eq!(
+        server
+            .call_viewer("project", "workspace_targets", json!({}), &editor)
+            .err()
+            .unwrap()
+            .code,
+        "FORBIDDEN"
+    );
+    assert!(server
+        .call_viewer(
+            "project",
+            "dashboard_patch",
+            json!({"dashboardId":"main","expectedRevision":1,"operations":[{"op":"set_title","value":"edited"}]}),
+            &editor,
+        )
+        .is_ok());
+    let result = server
+        .decorate("dashboard_get", &json!({}), json!({"document":{}}), &service)
+        .unwrap();
+    assert_eq!(result["document"]["publicationAvailable"], true);
+}
+
+// @wu-test type=behavior | scope=MCP tool declarations | protects=advertising the removed query execution tool
+#[test]
+fn removed_query_tool_is_not_discoverable() {
+    assert!(super::super::contract::tool_schema("query_execute").is_none());
+    assert!(!super::super::contract::tool_definitions(true, true)
+        .iter()
+        .any(|tool| tool["name"] == "query_execute"));
+}
 #[test]
 fn signing_roundtrip_rejects_tamper_kind_and_expiry() {
     let signer = Signer::new(b"01234567890123456789012345678901".to_vec()).unwrap();

@@ -1,5 +1,5 @@
 //! Run publication collectors in an isolated, disposable container.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -170,10 +170,13 @@ fn run_with_timeout(command: &mut Command, timeout_seconds: u64) -> Result<()> {
 
 pub fn collect(
     files: &BTreeMap<String, String>,
+    executable_files: &BTreeSet<String>,
     collector: &CollectorSpec,
     runtime: &RunnerConfig,
 ) -> Result<Value> {
     validate(files, collector, runtime)?;
+    #[cfg(not(unix))]
+    let _ = executable_files;
     let root = fs::canonicalize(&runtime.run_root)?;
     #[cfg(unix)]
     {
@@ -221,7 +224,12 @@ pub fn collect(
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(target, fs::Permissions::from_mode(0o644))?;
+            let mode = if executable_files.contains(name) {
+                0o755
+            } else {
+                0o644
+            };
+            fs::set_permissions(target, fs::Permissions::from_mode(mode))?;
         }
     }
     for name in &runtime.environment {
