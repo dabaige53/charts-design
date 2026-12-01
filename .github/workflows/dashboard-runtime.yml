@@ -39,7 +39,7 @@ jobs:
           if [ "$EVENT" = workflow_dispatch ] || [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
             echo 'tests=true' >> "$GITHUB_OUTPUT"
           else
-            git diff --name-only -z "$BASE" HEAD | node bin/ci-scope.mjs >> "$GITHUB_OUTPUT"
+            git diff --name-only --no-renames -z "$BASE" HEAD | node bin/ci-scope.mjs >> "$GITHUB_OUTPUT"
           fi
 
   environment:
@@ -221,6 +221,7 @@ jobs:
       - name: Publish to two configured workspaces and verify links, annotations and collection
         env:
           CHARTS_CORE_BIN: ${{ github.workspace }}/runtime-core/native/charts-design-core
+          CHARTS_TEST_REAL_CONTAINER: '1'
         run: |
           docker pull busybox:1.37.0
           bun run test:function

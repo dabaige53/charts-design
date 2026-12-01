@@ -5,14 +5,17 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 const { values, positionals } = parseArgs({
-  options: { base: { type: 'string', default: 'HEAD' } },
+  options: { base: { type: 'string', default: 'HEAD' }, related: { type: 'boolean' } },
   allowPositionals: true,
 });
 const root = process.cwd();
-const [testFile] = positionals;
+const [input] = positionals;
+const testFile = input && path.relative(root, path.resolve(input));
+const bunTest = /\.test\.[cm]?[jt]sx?$/;
+const rustTest = /^runtime-core\/tests\/([\w-]+)\.rs$/;
 if (positionals.length > 1 || (testFile !== undefined &&
-    (!/\.test\.[cm]?[jt]sx?$/.test(testFile) || !statSync(testFile, { throwIfNoEntry: false })?.isFile()))) {
-  throw new Error('用法：bun run verify:local [--base <commit>] [已有的单个 .test 文件]');
+    (!(bunTest.test(testFile) || rustTest.test(testFile)) || !statSync(testFile, { throwIfNoEntry: false })?.isFile()))) {
+  throw new Error('用法：bun run test [--base <commit>] [Bun 测试文件或 runtime-core/tests/<目标>.rs]');
 }
 
 function gitPaths(args) {
@@ -76,10 +79,35 @@ if (skills) run(process.execPath, ['run', 'check:skills']);
 if (rust) run('cargo', ['fmt', '--check'], path.join(root, 'runtime-core'));
 if (skipped.length) console.log('需按改动另选检查：', skipped.join('、'));
 if (!files.size) console.log(`工作区相对 ${values.base} 没有改动。`);
-if (testFile) {
-  const file = path.resolve(testFile);
-  const ui = path.join(root, 'runtime-ui');
-  const cwd = file.startsWith(ui + path.sep) ? ui : root;
-  run(process.execPath, ['test', file], cwd);
+const selected = new Set();
+if (testFile) selected.add(testFile);
+else if (values.related) {
+  for (const file of files) {
+    if (!existsSync(file)) continue;
+    if (bunTest.test(file) || rustTest.test(file)) {
+      selected.add(file);
+    } else if (/\.[cm]?[jt]sx?$/.test(file)) {
+      const stem = file.slice(0, -path.extname(file).length);
+      for (const ext of ['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts']) {
+        const sibling = `${stem}.test.${ext}`;
+        if (existsSync(sibling)) selected.add(sibling);
+      }
+    }
+  }
+}
+for (const file of selected) {
+  const target = rustTest.exec(file);
+  console.log(`运行测试文件：${file}`);
+  if (target) {
+    run('cargo', ['test', '--locked', '--test', target[1]], path.join(root, 'runtime-core'));
+  } else {
+    const cwd = file.startsWith('runtime-ui/') ? path.join(root, 'runtime-ui') : root;
+    run(process.execPath, ['test', path.resolve(file)], cwd);
+  }
+}
+if (values.related && files.size && !selected.size) {
+  console.log('未匹配到测试文件，本次仅做静态检查。若改动影响行为，请指定相关用例。');
+} else if (values.related && !testFile && [...files].some(file => file.endsWith('.rs') && !rustTest.test(file))) {
+  console.log('Rust 源码或共享测试模块有改动，请另选覆盖该行为的 Cargo 用例。');
 }
 console.log(`本地检查耗时 ${(performance.now() / 1000).toFixed(2)} 秒。`);

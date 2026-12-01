@@ -70,7 +70,7 @@ charts-design-runtime --project-root /absolute/path/project export overview --fo
 - [文档目录](docs/README.md)：按产品、实现和运维查找说明。
 - [开发入口](AGENTS.md)：源码职责、变更边界与验证要求。
 
-源码开发执行 `bun run setup` 准备锁定依赖。日常修改后运行 `bun run verify:local`，可在命令末尾指定一个相关的 Bun 测试文件。需要预览时用 `bun run native:build` 和 `bun run ui:prepare` 准备运行时和网页。PR 和 `main` 的验证由 GitHub Actions 执行，见[开发检查](docs/operations/testing.md)。
+源码开发执行 `bun run setup` 准备锁定依赖。日常修改后运行 `bun run test`，也可以在命令末尾指定一个 Bun 测试文件或 Rust 集成测试文件。需要预览时用 `bun run native:build` 和 `bun run ui:prepare` 准备运行时和网页。PR 和 `main` 的验证由 GitHub Actions 执行，见[开发检查](docs/operations/testing.md)。
 
 ## 开源协议
 

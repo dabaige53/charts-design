@@ -20,11 +20,14 @@ function fixture() {
   return root;
 }
 
-// @wu-test type=behavior | scope=CI范围 | protects=纯文档触发构建或源码变更跳过测试
-test('only documentation changes skip the complete checks', () => {
-  assert.equal(requiresTests(['docs/operations/testing.md', 'README.md']), false);
-  for (const file of ['runtime-ui/src/app.tsx', 'runtime-core/src/runtime/service.rs', 'skills/analytical-reports/SKILL.md', '.github/workflows/dashboard-runtime.yml', 'new-config.json']) {
-    assert.equal(requiresTests(['docs/README.md', file]), true, file);
+// @wu-test type=behavior | scope=CI范围 | protects=维护文件触发原生构建或混合改动漏跑产品验证
+test('maintenance changes skip product jobs and mixed changes retain them', () => {
+  const maintenance = ['docs/operations/testing.md', 'README.md', 'skills/analytical-reports/SKILL.md',
+    'bin/setup-worktree-skills.mjs', 'bin/check-doc-links.js', 'tests/development/workflow.test.mjs'];
+  assert.equal(requiresTests(maintenance), false);
+  for (const file of ['runtime-ui/src/app.tsx', 'runtime-core/src/runtime/service.rs', 'skills/executive-charts/scripts/card.py',
+    'bin/install-native.mjs', '.github/workflows/dashboard-runtime.yml', 'new-config.json']) {
+    assert.equal(requiresTests([...maintenance, file]), true, file);
   }
 });
 

@@ -21,11 +21,11 @@ Rust 工具链由 `runtime-core/rust-toolchain.toml` 固定，依赖由 `runtime
 
 ## 按改动选择检查
 
-在仓库根目录运行 `bun run verify:local`。它检查当前工作区相对 `HEAD` 的变更，包含暂存、新建且未忽略的文件。检查已提交的分支改动时，用 `bun run verify:local --base <分支起点提交>`。没有改动时会明确提示。
+在仓库根目录运行 `bun run test`。它检查工作区相对 `HEAD` 的改动，包括已暂存和未忽略的新文件。检查已提交的分支改动时，加上 `--base <分支起点提交>`。只做静态检查时用 `bun run verify:local`。
 
 本地反馈目标是依赖就绪后几秒。入口解析改动的 JS、TS、JSX、TSX、CSS、JSON、YAML 和 TOML。Rust 源文件改动运行 crate 的 `cargo fmt --check`，文档改动或文件删除检查链接和锚点，Skill 正文改动同时检查 Skill 引用。其他文件会列出，供开发者选择相应检查。首次准备依赖、Rust 编译和需要外部服务的用例单独计时。
 
-行为改动要验证具体结果。Bun 用例可随快速检查一起运行，每次指定一个测试文件。组件用例会从 UI 目录启动并加载 DOM 环境。Rust 改动单独运行受影响的用例，复用 Cargo 调试缓存。纯文字修改在链接检查通过后即可结束。
+`bun run test` 运行改动的 Bun 测试文件、与改动的 JS 或 TS 文件同目录同名的测试，以及改动的 `runtime-core/tests/<目标>.rs` 集成测试。它按文件名匹配。涉及跨模块行为或 Rust 源码时，按实际影响选用例。传入一个测试文件后只运行该文件的测试。UI 用例从 UI 目录启动并加载 DOM 环境。Rust 集成测试使用 `cargo test --locked --test <目标>`，复用调试缓存。只需一个 Rust 用例时，用下方 Cargo 命令。
 
 | 改动 | 本地定向检查 | CI |
 | --- | --- | --- |
@@ -39,10 +39,10 @@ Rust 工具链由 `runtime-core/rust-toolchain.toml` 固定，依赖由 `runtime
 
 ```sh
 # 共享请求队列
-bun run verify:local tests/runtime/request-queue.test.mjs
+bun run test tests/runtime/request-queue.test.mjs
 
 # 筛选参数组件
-bun run verify:local runtime-ui/src/filter-parameters.test.tsx
+bun run test runtime-ui/src/filter-parameters.test.tsx
 
 # Rust 导入类型与精度，快速检查后运行
 (cd runtime-core && cargo test --locked --test runtime_authoring csv_initialization_preserves_types_and_rejects_lossy_input -- --exact)
@@ -50,9 +50,9 @@ bun run verify:local runtime-ui/src/filter-parameters.test.tsx
 
 测试名与工作流以当前源码为准。不要通过放宽断言、跳过或删除仍有用的行为检查来得到绿色结果。本地全量套件、浏览器自动化和目标宿主验收需要当前任务授权。
 
-获准运行本地全量后，准备好依赖和共享 UI，在仓库根目录执行 `bun run test`。入口先由 Cargo 编译全部测试目标，再并行运行 Rust 单元、集成和文档测试、根目录 Bun 测试和 UI 组件测试。Bun 用例默认使用 Cargo 此次构建的原生程序，包含 Rust→Parquet→网页的数据校验。任一组失败都会保留诊断并使完整命令以非零状态退出。
+获准运行本地全量后，准备好依赖和共享 UI，在仓库根目录执行 `bun run test:full`。入口先由 Cargo 编译全部测试目标，再并行运行 Rust 单元、集成和文档测试、根目录 Bun 测试和 UI 组件测试。Bun 用例默认使用 Cargo 此次构建的原生程序，包含 Rust→Parquet→网页的数据校验。任一组失败都会保留诊断并使完整命令以非零状态退出。
 
-在 macOS 或 Linux 上，用 `/usr/bin/time -p bun run test` 的 `real` 值记录完整耗时。Rust 编译、测试进程启动、等待和退出都计入。对比时记录改动的文件类型和编译缓存状态；服务准备或首次安装依赖的时间另记。
+在 macOS 或 Linux 上，用 `/usr/bin/time -p bun run test:full` 的 `real` 值记录完整耗时。Rust 编译、测试进程启动、等待和退出都计入。对比时记录改动的文件类型和编译缓存状态；服务准备或首次安装依赖的时间另记。
 
 ## 本地准备与构建条件
 
@@ -64,7 +64,7 @@ bun run verify:local runtime-ui/src/filter-parameters.test.tsx
 
 ## CI 作业与产物
 
-PR 新建或更新、推送到 `main` 时自动运行 [Dashboard runtime](../../.github/workflows/dashboard-runtime.yml)。在 GitHub Actions 中查看对应提交。仅改 `docs/`、根目录 README、AGENTS 或 LICENSE 时，CI 运行静态、开发与部署脚本检查。其他改动走完整流程，包括 Skills 改动。
+PR 新建或更新、推送到 `main` 时自动运行 [Dashboard runtime](../../.github/workflows/dashboard-runtime.yml)。文档、Skill 的 Markdown 文件和[范围判定脚本](../../bin/ci-scope.mjs)列出的维护文件只触发静态、开发与部署脚本检查。Skill 可执行脚本、产品源码和未分类的路径触发完整流程。混合改动取较大范围。
 
 代码改动以该提交的静态检查、UI 类型与构建、Rust 与组件测试、容器冒烟和工作区发布验收均通过为准。需要确认生产部署时，另看 `main` 对应提交的部署作业。
 
