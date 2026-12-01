@@ -41,6 +41,10 @@ cargo fmt --manifest-path runtime-core/Cargo.toml -- --check
 
 完整 Rust 套件包含真实 PostgreSQL 工作区、查询与分享集成。运行前启动本机临时 PostgreSQL 17，并将 `CHARTS_TEST_DATABASE_URL` 指向回环地址上的测试管理员连接，例如 `postgresql://postgres:charts-ci-password@127.0.0.1:5432/postgres?sslmode=disable`。每个场景创建独立数据库和受限运行角色，执行正式迁移，再清理测试资产。缺少测试连接时，数据库验证返回失败。无需数据库的定向检查可使用 `--test runtime_authoring` 等单个目标。
 
+获准运行本地全量后，准备好依赖、共享 UI 和测试数据库，在仓库根目录执行 `bun run test`。入口先由 Cargo 编译全部测试目标，再并行运行 Rust 单元、集成和文档测试、根目录 Bun 测试和 UI 组件测试。Bun 用例默认使用 Cargo 此次构建的原生程序，包含 Rust→Parquet→网页的数据校验。任一组失败都会保留诊断并使完整命令以非零状态退出。
+
+在 macOS 或 Linux 上，用 `/usr/bin/time -p bun run test` 的 `real` 值记录完整耗时。Rust 编译、测试进程启动、等待和退出都计入。对比时记录改动的文件类型和编译缓存状态；服务准备或首次安装依赖的时间另记。
+
 ## 本地准备与构建条件
 
 需要预览、静态导出或安装更新时运行 `bun run ui:prepare`。它核对源码、脚本、配置、锁文件及完整产物；输入不变且产物有效时复用，否则构建一次。唯一应用产物目录为 `runtime-ui/dist/`。

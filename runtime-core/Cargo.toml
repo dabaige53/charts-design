@@ -61,3 +61,10 @@ strip = true
 
 [profile.dev]
 debug = 0
+
+# Real share keys and PostgreSQL SCRAM logins exercise these loops in local tests.
+[profile.test.package.sha2]
+opt-level = 3
+
+[profile.test.package.postgres-protocol]
+opt-level = 3
