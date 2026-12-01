@@ -7,7 +7,6 @@ use super::{
     serialization::{equivalent_json, json_bytes, utcnow},
     structure,
 };
-use fs2::FileExt;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::{
@@ -1386,7 +1385,7 @@ impl Store {
             .write(true)
             .truncate(false)
             .open(folder.join(".mirror.lock"))?;
-        lock.lock_exclusive()?;
+        lock.lock()?;
         let mut db = self.connect()?;
         let tx = db.transaction()?;
         if draft {
@@ -1452,7 +1451,7 @@ impl Store {
             }
         }
         tx.commit()?;
-        FileExt::unlock(&lock)?;
+        lock.unlock()?;
         Ok(())
     }
     pub fn migrate(&self, board: &str, expected: i64) -> Result<Value> {

@@ -59,7 +59,7 @@ impl Bundle {
         publication_key(&self.origin, string(&self.document, "id")?)
     }
     pub fn token(&self) -> Result<String> {
-        Ok(hex::encode(Sha256::digest(serde_json::to_vec(self)?)))
+        Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(self)?)))
     }
 }
 

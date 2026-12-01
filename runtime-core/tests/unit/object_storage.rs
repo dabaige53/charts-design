@@ -180,7 +180,7 @@ fn cos_transport_preserves_private_headers_streams_and_paginated_objects() {
         .unwrap();
     fixture.reply(200, b"PAR1payloadPAR1");
     let target = temp.path().join("download.parquet");
-    let hash = hex::encode(sha2::Sha256::digest(b"PAR1payloadPAR1"));
+    let hash = format!("{:x}", sha2::Sha256::digest(b"PAR1payloadPAR1"));
     assert!(storage
         .download_file("data/rows.parquet", &target, Some(15), &hash)
         .unwrap());
@@ -377,6 +377,25 @@ fn cos_pages_preserve_version_ids_and_reject_stalled_or_escaped_markers() {
     let missing = br#"<ListVersionsResult><IsTruncated>false</IsTruncated><Version><Key>shares/one/a</Key><Size>1</Size></Version></ListVersionsResult>"#;
     assert!(parse_listing(missing, "shares/one/", true, "", "").is_err());
     assert!(delete_body(&[]).is_err());
+}
+
+// @wu-test type=boundary | scope=COS deletion XML | protects=object keys or version IDs with markup or carriage returns change value in a delete request
+#[test]
+fn delete_body_preserves_special_characters_in_keys_and_versions() {
+    let key = "shares/one/中文<&>\"'\r";
+    let version = "版本<&>\"'\r";
+    let body = delete_body(&[Entry {
+        key: key.into(),
+        version: Some(version.into()),
+        size: 0,
+    }])
+    .unwrap();
+    let body = std::str::from_utf8(&body).unwrap();
+    assert!(body.contains("<Key>shares/one/中文&lt;&amp;&gt;&quot;&apos;&#13;</Key>"));
+    let xml = roxmltree::Document::parse(body).unwrap();
+    let object = xml.root_element().last_element_child().unwrap();
+    assert_eq!(object.first_element_child().unwrap().text(), Some(key));
+    assert_eq!(object.last_element_child().unwrap().text(), Some(version));
 }
 
 // @wu-test type=behavior | scope=COS signing | protects=mis-encoded object keys or invalid signatures break private storage access

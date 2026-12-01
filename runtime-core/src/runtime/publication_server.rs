@@ -15,7 +15,6 @@ use axum::{
     response::{IntoResponse, Response},
     Json, Router,
 };
-use fs2::FileExt;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -136,7 +135,7 @@ impl Workspace {
             .truncate(false)
             .write(true)
             .open(root.join("service.lock"))?;
-        lock.try_lock_exclusive()
+        lock.try_lock()
             .map_err(|_| invalid("已有发布进程管理此目录"))?;
         let manager = secret(&settings.manager_token_env)?;
         let reader = settings

@@ -603,8 +603,10 @@ impl Transfers {
                                 &compressed,
                                 if bulk { BULK_DECODED } else { TRANSFER_DECODED },
                             )?;
-                            received
-                                .insert(part.to_string(), json!(hex::encode(Sha256::digest(&raw))));
+                            received.insert(
+                                part.to_string(),
+                                json!(format!("{:x}", Sha256::digest(&raw))),
+                            );
                         }
                     }
                 }

@@ -433,6 +433,31 @@ fn transfer_recovery_validates_final_state_and_retains_retryable_state() {
     assert_eq!(diagnostic_code(Some("DATA_INCOMPLETE")), "DATA_INCOMPLETE");
 }
 
+// @wu-test type=boundary | scope=transfer state lock | protects=a second transfer writing the same state before the first releases its lock
+#[test]
+fn transfer_state_lock_rejects_a_second_client_until_first_closes() {
+    let directory = tempfile::tempdir().unwrap();
+    let caller = Arc::new(Scripted {
+        calls: Mutex::new(vec![]),
+        responses: Mutex::new(vec![].into()),
+    });
+    let options = json!({"state": directory.path().join("state.json")});
+    let open = || {
+        TransferClient::new(
+            caller.clone(),
+            directory.path(),
+            "https://example.test/mcp",
+            "project",
+            &options,
+            false,
+        )
+    };
+    let first = open().unwrap();
+    assert_eq!(open().err().unwrap().code, "TRANSFER_IN_USE");
+    drop(first);
+    assert!(open().is_ok());
+}
+
 // @wu-test type=boundary | scope=transfer state validation | protects=malformed state, unsupported bulk continuation and changed local data silently start a new upload
 #[test]
 fn transfer_state_and_source_boundaries_fail_before_network_writes() {

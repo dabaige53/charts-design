@@ -153,7 +153,7 @@ impl Gateway for LocalProjects {
         let service = if let Some(service) = services.get(&path) {
             service.clone()
         } else {
-            let key = hex::encode(Sha256::digest(path.to_string_lossy().as_bytes()));
+            let key = format!("{:x}", Sha256::digest(path.to_string_lossy().as_bytes()));
             let service = Service::new(
                 &self
                     .default

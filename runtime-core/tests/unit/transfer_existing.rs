@@ -89,7 +89,7 @@ fn native_transfer_validates_receipts_and_commits_once() {
         .unwrap();
     assert_eq!(
         status["receivedParts"]["0"],
-        hex::encode(Sha256::digest(json_bytes(&first).unwrap()))
+        format!("{:x}", Sha256::digest(json_bytes(&first).unwrap()))
     );
     assert!(status["receivedParts"].get("1").is_none());
     manager

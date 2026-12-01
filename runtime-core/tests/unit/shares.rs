@@ -2,6 +2,25 @@ use super::*;
 use std::io::Write;
 use std::sync::{Arc, Barrier};
 
+// @wu-test type=boundary | scope=publication credential hashing | protects=existing salts with leading zero bytes or uppercase digits becoming unreadable or malformed salts being accepted
+#[test]
+fn publication_key_digest_preserves_existing_salts() {
+    assert_eq!(
+        key_digest("12345678", "00A102030405060708090a0b0c0d0efe").unwrap(),
+        "0da9d9f6641701d051d72d84aa418b712481e265e13da7c16b2b09ed1fecaa38"
+    );
+    for salt in [
+        "+0A102030405060708090a0b0c0d0efe",
+        "00A102030405060708090a0b0c0d0efg",
+        "00A1",
+    ] {
+        assert_eq!(
+            key_digest("12345678", salt).unwrap_err().code,
+            "SHARE_UNAVAILABLE"
+        );
+    }
+}
+
 fn test_manager(path: &Path) -> CloudShares {
     let storage = Storage::private(path.to_owned(), "test-timer").unwrap();
     put_json(

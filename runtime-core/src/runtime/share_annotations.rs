@@ -5,7 +5,6 @@ use super::{
     object_storage::Storage,
     serialization::unix_seconds,
 };
-use fs2::FileExt;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde_json::{json, Value};
 use std::{
@@ -59,9 +58,9 @@ impl ShareAnnotations {
                     .create(true)
                     .truncate(false)
                     .open(locks.join(format!("{share}.lock")))?;
-                lock.lock_exclusive()?;
+                lock.lock()?;
                 let result = Self::local_call(root, action, share, payload);
-                FileExt::unlock(&lock)?;
+                lock.unlock()?;
                 result
             }
         }
