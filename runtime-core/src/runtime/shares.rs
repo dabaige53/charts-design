@@ -59,7 +59,7 @@ pub fn key_digest(key: &str, salt: &str) -> Result<String> {
     pbkdf2_hmac::<Sha256>(key.as_bytes(), &salt, 200_000, &mut output);
     Ok(hex::encode(output))
 }
-fn equal(a: &str, b: &str) -> bool {
+pub(super) fn constant_time_eq(a: &str, b: &str) -> bool {
     bool::from(a.as_bytes().ct_eq(b.as_bytes()))
 }
 fn salt() -> String {
@@ -361,7 +361,7 @@ impl CloudShares {
         }
         require(
             valid_key(key)
-                && equal(
+                && constant_time_eq(
                     &key_digest(key, string(&control, "salt")?)?,
                     string(&control, "keyHash")?,
                 ),
@@ -1116,7 +1116,7 @@ impl CloudShares {
         let control = self.control(share)?;
         require(
             valid_key(key)
-                && equal(
+                && constant_time_eq(
                     &key_digest(key, string(&control, "salt")?)?,
                     string(&control, "keyHash")?,
                 ),
@@ -1267,7 +1267,7 @@ impl CloudShares {
     pub fn owner_control(&self, share: &str, source_key: &str) -> Result<Value> {
         let control = self.control(share)?;
         require(
-            equal(string(&control, "owner")?, source_key),
+            constant_time_eq(string(&control, "owner")?, source_key),
             "Share belongs to another author project",
             "FORBIDDEN",
         )?;
@@ -1309,7 +1309,7 @@ impl CloudShares {
             "FORBIDDEN",
         )?;
         let mut key = access_key();
-        while equal(
+        while constant_time_eq(
             &key_digest(&key, string(&previous, "salt")?)?,
             string(&previous, "keyHash")?,
         ) {

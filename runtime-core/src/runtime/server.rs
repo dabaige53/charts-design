@@ -7,6 +7,7 @@ use super::{
     model,
     serialization::unix_seconds as now,
     service::{string, Service},
+    shares::constant_time_eq,
     versions::Versions,
 };
 use axum::{
@@ -102,9 +103,6 @@ const EDIT: &[&str] = &[
     "dashboard_version_delete_retry",
     "dashboard_version_query",
 ];
-fn equal(a: &str, b: &str) -> bool {
-    a.as_bytes().ct_eq(b.as_bytes()).into()
-}
 fn random() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
 }
@@ -574,7 +572,7 @@ impl RemoteServer {
     fn admin(&self, token: &str) -> bool {
         let mut yes = false;
         for candidate in &self.settings.tokens {
-            yes |= equal(token, candidate);
+            yes |= constant_time_eq(token, candidate);
         }
         yes
     }
@@ -1469,7 +1467,7 @@ impl LocalState {
         )
     }
     fn principal(&self, token: &str) -> Result<Principal> {
-        if equal(token, &self.token) {
+        if constant_time_eq(token, &self.token) {
             return Ok(Principal {
                 admin: true,
                 edit: true,
@@ -1484,7 +1482,7 @@ impl LocalState {
                 if let Ok(board) = String::from_utf8(raw) {
                     if self
                         .preview_token(&board)
-                        .is_ok_and(|expected| equal(&expected, token))
+                        .is_ok_and(|expected| constant_time_eq(&expected, token))
                     {
                         return Ok(Principal {
                             admin: false,
@@ -2498,7 +2496,7 @@ async fn guard(
                 if let Ok(expected) = std::env::var("CHARTS_ORIGIN_TOKEN") {
                     if !expected.is_empty() {
                         require(
-                            equal(&expected, header(request.headers(), "x-origin-token")),
+                            constant_time_eq(&expected, header(request.headers(), "x-origin-token")),
                             "Invalid origin token",
                             "FORBIDDEN",
                         )
