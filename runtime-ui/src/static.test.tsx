@@ -130,3 +130,29 @@ it("adds and reloads a report annotation through the share service while content
     });
   }
 });
+
+// @wu-test type=integration | scope=工作区发布页面刷新 | protects=看板展示访问时间或查看刷新记录时意外触发采集
+it("shows the timestamp of the displayed data and reads refresh history only on demand", async () => {
+  const previous = window.__chartsBoot;
+  window.__chartsBoot = { mode: "static", workspacePublication: true };
+  const base = "https://charts.example/view/board/key/";
+  Object.defineProperty(globalThis, "location", { configurable: true, value: new URL(base) });
+  const updatedAt = "2026-11-14T05:20:00Z";
+  const doc: Document = { id: "board", revision: 1, snapshot: { datasets: {}, updatedAt },
+    manifest: { title: "经营看板", components: {}, filters: [], layout: {}, metrics: {}, datasets: {} } };
+  const requests: string[] = [];
+  globalThis.fetch = (async (url: RequestInfo | URL) => {
+    requests.push(String(url));
+    return Response.json(String(url).endsWith("document.json") ? doc :
+      { logs: [{ startedAt: updatedAt, trigger: "scheduled", status: "failed", durationMs: 42 }] });
+  }) as typeof fetch;
+  try {
+    render(<TooltipProvider><StaticSite /></TooltipProvider>);
+    await screen.findByRole("heading", { name: "经营看板" });
+    expect(screen.getByText("数据更新时间").querySelector("time")?.dateTime).toBe(updatedAt);
+    expect(requests).toEqual([base + "document.json"]);
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    expect(await screen.findByText(/定时 · 失败/)).toBeTruthy();
+    expect(requests).toEqual([base + "document.json", base + "refresh-history.json"]);
+  } finally { window.__chartsBoot = previous; }
+});

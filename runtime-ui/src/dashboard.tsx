@@ -1,3 +1,4 @@
+import { DataUpdatedAt, PublishedRefresh } from "./publication-refresh";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   RefreshCw,
@@ -184,9 +185,10 @@ export function DashboardApp({
     blocked: editing || annotationBusy || notesOpen || runtime.saving,
     reload: runtime.reload, setError: runtime.setError,
   });
+  const published = staticMode && window.__chartsBoot?.workspacePublication === true;
   if (analytical) {
     return (
-      <AnalyticalReportPage document={doc} component={(id) => (
+      <AnalyticalReportPage document={doc} refresh={published ? <PublishedRefresh /> : undefined} component={(id) => (
         <VisibleComponent key={id} id={id} onVisible={runtime.activate}>
           <ComponentView
             document={doc}
@@ -353,6 +355,7 @@ export function DashboardApp({
                 {doc.manifest.title}
               </h1>
             )}
+            <DataUpdatedAt value={doc.snapshot?.updatedAt} />
             {doc.manifest.meta?.subtitle && (
               <p className="mt-1 text-xs text-muted-foreground">
                 {doc.manifest.meta.subtitle}
@@ -393,13 +396,13 @@ export function DashboardApp({
             />
           )}
           {switchingId && <span role="status" className="sr-only">正在切换…</span>}
-          <IconAction
+          {published ? <PublishedRefresh /> : <IconAction
             label="刷新报表"
             disabled={editing || runtime.saving || annotationBusy || notesOpen}
             onClick={() => void runtime.reload()}
           >
             <RefreshCw />
-          </IconAction>
+          </IconAction>}
           <IconAction label={isPageFullscreen ? "退出页面全屏" : "页面全屏"} onClick={onFullscreen} pressed={isPageFullscreen}>
             {isPageFullscreen ? <Minimize2 /> : <Maximize2 />}
           </IconAction>

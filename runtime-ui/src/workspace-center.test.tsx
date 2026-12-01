@@ -69,7 +69,7 @@ it("embeds read-only links and limits inspection and collection to manageable en
       ], unavailable: ["C"],
     };
     if (name === "workspace_inspect") return { files: { "collector.toml": "schedule = daily" }, logs: [], collector: { enabled: true } };
-    if (name === "workspace_collect") return {};
+    if (name === "workspace_collect" || name === "workspace_schedule") return {};
     throw Error(`Unexpected tool ${name}`);
   });
   render(<WorkspaceCatalog call={call} />);
@@ -89,6 +89,9 @@ it("embeds read-only links and limits inspection and collection to manageable en
   fireEvent.click(await screen.findByRole("button", { name: "更新数据" }));
   await waitFor(() => expect(call).toHaveBeenCalledWith("workspace_collect", { targetWorkspace: "B", dashboardId: "manage" }));
   await waitFor(() => expect(call.mock.calls.filter(([name]) => name === "workspace_inspect")).toHaveLength(2));
+  fireEvent.change(screen.getByRole("spinbutton", { name: /定时刷新间隔/ }), { target: { value: "1800" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+  await waitFor(() => expect(call).toHaveBeenCalledWith("workspace_schedule", { targetWorkspace: "B", dashboardId: "manage", intervalSeconds: 1800 }));
 });
 
 // @wu-test type=boundary | scope=WorkspaceCatalog 同源链接 | protects=同源页面在带同源权限的沙箱中获得编辑器访问能力

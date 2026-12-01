@@ -248,7 +248,7 @@ impl Targets {
     }
 }
 impl Target {
-    fn request(&self, method: reqwest::Method, path: &str, body: Option<&Bundle>) -> Result<Value> {
+    fn request(&self, method: reqwest::Method, path: &str, body: Option<Vec<u8>>) -> Result<Value> {
         let token = env::var(&self.token_env)
             .map_err(|_| Error::new("WORKSPACE_UNAVAILABLE", "工作区凭据未配置"))?;
         let client = Client::builder()
@@ -263,7 +263,9 @@ impl Target {
             )
             .bearer_auth(token);
         if let Some(bundle) = body {
-            request = request.json(bundle);
+            request = request
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(bundle);
         }
         let response = request
             .send()
@@ -293,6 +295,7 @@ pub const TOOLS: &[&str] = &[
     "workspace_publish",
     "workspace_inspect",
     "workspace_collect",
+    "workspace_schedule",
 ];
 
 pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
@@ -317,7 +320,7 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
         let mut result = target.request(
             reqwest::Method::PUT,
             &format!("boards/{}", bundle.key()?),
-            Some(&bundle),
+            Some(serde_json::to_vec(&bundle)?),
         )?;
         result["targetWorkspace"] = json!(target_name);
         return Ok(result);
@@ -347,11 +350,19 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
             }
             Ok(json!({"dashboards":dashboards,"unavailable":unavailable}))
         }
-        "workspace_collect" | "workspace_inspect" => {
+        "workspace_collect" | "workspace_inspect" | "workspace_schedule" => {
             let (_, target) = settings.select(args)?;
             let id = string(args, "dashboardId")?;
             model::check_identifier(id)?;
-            if name == "workspace_collect" {
+            if name == "workspace_schedule" {
+                target.request(
+                    reqwest::Method::PUT,
+                    &format!("boards/{id}/schedule"),
+                    Some(serde_json::to_vec(
+                        &json!({"intervalSeconds":args["intervalSeconds"]}),
+                    )?),
+                )
+            } else if name == "workspace_collect" {
                 target.request(reqwest::Method::POST, &format!("boards/{id}/collect"), None)
             } else {
                 target.request(

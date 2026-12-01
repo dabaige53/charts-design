@@ -42,7 +42,7 @@ async function start(folder, name, env) {
   } catch(error) {await stop(); throw error;}
 }
 
-// @wu-test type=integration | scope=工作区发布、目录与独立采集 | protects=草稿外改动未经验证上线、读者越权、跨工作区互相覆盖或原项目离线后无法采集
+// @wu-test type=integration | scope=工作区发布、目录与独立采集 | protects=草稿外改动未经验证上线、读者越权、跨工作区互相覆盖、刷新时间失真或原项目离线后无法按设置采集
 test('publish, replace and collect through two independent publication services',async()=>{
   const folder=mkdtempSync(path.join(tmpdir(),'charts-publication-'));
   const project=path.join(folder,'author'), runtime=path.join(folder,'author-runtime');
@@ -97,6 +97,7 @@ test('publish, replace and collect through two independent publication services'
     expect(refused('dashboard_patch',{dashboardId:'sales',expectedRevision:1,operations:[]},first.root)).toBe(true);
     const manage=first.url+'/api/boards/'+east.dashboardId;
     expect((await fetch(manage+'/collect',{method:'POST',headers:auth(env.TEST_READ)})).status).toBe(403);
+    expect((await fetch(manage+'/schedule',{method:'PUT',headers:auth(env.TEST_READ),body:'{"intervalSeconds":2}'})).status).toBe(403);
     expect((await fetch(manage+'/management',{headers:auth(env.TEST_READ)})).status).toBe(403);
     const receipt=publish(call('workspace_preview',draft).previewToken,'east');
     expect(receipt.viewUrl).toBe(east.viewUrl);
@@ -107,7 +108,9 @@ test('publish, replace and collect through two independent publication services'
     expect((await read(west)).snapshot.datasets.sales).toEqual([{amount:7}]);
     expect((await fetch(manage+'/history',{headers:auth(env.TEST_PUBLISH)})).status).toBe(404);
     const info=await (await fetch(manage+'/management',{headers:auth(env.TEST_PUBLISH)})).json();
-    expect(info.logs[0].status).toBe('success');
+    expect(info.logs[0]).toMatchObject({trigger:'manual',status:'success'});
+    expect(info.dataUpdatedAt).toBe((await read(east)).snapshot.updatedAt);
+    expect(Date.parse(info.dataUpdatedAt)).toBeGreaterThan(Date.parse(before.snapshot.updatedAt));
     expect(info.files['collect.sh']).toContain('edited draft');
     renameSync(project+'-offline',project);
     writeFileSync(script,'exit 17\n');
@@ -115,6 +118,9 @@ test('publish, replace and collect through two independent publication services'
     const lastGood=await read(failing);
     expect((await fetch(manage+'/collect',{method:'POST',headers:auth(env.TEST_PUBLISH)})).ok).toBe(false);
     expect(await read(failing)).toEqual(lastGood);
+    const history=await (await fetch(failing.viewUrl+'refresh-history.json')).json();
+    expect(history.logs[0]).toMatchObject({trigger:'manual',status:'failed'});
+    expect(history.files).toBeUndefined();
     writeFileSync(script,"printf '%s' '{}' > /output/datasets.json\n");
     const invalidData=publish(call('workspace_preview',draft).previewToken,'east');
     const beforeInvalid=await read(invalidData);
@@ -122,8 +128,11 @@ test('publish, replace and collect through two independent publication services'
     expect(await read(invalidData)).toEqual(beforeInvalid);
     writeFileSync(script,collectScript);
     put(path.join(sourceFiles,'publication.json'),{product:'Analytics',files:['collect.sh'],
-      collector:{entry:'collect.sh',interpreter:'sh',intervalSeconds:2}});
+      collector:{entry:'collect.sh',interpreter:'sh',intervalSeconds:3600}});
     const scheduled=publish(call('workspace_preview',draft).previewToken,'west');
+    const target={targetWorkspace:'west',dashboardId:west.dashboardId};
+    expect(call('workspace_inspect',target).intervalSeconds).toBe(3600);
+    call('workspace_schedule',{...target,intervalSeconds:2});
     renameSync(project,project+'-offline');
     let rows;
     for(let attempt=0; attempt<60; attempt++){
@@ -132,6 +141,14 @@ test('publish, replace and collect through two independent publication services'
       await delay(500);
     }
     expect(rows).toEqual([{amount:23}]);
+    const westManage=second.url+'/api/boards/'+west.dashboardId;
+    const change=await fetch(westManage+'/schedule',{method:'PUT',headers:auth(env.TEST_PUBLISH),body:'{"intervalSeconds":0}'});
+    expect(await change.json()).toEqual({intervalSeconds:0});
+    const records=await (await fetch(west.viewUrl+'refresh-history.json')).json();
+    expect(records.logs[0]).toMatchObject({trigger:'scheduled',status:'success'});
+    const current=await read(west);
+    await delay(3100);
+    expect(await read(west)).toEqual(current);
   } finally {
     await Promise.all(servers.map(s=>s.stop()));
     rmSync(folder,{recursive:true,force:true});

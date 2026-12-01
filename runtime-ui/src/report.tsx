@@ -1,12 +1,14 @@
+import { DataUpdatedAt } from "./publication-refresh";
 import type React from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Alert, AlertDescription } from "./components/ui/alert";
 import type { Document } from "./types";
 
-export function AnalyticalReportPage({ document, component }: React.ComponentProps<typeof ReportView>) {
+export function AnalyticalReportPage({ document, component, refresh }: React.ComponentProps<typeof ReportView> & { refresh?: React.ReactNode }) {
   return (
     <main className="analytical-report-page">
+      <div className="flex flex-wrap items-center justify-between gap-2"><DataUpdatedAt value={document.snapshot?.updatedAt} />{refresh}</div>
       <ReportView document={document} component={component} />
     </main>
   );

@@ -1,3 +1,4 @@
+import { DataUpdatedAt, RefreshHistory } from "./publication-refresh";
 import React, { useEffect, useState } from "react";
 import { Button } from "./ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./components/ui/dialog";
@@ -100,6 +101,8 @@ export function WorkspacePublish({ document, call, onOpenBrowser }: {
 export function WorkspaceCatalog({ call, onOpenBrowser }: { call: ToolCall; onOpenBrowser?: (url: string) => Promise<void> }) {
   const [catalog, setCatalog] = useState<Config | null>(null);
   const [selected, setSelected] = useState<Config | null>(null);
+  const [seconds, setSeconds] = useState("");
+  const [frameEpoch, setFrameEpoch] = useState(0);
   const [inspection, setInspection] = useState<Config | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -118,7 +121,9 @@ export function WorkspaceCatalog({ call, onOpenBrowser }: { call: ToolCall; onOp
     return () => { active = false; };
   }, [call]);
   const inspect = async (item: Config) => {
-    setInspection(await call("workspace_inspect", { targetWorkspace: item.targetWorkspace, dashboardId: item.dashboardId }));
+    const info = await call("workspace_inspect", { targetWorkspace: item.targetWorkspace, dashboardId: item.dashboardId });
+    setInspection(info);
+    setSeconds(String(info.intervalSeconds ?? 0));
   };
   const url = selected && webUrl(selected.viewUrl);
   const groups = new Map<string, Map<string, Config[]>>();
@@ -163,13 +168,35 @@ export function WorkspaceCatalog({ call, onOpenBrowser }: { call: ToolCall; onOp
             event.preventDefault();
             void run(() => onOpenBrowser(url));
           } : undefined}>{url}</a>
-          {canEmbed && <iframe title={`${selected.title}只读页面`} src={url} sandbox="allow-scripts allow-same-origin"
+          {canEmbed && <iframe key={frameEpoch} title={`${selected.title}只读页面`} src={url} sandbox="allow-scripts allow-same-origin"
             referrerPolicy="no-referrer" className="min-h-[50vh] w-full border" />}</>}
         {selected?.canManage && inspection && <section className="space-y-3">
-          {inspection.collector && <Button disabled={busy} onClick={() => void run(async () => {
-            await call("workspace_collect", { targetWorkspace: selected.targetWorkspace, dashboardId: selected.dashboardId });
-            await inspect(selected);
-          })}>更新数据</Button>}
+          <DataUpdatedAt value={inspection.dataUpdatedAt} />
+          <details open><summary>刷新</summary><div className="space-y-3 py-2">
+            {inspection.collector && <>
+              <Button disabled={busy} onClick={() => void run(async () => {
+                try {
+                  await call("workspace_collect", { targetWorkspace: selected.targetWorkspace, dashboardId: selected.dashboardId });
+                  setFrameEpoch(epoch => epoch + 1);
+                } finally { await inspect(selected); }
+              })}>更新数据</Button>
+              <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
+                event.preventDefault();
+                void run(async () => {
+                  await call("workspace_schedule", { targetWorkspace: selected.targetWorkspace,
+                    dashboardId: selected.dashboardId, intervalSeconds: Number(seconds) });
+                  await inspect(selected);
+                });
+              }}>
+                <label className="flex flex-col gap-1">定时刷新间隔（秒，0 表示关闭）
+                  <input type="number" min="0" step="1" required value={seconds}
+                    className="h-8 border bg-background px-3" onChange={event => setSeconds(event.target.value)} />
+                </label>
+                <Button type="submit" variant="outline" disabled={busy || !seconds || !Number.isSafeInteger(Number(seconds)) || Number(seconds) < 0 || Number(seconds) === (inspection.intervalSeconds ?? 0)}>保存设置</Button>
+              </form>
+            </>}
+            <RefreshHistory logs={inspection.logs} />
+          </div></details>
           {inspection.collector && <details><summary>采集配置</summary>
             <pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify(inspection.collector, null, 2)}</pre></details>}
           {inspection.sources && <details><summary>数据来源</summary>
@@ -177,10 +204,6 @@ export function WorkspaceCatalog({ call, onOpenBrowser }: { call: ToolCall; onOp
           <h3 className="font-medium">文件</h3>
           {Object.entries(inspection.files as Record<string, string>).map(([path, text]) =>
             <details key={path}><summary>{path}</summary><pre className="overflow-auto whitespace-pre-wrap">{text}</pre></details>)}
-          <h3 className="font-medium">采集记录</h3>
-          {inspection.logs.map((log: Config, index: number) => <p key={index}>
-            {log.startedAt} · {log.durationMs} ms · {log.status}{log.error ? ` · ${log.error}` : ""}
-          </p>)}
         </section>}
       </DialogContent>
     </Dialog>
