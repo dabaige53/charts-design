@@ -122,10 +122,7 @@ fn copy_verified(
     expected_hash: &str,
 ) -> Result<()> {
     require(
-        expected_hash.len() == 64
-            && expected_hash
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        super::validation::is_lower_hex(expected_hash, 64),
         "Invalid object checksum",
         "DATA_CONFLICT",
     )?;

@@ -32,10 +32,7 @@ pub fn now() -> i64 {
 }
 pub fn checked_id(value: &str) -> Result<&str> {
     require(
-        value.len() == 32
-            && value
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        super::validation::is_lower_hex(value, 32),
         "Invalid cloud share ID",
         "INVALID_ARGUMENT",
     )?;
@@ -871,10 +868,7 @@ impl CloudShares {
         let mode = checked_annotation_mode(mode)?;
         let duration = lifetime(expiration)?;
         require(
-            source_key.len() == 64
-                && source_key
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            super::validation::is_lower_hex(source_key, 64),
             "Invalid author project identity",
             "INVALID_ARGUMENT",
         )?;

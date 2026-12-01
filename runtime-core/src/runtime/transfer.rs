@@ -61,10 +61,7 @@ pub fn reference(value: &Value) -> Result<(&str, u64)> {
 }
 fn check_identifier(value: &str, message: &str) -> Result<()> {
     require(
-        value.len() == 64
-            && value
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        super::validation::is_lower_hex(value, 64),
         message,
         "INVALID_ARGUMENT",
     )

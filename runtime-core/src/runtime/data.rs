@@ -386,7 +386,7 @@ impl LocalData {
         Ok(())
     }
     pub fn mount_version(&self, version: &str, path: &Path) -> Result<()> {
-        check_version(version)?;
+        super::validation::check_data_version(version)?;
         self.mounts
             .lock()
             .map_err(|_| Error::new("INTERNAL_ERROR", "Dataset mount lock failed"))?
@@ -598,7 +598,7 @@ impl LocalData {
         let version = reference["version"]
             .as_str()
             .ok_or_else(|| Error::new("INVALID_ARGUMENT", "Invalid data version"))?;
-        check_version(version)?;
+        super::validation::check_data_version(version)?;
         if let Some(cloud) = &self.cloud {
             let path = cloud.ensure_version(version)?;
             if self.path.as_ref().is_none_or(|p| p != &path) {
@@ -1259,15 +1259,6 @@ fn setup(db: &Connection) -> Result<()> {
         Ok(out.as_str().map(str::to_owned))
     })?;
     Ok(())
-}
-fn check_version(v: &str) -> Result<()> {
-    require(
-        v.len() == 64
-            && v.bytes()
-                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)),
-        "Invalid data version",
-        "INVALID_ARGUMENT",
-    )
 }
 fn metadata(raw: &str) -> Result<Value> {
     let mut m: Value = serde_json::from_str(raw)?;

@@ -31,10 +31,7 @@ pub fn private_file(path: &Path) -> Result<()> {
 pub fn export_target(root: &Path, board: &str, id: &str, format: &str) -> Result<PathBuf> {
     model::check_identifier(board)?;
     require(
-        id.len() == 32
-            && id
-                .bytes()
-                .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v)),
+        super::validation::is_lower_hex(id, 32),
         "Invalid export ID",
         "INVALID_ARGUMENT",
     )?;

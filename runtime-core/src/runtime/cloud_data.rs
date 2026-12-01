@@ -45,7 +45,7 @@ impl CloudData {
         Ok(())
     }
     pub fn describe(&self, version: &str) -> Result<Value> {
-        check_version(version)?;
+        super::validation::check_data_version(version)?;
         let mut value =
             self.database
                 .call("data_get", &self.project, &json!({"version":version}))?;
@@ -91,7 +91,7 @@ impl CloudData {
         let version = reference["version"]
             .as_str()
             .ok_or_else(|| Error::new("INVALID_ARGUMENT", "Invalid data version"))?;
-        check_version(version)?;
+        super::validation::check_data_version(version)?;
         let previous =
             self.database
                 .call("data_get", &self.project, &json!({"version":version}))?;
@@ -139,7 +139,7 @@ impl CloudData {
         Ok(saved)
     }
     pub fn ensure_version(&self, version: &str) -> Result<PathBuf> {
-        check_version(version)?;
+        super::validation::check_data_version(version)?;
         if self.cos_enabled {
             // Always confirm authority before serving a cached package, including after deletion.
             let object = self
@@ -244,7 +244,7 @@ impl CloudData {
         let version = reference["version"]
             .as_str()
             .ok_or_else(|| Error::new("INVALID_ARGUMENT", "Invalid data version"))?;
-        check_version(version)?;
+        super::validation::check_data_version(version)?;
         require(
             matches!(
                 reference["fields"][field]["type"].as_str(),
@@ -325,16 +325,6 @@ impl CloudData {
         )?;
         Ok(replacement)
     }
-}
-fn check_version(version: &str) -> Result<()> {
-    require(
-        version.len() == 64
-            && version
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-        "Invalid data version",
-        "INVALID_ARGUMENT",
-    )
 }
 pub(crate) fn ordered_fields(metadata: &Value) -> Result<Value> {
     let source = metadata["fields"]

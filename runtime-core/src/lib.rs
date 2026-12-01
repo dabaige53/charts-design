@@ -145,11 +145,7 @@ pub fn export_parquet_with_options(
     if options.single_file && options.grouped_files {
         return Err("Choose either single-file or grouped Parquet output".into());
     }
-    if version.len() != 64
-        || !version
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
+    if !crate::runtime::validation::is_lower_hex(version, 64) {
         return Err("Invalid data version: expected 64 lowercase hexadecimal characters".into());
     }
     let mut db = Connection::open_with_flags(

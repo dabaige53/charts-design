@@ -7,6 +7,21 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 #[path = "validation_charts.rs"]
 mod charts;
+pub(crate) fn is_lower_hex(value: &str, length: usize) -> bool {
+    value.len() == length
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+pub(crate) fn check_data_version(version: &str) -> Result<()> {
+    require(
+        is_lower_hex(version, 64),
+        "Invalid data version",
+        "INVALID_ARGUMENT",
+    )
+}
+
 fn need(v: bool, message: impl Into<String>) -> Result<()> {
     require(v, message, "INVALID_DOCUMENT")
 }
@@ -667,11 +682,7 @@ pub fn validate(doc: &Value) -> Result<()> {
     for r in refs.values().chain(table_refs.values()) {
         need(
             r.is_object()
-                && r["version"].as_str().is_some_and(|v| {
-                    v.len() == 64
-                        && v.bytes()
-                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                }),
+                && r["version"].as_str().is_some_and(|v| is_lower_hex(v, 64)),
             "Local data version must be a content hash",
         )?;
         need(

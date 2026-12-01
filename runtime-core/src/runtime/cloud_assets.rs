@@ -120,14 +120,7 @@ impl CloudAssets {
         let version = reference["version"]
             .as_str()
             .ok_or_else(|| Error::new("INVALID_ARGUMENT", "Invalid data version"))?;
-        require(
-            version.len() == 64
-                && version
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-            "Invalid data version",
-            "INVALID_ARGUMENT",
-        )?;
+        super::validation::check_data_version(version)?;
         let existing = self.call("object_get", &json!({"version":version}))?;
         if !existing.is_null() {
             require(

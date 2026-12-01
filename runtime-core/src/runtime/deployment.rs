@@ -216,10 +216,7 @@ fn valid_receipt(
             require(
                 bytes > 0
                     && bytes <= 24 * 1024 * 1024
-                    && hash.len() == 64
-                    && hash
-                        .bytes()
-                        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)),
+                    && super::validation::is_lower_hex(hash, 64),
                 "Invalid Parquet checksum or size",
                 "PARQUET_EXPORT_FAILED",
             )?;
@@ -244,14 +241,7 @@ pub fn copy_parquet_package(
     single: bool,
 ) -> Result<Value> {
     let version = super::service::string(reference, "version")?;
-    require(
-        version.len() == 64
-            && version
-                .bytes()
-                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)),
-        "Invalid data version",
-        "INVALID_ARGUMENT",
-    )?;
+    super::validation::check_data_version(version)?;
     require(
         partition.is_none_or(|p| {
             matches!(

@@ -326,10 +326,7 @@ impl Mcp {
                 .map_err(|_| Error::new("INVALID_RESOURCE", "Invalid result resource"))?;
             let id = parts.path().strip_prefix('/').unwrap_or_default();
             require(
-                id.len() == 32
-                    && id
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                super::validation::is_lower_hex(id, 32),
                 "Invalid result ID",
                 "INVALID_RESOURCE",
             )?;
