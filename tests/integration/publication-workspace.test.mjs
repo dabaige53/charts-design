@@ -58,7 +58,7 @@ async function start(folder, name, env) {
   } catch(error) {await stop(); throw error;}
 }
 
-// @wu-test type=integration | scope=工作区发布与手动、定时采集 | protects=未验证就上线、读者越权、目标互相覆盖、批注重复、原项目离线后采集失败、失败后覆盖数据或停用后继续调度
+// @wu-test type=integration | scope=工作区发布与手动、定时采集 | protects=未验证就上线、读者越权、目标互相覆盖、批注重复、原项目离线后采集失败、成功后无运行记录、失败后覆盖数据或停用后继续调度
 test('publish, replace and collect through two independent publication services',async()=>{
   const folder=mkdtempSync(path.join(tmpdir(),'charts-publication-'));
   const project=path.join(folder,'author'), runtime=path.join(folder,'author-runtime');
@@ -173,18 +173,20 @@ test('publish, replace and collect through two independent publication services'
     expect(call('workspace_inspect',target).intervalSeconds).toBe(3600);
     call('workspace_schedule',{...target,intervalSeconds:2});
     renameSync(project,project+'-offline');
-    let rows;
+    const westManage=second.url+'/api/boards/'+west.dashboardId;
+    let records;
     for(let attempt=0; attempt<60; attempt++){
-      rows=(await read(scheduled)).snapshot.datasets.sales;
-      if(rows[0].amount===23) break;
+      const status=await fetch(westManage+'/collection',{headers:auth(env.TEST_PUBLISH)});
+      expect(status.status).toBe(200);
+      records=await status.json();
+      // The new snapshot can be visible before the collector records completion.
+      if(records.logs.length) break;
       await delay(500);
     }
-    expect(rows).toEqual([{amount:23}]);
-    const westManage=second.url+'/api/boards/'+west.dashboardId;
+    expect(records.logs[0]).toMatchObject({trigger:'scheduled',status:'success'});
+    expect((await read(scheduled)).snapshot.datasets.sales).toEqual([{amount:23}]);
     const change=await fetch(westManage+'/schedule',{method:'PUT',headers:auth(env.TEST_PUBLISH),body:'{"intervalSeconds":0}'});
     expect(await change.json()).toEqual({intervalSeconds:0});
-    const records=await (await fetch(westManage+'/collection',{headers:auth(env.TEST_PUBLISH)})).json();
-    expect(records.logs[0]).toMatchObject({trigger:'scheduled',status:'success'});
     const current=await read(west);
     await delay(3100);
     expect(await read(west)).toEqual(current);
