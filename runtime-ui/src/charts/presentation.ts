@@ -1,20 +1,43 @@
 import type { Config } from "../types";
 import type { ChartDefinition } from "./types";
 
-type OptionPresentation = {
+type PresetPresentation = {
+  presentation: Config;
   axisLabels: Config;
   seriesLabels: string[];
   tooltipLabels: string[];
   units: string[];
   labels: string[];
-  domains: Config;
 };
+
+function readPresetPresentation(cfg: Config): PresetPresentation {
+  const presentation = cfg.presentation || {};
+  const axisLabels = presentation.axisLabels || {};
+  const seriesLabels = presentation.seriesLabels || [];
+  const tooltipLabels = presentation.tooltipValueLabels || seriesLabels;
+  const units = presentation.units || [];
+  const labels = presentation.labels || [];
+  return { presentation, axisLabels, seriesLabels, tooltipLabels, units, labels };
+}
+
+export function readPresetOptionPresentation(cfg: Config) {
+  const settings = readPresetPresentation(cfg);
+  const domains = settings.presentation.domains || {};
+  return { ...settings, domains };
+}
+
+export function readPresetTablePresentation(cfg: Config) {
+  const settings = readPresetPresentation(cfg);
+  const thresholds = settings.presentation.thresholds || {};
+  const totals = settings.presentation.totals || {};
+  return { ...settings, thresholds, totals };
+}
 
 export function applyPresetPresentation(
   option: Config,
   cfg: Config,
-  presentation: Config,
-  { axisLabels, seriesLabels, tooltipLabels, units, labels, domains }: OptionPresentation,
+  { presentation, axisLabels, seriesLabels, tooltipLabels, units, labels, domains }:
+    ReturnType<typeof readPresetOptionPresentation>,
 ) {
   [
     ["x", option.xAxis],
@@ -131,17 +154,9 @@ export function applyPresetPresentation(
   return option;
 }
 
-type TablePresentation = {
-  axisLabels: Config;
-  seriesLabels: string[];
-  tooltipLabels: string[];
-  units: string[];
-};
-
 export function applyPresetTablePresentation(
   table: ReturnType<ChartDefinition["tableDataExtractor"]>,
-  presentation: Config,
-  { axisLabels, seriesLabels, tooltipLabels, units }: TablePresentation,
+  { presentation, axisLabels, seriesLabels, tooltipLabels, units }: PresetPresentation,
 ) {
   const configuredHeaders = presentation.tableHeaders || [
     axisLabels.y || axisLabels.x,

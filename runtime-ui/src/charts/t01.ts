@@ -4,19 +4,15 @@ import {
   applyPresetPresentation,
   applyPresetTablePresentation,
   presetTooltipStyle,
+  readPresetOptionPresentation,
+  readPresetTablePresentation,
 } from "./presentation";
 import type { ChartDefinition } from "./types";
 import type { Config } from "../types";
 const definition: ChartDefinition = {
   code: "t01",
   optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {
-    const presentation = cfg.presentation || {};
-    const axisLabels = presentation.axisLabels || {};
-    const seriesLabels = presentation.seriesLabels || [];
-    const tooltipLabels = presentation.tooltipValueLabels || seriesLabels;
-    const units = presentation.units || [];
-    const labels = presentation.labels || [];
-    const domains = presentation.domains || {};
+    const settings = readPresetOptionPresentation(cfg);
     const option: Config = {
       ...tokens.commonOption,
       tooltip: {
@@ -57,19 +53,10 @@ const definition: ChartDefinition = {
         },
       ],
     };
-    return applyPresetPresentation(option, cfg, presentation, {
-      axisLabels, seriesLabels, tooltipLabels, units, labels, domains,
-    });
+    return applyPresetPresentation(option, cfg, settings);
   },
   tableDataExtractor: (d: any, gran: any, cfg: any = {}) => {
-    const presentation = cfg.presentation || {};
-    const axisLabels = presentation.axisLabels || {};
-    const seriesLabels = presentation.seriesLabels || [];
-    const tooltipLabels = presentation.tooltipValueLabels || seriesLabels;
-    const units = presentation.units || [];
-    const labels = presentation.labels || [];
-    const thresholds = presentation.thresholds || {};
-    const totals = presentation.totals || {};
+    const settings = readPresetTablePresentation(cfg);
     const table = {
       headers: ["月份", "RPK周转量 (亿客公里)", "环比变动"],
       rows: d.months.map((m: any, i: any) => [
@@ -80,9 +67,7 @@ const definition: ChartDefinition = {
           : `${d.rpk[i] >= d.rpk[i - 1] ? "+" : ""}${d.rpk[i] - d.rpk[i - 1]} 亿`,
       ]),
     };
-    return applyPresetTablePresentation(table, presentation, {
-      axisLabels, seriesLabels, tooltipLabels, units,
-    });
+    return applyPresetTablePresentation(table, settings);
   },
 };
 export default definition;

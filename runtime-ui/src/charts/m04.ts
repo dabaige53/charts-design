@@ -1,17 +1,16 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
-import { applyPresetPresentation, applyPresetTablePresentation } from "./presentation";
+import {
+  applyPresetPresentation,
+  applyPresetTablePresentation,
+  readPresetOptionPresentation,
+  readPresetTablePresentation,
+} from "./presentation";
 import type { ChartDefinition } from "./types";
 import type { Config } from "../types";
 const definition: ChartDefinition = {
   code: "m04",
   optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {
-    const presentation = cfg.presentation || {};
-    const axisLabels = presentation.axisLabels || {};
-    const seriesLabels = presentation.seriesLabels || [];
-    const tooltipLabels = presentation.tooltipValueLabels || seriesLabels;
-    const units = presentation.units || [];
-    const labels = presentation.labels || [];
-    const domains = presentation.domains || {};
+    const settings = readPresetOptionPresentation(cfg);
     const option: Config = {
       series: [
         {
@@ -50,19 +49,11 @@ const definition: ChartDefinition = {
         },
       ],
     };
-    return applyPresetPresentation(option, cfg, presentation, {
-      axisLabels, seriesLabels, tooltipLabels, units, labels, domains,
-    });
+    return applyPresetPresentation(option, cfg, settings);
   },
   tableDataExtractor: (d: any, gran: any, cfg: any = {}) => {
-    const presentation = cfg.presentation || {};
-    const axisLabels = presentation.axisLabels || {};
-    const seriesLabels = presentation.seriesLabels || [];
-    const tooltipLabels = presentation.tooltipValueLabels || seriesLabels;
-    const units = presentation.units || [];
-    const labels = presentation.labels || [];
-    const thresholds = presentation.thresholds || {};
-    const totals = presentation.totals || {};
+    const settings = readPresetTablePresentation(cfg);
+    const { units, labels, totals } = settings;
     const table = {
       headers: ["考核指标", "当前完成率", "基准目标", "考核判定"],
       rows: [
@@ -74,9 +65,7 @@ const definition: ChartDefinition = {
         ],
       ],
     };
-    return applyPresetTablePresentation(table, presentation, {
-      axisLabels, seriesLabels, tooltipLabels, units,
-    });
+    return applyPresetTablePresentation(table, settings);
   },
 };
 export default definition;

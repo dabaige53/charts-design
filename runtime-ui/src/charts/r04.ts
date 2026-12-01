@@ -3,19 +3,16 @@ import {
   applyPresetPresentation,
   applyPresetTablePresentation,
   presetTooltipStyle,
+  readPresetOptionPresentation,
+  readPresetTablePresentation,
 } from "./presentation";
 import type { ChartDefinition } from "./types";
 import type { Config } from "../types";
 const definition: ChartDefinition = {
   code: "r04",
   optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {
-    const presentation = cfg.presentation || {};
-    const axisLabels = presentation.axisLabels || {};
-    const seriesLabels = presentation.seriesLabels || [];
-    const tooltipLabels = presentation.tooltipValueLabels || seriesLabels;
-    const units = presentation.units || [];
-    const labels = presentation.labels || [];
-    const domains = presentation.domains || {};
+    const settings = readPresetOptionPresentation(cfg);
+    const { tooltipLabels, units } = settings;
     const option: Config = {
       tooltip: {
         ...presetTooltipStyle(tokens.palette.rule),
@@ -42,19 +39,11 @@ const definition: ChartDefinition = {
         },
       ],
     };
-    return applyPresetPresentation(option, cfg, presentation, {
-      axisLabels, seriesLabels, tooltipLabels, units, labels, domains,
-    });
+    return applyPresetPresentation(option, cfg, settings);
   },
   tableDataExtractor: (d: any, gran: any, cfg: any = {}) => {
-    const presentation = cfg.presentation || {};
-    const axisLabels = presentation.axisLabels || {};
-    const seriesLabels = presentation.seriesLabels || [];
-    const tooltipLabels = presentation.tooltipValueLabels || seriesLabels;
-    const units = presentation.units || [];
-    const labels = presentation.labels || [];
-    const thresholds = presentation.thresholds || {};
-    const totals = presentation.totals || {};
+    const settings = readPresetTablePresentation(cfg);
+    const { labels, thresholds } = settings;
     const table = {
       headers: ["枢纽机场节点", "辐射航线数", "节点等级"],
       rows: d.nodes.map((n: any) => [
@@ -67,9 +56,7 @@ const definition: ChartDefinition = {
           : labels[3] || "",
       ]),
     };
-    return applyPresetTablePresentation(table, presentation, {
-      axisLabels, seriesLabels, tooltipLabels, units,
-    });
+    return applyPresetTablePresentation(table, settings);
   },
 };
 export default definition;
