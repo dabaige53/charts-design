@@ -1,5 +1,5 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
-import { presetValueTooltip } from "./presentation";
+import { presetCategoryValueAxes, presetValueTooltip } from "./presentation";
 import type { ChartDefinition } from "./types";
 const definition: ChartDefinition = {
   code: "c01",
@@ -13,26 +13,7 @@ const definition: ChartDefinition = {
     return {
       ...tokens.commonOption,
       tooltip: presetValueTooltip(tokens.palette.rule, tooltipLabel, unit),
-      xAxis: {
-        type: "category",
-        name: axisLabels.x || "类别",
-        nameLocation: "middle",
-        nameGap: 20,
-        nameTextStyle: tokens.axisTitleStyleX,
-        data: d.categories,
-        axisTick: { show: false },
-      },
-      yAxis: {
-        type: "value",
-        ...yDomain,
-        name: axisLabels.y || `${seriesLabel}${unit ? ` (${unit})` : ""}`,
-        nameLocation: "end",
-        nameTextStyle: tokens.axisTitleStyleY,
-        axisLabel: {
-          formatter: (value: any) => `${value}${unit ? ` ${unit}` : ""}`,
-        },
-        splitLine: { lineStyle: { color: tokens.palette.gridline } },
-      },
+      ...presetCategoryValueAxes(d, tokens, { axisLabels, yDomain, seriesLabel, unit }),
       series: [
         {
           name: seriesLabel,

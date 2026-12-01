@@ -195,3 +195,37 @@ export function presetValueTooltip(borderColor: string, tooltipLabel: string, un
       `<div class="font-bold text-primary-strong mb-1">${params[0].name}</div><div class="flex items-center justify-between gap-4"><span class="text-ink-muted">${tooltipLabel}:</span><span class="font-mono font-bold text-primary">${params[0].value}${unit ? ` ${unit}` : ""}</span></div>`,
   };
 }
+
+export function presetCategoryValueAxes(
+  d: Config,
+  tokens: Config,
+  { axisLabels, yDomain, seriesLabel, unit }: {
+    axisLabels: Config;
+    yDomain: Config;
+    seriesLabel: string;
+    unit: string;
+  },
+) {
+  return {
+    xAxis: {
+      type: "category",
+      name: axisLabels.x || "类别",
+      nameLocation: "middle",
+      nameGap: 20,
+      nameTextStyle: tokens.axisTitleStyleX,
+      data: d.categories,
+      axisTick: { show: false },
+    },
+    yAxis: {
+      type: "value",
+      ...yDomain,
+      name: axisLabels.y || `${seriesLabel}${unit ? ` (${unit})` : ""}`,
+      nameLocation: "end",
+      nameTextStyle: tokens.axisTitleStyleY,
+      axisLabel: {
+        formatter: (value: any) => `${value}${unit ? ` ${unit}` : ""}`,
+      },
+      splitLine: { lineStyle: { color: tokens.palette.gridline } },
+    },
+  };
+}

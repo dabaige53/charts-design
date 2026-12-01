@@ -1,5 +1,5 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
-import { presetTooltipStyle } from "./presentation";
+import { presetCategoryValueAxes, presetTooltipStyle } from "./presentation";
 import type { ChartDefinition } from "./types";
 const formatDelta = (value: number) => `${value > 0 ? "+" : ""}${value}`;
 const definition: ChartDefinition = {
@@ -25,26 +25,7 @@ const definition: ChartDefinition = {
           return `<div class="font-bold text-primary-strong mb-1">${params[0].name}</div><div class="flex items-center justify-between gap-4"><span class="text-ink-muted">${tooltipLabel}:</span><span class="font-mono font-bold ${val >= 0 ? "text-positive" : "text-negative"}">${formatDelta(val)}</span></div>`;
         },
       },
-      xAxis: {
-        type: "category",
-        name: axisLabels.x || "类别",
-        nameLocation: "middle",
-        nameGap: 20,
-        nameTextStyle: tokens.axisTitleStyleX,
-        data: d.categories,
-        axisTick: { show: false },
-      },
-      yAxis: {
-        type: "value",
-        ...yDomain,
-        name: axisLabels.y || `${seriesLabel}${unit ? ` (${unit})` : ""}`,
-        nameLocation: "end",
-        nameTextStyle: tokens.axisTitleStyleY,
-        axisLabel: {
-          formatter: (value: any) => `${value}${unit ? ` ${unit}` : ""}`,
-        },
-        splitLine: { lineStyle: { color: tokens.palette.gridline } },
-      },
+      ...presetCategoryValueAxes(d, tokens, { axisLabels, yDomain, seriesLabel, unit }),
       series: [
         {
           type: "bar",
