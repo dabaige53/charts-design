@@ -187,8 +187,8 @@ export function DataTable({
         </Alert>
       )}
       <div className="min-h-0 flex-1 overflow-auto">
-        <Table>
-          <TableHeader>
+        <Table containerClassName={config.freezeHeader === true ? "overflow-visible" : undefined}>
+          <TableHeader className={config.freezeHeader === true ? "sticky top-0 z-10 bg-card" : undefined}>
             {table.getHeaderGroups().map((group) => (
               <TableRow key={group.id}>
                 {group.headers.map((header) => (
