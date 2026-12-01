@@ -160,3 +160,14 @@ export function applyPresetTablePresentation(
   );
   return table;
 }
+
+export function presetTooltipStyle(borderColor: string) {
+  return {
+    backgroundColor: "rgba(255, 255, 255, 0.98)",
+    borderColor,
+    borderWidth: 1,
+    padding: [8, 12],
+    extraCssText:
+      "box-shadow: 0 4px 14px rgba(18, 59, 93, 0.08); border-radius: 6px;",
+  };
+}

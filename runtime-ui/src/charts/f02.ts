@@ -1,5 +1,9 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
-import { applyPresetPresentation, applyPresetTablePresentation } from "./presentation";
+import {
+  applyPresetPresentation,
+  applyPresetTablePresentation,
+  presetTooltipStyle,
+} from "./presentation";
 import type { ChartDefinition } from "./types";
 import type { Config } from "../types";
 const definition: ChartDefinition = {
@@ -16,12 +20,7 @@ const definition: ChartDefinition = {
       tooltip: {
         trigger: "item",
         triggerOn: "mousemove",
-        backgroundColor: "rgba(255, 255, 255, 0.98)",
-        borderColor: tokens.palette.rule,
-        borderWidth: 1,
-        padding: [8, 12],
-        extraCssText:
-          "box-shadow: 0 4px 14px rgba(18, 59, 93, 0.08); border-radius: 6px;",
+        ...presetTooltipStyle(tokens.palette.rule),
         formatter: (params: any) =>
           `<div class="font-bold text-primary-strong mb-1">${params.data.source ? params.data.source + " ➔ " + params.data.target : params.name}</div><div class="flex items-center justify-between gap-4"><span class="text-ink-muted">${tooltipLabels[0]}:</span><span class="font-mono font-bold text-primary">${params.value ?? "-"}${units[0] || ""}</span></div>`,
       },
