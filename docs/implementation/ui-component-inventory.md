@@ -55,7 +55,7 @@
 
 输入：`config` 中明确声明的值、单位、比较值、目标和趋势。输出：只读显示。数据依赖：Runtime 已计算的组件结果；不从标题猜测公式。主值附近合并必要目标、均值和比较信息，避免独立重复副标题行。
 
-16 种 KPI 使用 `MetricCard`，对应 `Metric01.dc.html` 至 `Metric16.dc.html`。按问题选型与字段要求见[指标卡指南](../../skills/executive-charts/references/best.md#指标卡)及声明发现。
+16 种 KPI 使用 `MetricCard`，对应 `Metric01.dc.html` 至 `Metric16.dc.html`。按问题选型与字段要求见[指标卡指南](../../skills/executive-charts/references/best.md#指标卡参数)及声明发现。
 
 ### 指标卡主体接口
 

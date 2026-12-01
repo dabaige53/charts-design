@@ -14,7 +14,7 @@
 - [看板 Skill](../skills/executive-charts/SKILL.md)、[报告 Skill](../skills/analytical-reports/SKILL.md)：按决策问题与证据生成成果。
 - [原生创作](../skills/executive-charts/references/mcp-authoring.md)、[共享交付](../skills/executive-charts/references/mcp-delivery.md)：初始化、数据预览、提交、检查与交付。
 - [指标定义](../skills/executive-charts/references/mcp-read.md#指标定义)、[数据格式](../skills/executive-charts/references/best.md#数值格式)：口径、公式、单位和精度。
-- [图表与设计选型](../skills/executive-charts/references/best.md#按问题与证据选图)、[指标卡](../skills/executive-charts/references/best.md#指标卡)、[布局](../skills/executive-charts/references/best.md#尺寸与自适应)：比较关系、阅读顺序与明确适用条件。
+- [图表与设计选型](../skills/executive-charts/references/best.md#按问题与证据选图)、[指标卡](../skills/executive-charts/references/best.md#指标卡参数)、[布局](../skills/executive-charts/references/best.md#尺寸与自适应)：比较关系、阅读顺序与明确适用条件。
 - [生成路径](implementation/generation-tracks.md)：Dashboard、Markdown 报告、图号、来源和脚注。
 
 ## 实现

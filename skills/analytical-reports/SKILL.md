@@ -35,7 +35,7 @@ Use ordinary Markdown. The renderer numbers second-level sections and figures. P
 
 Introduce the finding, reference `[图](#fig-trend)`, insert the figure, then explain what the comparison means. Repeated references to a component target its first figure. Caption and source are plain strings, limited to 500 and 1000 Unicode characters respectively.
 
-Use the reader's language and [data formatting](../executive-charts/references/best.md#数值格式). Keep narrative in Markdown. Write component details using the [information icon copy examples](../executive-charts/references/mcp-read.md#信息图标内的说明). KPI cards follow the [KPI content rules](../executive-charts/references/best.md#指标卡).
+Use the reader's language and [data formatting](../executive-charts/references/best.md#数值格式). Keep narrative in Markdown. Write component details using the [information icon copy examples](../executive-charts/references/mcp-read.md#信息图标内的说明). KPI cards follow the [KPI content rules](../executive-charts/references/best.md#指标卡参数).
 
 ## Notes and appendix
 

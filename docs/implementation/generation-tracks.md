@@ -92,7 +92,7 @@ schema-v2 文档通过 `manifest.viewMode` 保存 `dashboard` 或 `report`；旧
 
 ### CLI 与 MCP 写入
 
-MCP 原生路径直接把完整 Markdown 字符串传给 `set_report_markdown.value`，与相关组件操作一起交给 `dashboard_submit`；无需先写 `.md`、生成 patch 文件或执行脚本。[MCP 创作示例](../../skills/executive-charts/references/mcp-authoring.md#直接初始化小型看板)提供完整看板初始化和报告变体。
+将完整 Markdown 写入 `set_report_markdown.value`，与组件操作一并提交给 `dashboard_submit`。来源、指标、组件和布局使用同一批操作中的稳定 ID。[MCP 声明结构](../../skills/executive-charts/references/mcp-authoring.md#mcp-声明结构)
 
 已有声明文件时，用统一 CLI 读取、验证和提交，见[声明文件](../../skills/executive-charts/references/mcp-authoring.md#声明文件与-cli)。JSON 导出保留精确源文；HTML 导出使用共享阅读页，单组件导出只呈现该组件。
 
