@@ -3,6 +3,7 @@ use super::{
     cloud::CloudDatabase,
     error::{require, Error, Result},
     object_storage::Storage,
+    serialization::unix_seconds,
 };
 use fs2::FileExt;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
@@ -117,7 +118,7 @@ impl ShareAnnotations {
         }
         if action == "configure" {
             tx.execute_batch("CREATE TABLE IF NOT EXISTS scope (id INTEGER PRIMARY KEY CHECK(id=1), state TEXT, payload TEXT); CREATE TABLE IF NOT EXISTS notes (board TEXT, id TEXT, fingerprint TEXT, payload TEXT, PRIMARY KEY(board,id));")?;
-            let mut definition = json!({"owner":payload["owner"],"pages":payload["pages"],"expiresAt":payload["expiresAt"],"annotationMode":payload["annotationMode"],"sourceDigest":payload["sourceDigest"],"stagingUntil":payload.get("stagingUntil").cloned().unwrap_or_else(||json!(super::shares::now()+3600))});
+            let mut definition = json!({"owner":payload["owner"],"pages":payload["pages"],"expiresAt":payload["expiresAt"],"annotationMode":payload["annotationMode"],"sourceDigest":payload["sourceDigest"],"stagingUntil":payload.get("stagingUntil").cloned().unwrap_or_else(||json!(unix_seconds()+3600))});
             let previous: Option<(String, String)> = tx
                 .query_row("SELECT state,payload FROM scope WHERE id=1", [], |r| {
                     Ok((r.get(0)?, r.get(1)?))
@@ -166,7 +167,7 @@ impl ShareAnnotations {
         let (state, raw) = row.ok_or_else(|| Error::new("SHARE_UNAVAILABLE", "分享不存在"))?;
         let scope: Value = serde_json::from_str(&raw)?;
         let result = if matches!(action, "delete" | "cleanup_claim") {
-            let now = payload["now"].as_i64().unwrap_or_else(super::shares::now);
+            let now = payload["now"].as_i64().unwrap_or_else(unix_seconds);
             let due = matches!(state.as_str(), "revoked" | "retired")
                 || payload["revoked"] == true
                 || state == "uploading" && scope["stagingUntil"].as_i64().is_some_and(|v| v <= now)
@@ -283,7 +284,7 @@ fn alive(scope: &Value, key: &str) -> bool {
     scope[key].is_null()
         || scope[key]
             .as_i64()
-            .is_some_and(|v| super::shares::now() < v)
+            .is_some_and(|v| unix_seconds() < v)
 }
 
 #[cfg(test)]

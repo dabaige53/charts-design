@@ -2,6 +2,10 @@
 use super::error::{require, Result};
 use serde_json::Value;
 
+pub fn unix_seconds() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
 pub fn utcnow() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, false)
 }

@@ -3,7 +3,7 @@ use super::{
     cloud::{self, CloudAssets},
     error::{require, Error, Result},
     object_storage::Storage,
-    serialization::{canonical_json, json_bytes},
+    serialization::{canonical_json, json_bytes, unix_seconds},
     shares,
     store::Store,
 };
@@ -41,7 +41,7 @@ pub fn cleanup() -> Result<Value> {
     storage.put(
         "cleaner-status.json",
         &serde_json::to_vec(
-            &json!({"executor":storage.executor(),"completedAt":chrono::Utc::now().timestamp()}),
+            &json!({"executor":storage.executor(),"completedAt":unix_seconds()}),
         )?,
         "application/json",
     )?;

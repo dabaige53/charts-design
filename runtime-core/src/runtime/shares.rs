@@ -8,7 +8,7 @@ use super::{
     error::{require, Error, Result},
     model,
     object_storage::Storage,
-    serialization::{canonical_json, json_bytes, utcnow},
+    serialization::{canonical_json, json_bytes, unix_seconds, utcnow},
     service::Service,
     share_annotations::ShareAnnotations,
     store::Store,
@@ -27,9 +27,7 @@ use std::{
 use subtle::ConstantTimeEq;
 use url::Url;
 
-pub fn now() -> i64 {
-    chrono::Utc::now().timestamp()
-}
+pub use super::serialization::unix_seconds as now;
 pub fn checked_id(value: &str) -> Result<&str> {
     require(
         super::validation::is_lower_hex(value, 32),
@@ -115,7 +113,7 @@ fn truthy(v: &Value) -> bool {
     }
 }
 fn alive(control: &Value) -> bool {
-    control["expiresAt"].is_null() || control["expiresAt"].as_i64().is_some_and(|v| now() < v)
+    control["expiresAt"].is_null() || control["expiresAt"].as_i64().is_some_and(|v| unix_seconds() < v)
 }
 fn put_json(storage: &Storage, key: &str, value: &Value) -> Result<()> {
     storage.put(key, &json_bytes(value)?, "application/json")
@@ -245,7 +243,7 @@ impl CloudShares {
             status
                 .as_ref()
                 .and_then(|s| s["completedAt"].as_f64())
-                .is_some_and(|at| (now() as f64) - at < 7.0 * 3600.0),
+                .is_some_and(|at| (unix_seconds() as f64) - at < 7.0 * 3600.0),
             "Confirm a successful six-hour cloud cleanup invocation before publishing",
             "CLOUD_CLEANER_UNAVAILABLE",
         )
@@ -274,7 +272,7 @@ impl CloudShares {
         let result = (|| -> Result<()> {
             self.not_retired(share)?;
             require(
-                now() < integer(job, "stagingUntil")?,
+                unix_seconds() < integer(job, "stagingUntil")?,
                 "Publication staging has expired",
                 "SHARE_EXPIRED",
             )?;
@@ -516,7 +514,7 @@ impl CloudShares {
         if service.store.cos_enabled {
             return self.publish_cos(service, &documents, expiration, &key, &share, mode);
         }
-        let time = now();
+        let time = unix_seconds();
         let mut job=self.stage(&share,&json!({"shareId":share,"state":"uploading","cleanupAfter":time+3600,"stagingUntil":time+3600,"expiresAt":duration.map(|seconds|time+seconds),"owner":owner(&service.store)?,"dashboardId":board,"revision":documents[0].1["revision"],"pages":documents.iter().map(|(id,d)|json!({"id":id,"revision":d["revision"]})).collect::<Vec<_>>(),"annotationMode":mode}))?;
         self.configure_annotations(&mut job)?;
         put_json(&self.storage, &format!("jobs/{share}.json"), &job)?;
@@ -668,7 +666,7 @@ impl CloudShares {
         mode: &str,
     ) -> Result<Value> {
         assets::require_preview()?;
-        let time = now();
+        let time = unix_seconds();
         let duration = lifetime(expiration)?;
         let pages=documents.iter().enumerate().map(|(index,(board,doc))|json!({"id":board,"title":doc["manifest"]["title"],"revision":doc["revision"],"path":if index==0{"document.json".to_owned()}else{format!("pages/{board}/document.json")}})).collect::<Vec<_>>();
         let registry = service.store.cloud_assets()?;
@@ -1062,7 +1060,7 @@ impl CloudShares {
         }
         self.heartbeat()?;
         self.storage.check_private()?;
-        let time = now();
+        let time = unix_seconds();
         let mut job = json!({"shareId":share,"state":"uploading","owner":source_key,"dashboardId":board,"revision":revision,"pages":pages,"annotationMode":mode,"sourceDigest":digest,"expiresAt":duration.map(|seconds|time+seconds),"cleanupAfter":time+3600,"stagingUntil":time+3600});
         self.configure_annotations(&mut job)?;
         job = self.stage(&share, &job)?;
@@ -1286,7 +1284,7 @@ impl CloudShares {
     }
     fn revoke_control(&self, control: &Value) -> Result<Value> {
         let share = string(control, "shareId")?;
-        let job = json!({"shareId":share,"state":"revoked","expiresAt":control["expiresAt"],"cleanupAfter":now(),"owner":control["owner"],"dashboardId":control["dashboardId"],"revision":control["revision"],"annotationMode":control.get("annotationMode").cloned().unwrap_or(json!("view")),"annotationsStorage":control["annotationsStorage"]});
+        let job = json!({"shareId":share,"state":"revoked","expiresAt":control["expiresAt"],"cleanupAfter":unix_seconds(),"owner":control["owner"],"dashboardId":control["dashboardId"],"revision":control["revision"],"annotationMode":control.get("annotationMode").cloned().unwrap_or(json!("view")),"annotationsStorage":control["annotationsStorage"]});
         put_json(&self.storage, &format!("jobs/{share}.json"), &job)?;
         if truthy(&control["annotationsStorage"]) {
             self.annotation_store()?
@@ -1436,7 +1434,7 @@ impl CloudShares {
             }
             let due = job["cleanupAfter"]
                 .as_i64()
-                .is_some_and(|deadline| now() >= deadline);
+                .is_some_and(|deadline| unix_seconds() >= deadline);
             shares.push(json!({"shareId":job["shareId"],"state":if due&&job["state"]=="active"{json!("expired")}else{job["state"].clone()},"revision":job["revision"],"expiresAt":job["expiresAt"],"pages":job.get("pages").cloned().unwrap_or(json!([])),"annotationMode":job.get("annotationMode").cloned().unwrap_or(json!("view")),"replacesShareId":job["replacesShareId"],"cleanupState":if due{"pending"}else if truthy(&job["cleanupAfter"]){"scheduled"}else{"not_scheduled"},"url":format!("{}/s/{}/",self.public_url,string(&job,"shareId")?)}));
         }
         Ok(json!({"shares":shares,"cleanupExecutor":self.executor}))

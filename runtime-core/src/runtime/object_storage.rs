@@ -1,5 +1,8 @@
 //! Private object storage used by cloud assets and disposable publications.
-use super::error::{require, Error, Result};
+use super::{
+    error::{require, Error, Result},
+    serialization::unix_seconds,
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use hmac::{Hmac, Mac};
 use reqwest::blocking::{Body, Client, Response};
@@ -766,7 +769,7 @@ impl CosConnection {
         if !credentials.token.is_empty() {
             headers.insert("x-cos-security-token".into(), credentials.token);
         }
-        let now = chrono::Utc::now().timestamp();
+        let now = unix_seconds();
         let times = format!("{};{}", now - 60, now + 900);
         let canonical = |values: &BTreeMap<String, String>| {
             let mut pairs = values

@@ -2,7 +2,7 @@
 //! Bearer credentials stay in this process; only the saved ZIP is uploaded.
 use super::{
     error::{require, Error, Result},
-    serialization::json_bytes,
+    serialization::{json_bytes, unix_seconds},
     service::Service,
     shares::{checked_annotation_mode, checked_id},
     versions::Versions,
@@ -297,7 +297,7 @@ impl<'a> LocalShares<'a> {
             }
             let due = receipt["expiresAt"]
                 .as_f64()
-                .is_some_and(|at| super::shares::now() as f64 >= at);
+                .is_some_and(|at| unix_seconds() as f64 >= at);
             let mut result = json!({});
             for key in [
                 "shareId",

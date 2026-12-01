@@ -5,6 +5,7 @@ use super::{
     error::{require, Error, Result},
     mcp::{Gateway, Lifetime},
     model,
+    serialization::unix_seconds as now,
     service::{string, Service},
     versions::Versions,
 };
@@ -101,9 +102,6 @@ const EDIT: &[&str] = &[
     "dashboard_version_delete_retry",
     "dashboard_version_query",
 ];
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
-}
 fn equal(a: &str, b: &str) -> bool {
     a.as_bytes().ct_eq(b.as_bytes()).into()
 }

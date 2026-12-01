@@ -5,7 +5,7 @@ use super::{
     exports,
     publication::{self, Bundle},
     publication_collector::{self as collector, RunnerConfig},
-    serialization::utcnow,
+    serialization::{unix_seconds, utcnow},
     service::{has_live, string, Service},
 };
 use axum::{
@@ -541,7 +541,7 @@ impl Workspace {
                 let mut db = self.db()?;
                 let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 if scheduled {
-                    let due:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM current_boards WHERE id=? AND generation=? AND due<=?)",params![id,generation,chrono::Utc::now().timestamp()],|r|r.get(0))?;
+                    let due:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM current_boards WHERE id=? AND generation=? AND due<=?)",params![id,generation,unix_seconds()],|r|r.get(0))?;
                     if !due {
                         return Ok(json!({"skipped":true}));
                     }
@@ -588,7 +588,7 @@ impl Workspace {
         let db = self.db()?;
         let mut stmt = db.prepare("SELECT id FROM current_boards WHERE due<=? ORDER BY due")?;
         let rows = stmt
-            .query_map([chrono::Utc::now().timestamp()], |r| r.get(0))?
+            .query_map([unix_seconds()], |r| r.get(0))?
             .collect::<std::result::Result<_, _>>()?;
         Ok(rows)
     }
@@ -596,7 +596,7 @@ impl Workspace {
 fn next_due(interval: u64) -> Result<i64> {
     i64::try_from(interval)
         .ok()
-        .and_then(|s| chrono::Utc::now().timestamp().checked_add(s))
+        .and_then(|s| unix_seconds().checked_add(s))
         .ok_or_else(|| invalid("采集时间间隔无效"))
 }
 fn replace_datasets(bundle: &mut Bundle, data: Value) -> Result<()> {
