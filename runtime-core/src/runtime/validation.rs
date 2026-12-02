@@ -937,6 +937,12 @@ pub fn validate(doc: &Value) -> Result<()> {
         }
         if let Some(state) = p.get("tableState").filter(|v| !v.is_null()) {
             need(state.is_object(), "Table state must be an object")?;
+            need(
+                state
+                    .get("frozenColumns")
+                    .is_none_or(|v| v.as_u64().is_some_and(|n| n <= 5)),
+                "Table frozenColumns must be an integer from 0 to 5",
+            )?;
             let names: HashSet<String> = if let Some(cols) = p["columns"].as_array() {
                 cols.iter()
                     .filter_map(|c| c["key"].as_str())

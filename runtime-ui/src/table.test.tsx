@@ -58,3 +58,29 @@ it("uses the row scroller for sticky headers only when requested", () => {
   expect(container.classList.contains("overflow-x-auto")).toBe(false);
   expect(container.parentElement?.classList.contains("overflow-auto")).toBe(true);
 });
+
+it("freezes up to five columns in the visible column order", () => {
+  Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
+  const keys = ["a", "b", "c", "d", "e", "f", "g"];
+  const config = {
+    columns: keys.map((key) => ({ key, title: key.toUpperCase() })),
+    rows: [Object.fromEntries(keys.map((key) => [key, key]))],
+    freezeHeader: true,
+    tableState: { frozenColumns: 5 },
+  };
+  const state = { page: 1, pageSize: 10, columns: [...keys].reverse(), visible: keys.slice(1) };
+  const { rerender } = render(<DataTable config={config} state={state} />);
+  const frozen = (role: string) => screen.getAllByRole(role)
+    .filter((cell) => cell.classList.contains("sticky"))
+    .map((cell) => cell.textContent);
+  expect(frozen("columnheader")).toEqual(["G", "F", "E", "D", "C"]);
+  expect(frozen("cell")).toEqual(["g", "f", "e", "d", "c"]);
+  expect(screen.getByRole("columnheader", { name: "G" }).closest("thead")?.classList.contains("top-0")).toBe(true);
+
+  rerender(<DataTable config={{ ...config, tableState: { frozenColumns: 3 } }} state={state} />);
+  expect(frozen("columnheader")).toEqual(["G", "F", "E"]);
+  rerender(<DataTable config={{ ...config, tableState: { frozenColumns: 1 } }} state={state} />);
+  expect(frozen("columnheader")).toEqual(["G"]);
+  rerender(<DataTable config={{ ...config, tableState: { frozenColumns: 0 } }} state={state} />);
+  expect(frozen("cell")).toEqual([]);
+});

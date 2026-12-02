@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   flexRender,
@@ -75,6 +75,8 @@ export function DataTable({
   toolbarTarget?: HTMLElement | null;
 }) {
   const [columnsOpen, setColumnsOpen] = useState(false);
+  const headerRef = useRef<HTMLTableSectionElement>(null);
+  const [columnOffsets, setColumnOffsets] = useState<number[]>([]);
   const [mobile, setMobile] = useState(
     () => window.matchMedia("(max-width:600px)").matches,
   );
@@ -140,6 +142,35 @@ export function DataTable({
       ),
     },
   });
+  const visibleColumns = table.getVisibleLeafColumns();
+  const requestedFrozen = config.tableState?.frozenColumns ?? 0;
+  const frozenCount = Number.isInteger(requestedFrozen)
+    ? Math.min(5, visibleColumns.length, Math.max(0, requestedFrozen))
+    : 0;
+  const frozenIds = visibleColumns.slice(0, frozenCount).map((column) => column.id);
+  const frozenKey = JSON.stringify(frozenIds);
+  useLayoutEffect(() => {
+    const cells = Array.from(headerRef.current?.rows[0]?.cells ?? []).slice(0, frozenCount);
+    if (!cells.length) return;
+    const measure = () => {
+      let left = 0;
+      const offsets = cells.map((cell) => {
+        const offset = left;
+        left += cell.getBoundingClientRect().width;
+        return offset;
+      });
+      setColumnOffsets((before) => offsets.length === before.length && offsets.every((offset, index) => offset === before[index]) ? before : offsets);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    cells.forEach((cell) => observer.observe(cell, { box: "border-box" }));
+    return () => observer.disconnect();
+  }, [frozenCount, frozenKey]);
+  const frozenStyle = (id: string) => {
+    const index = frozenIds.indexOf(id);
+    return index < 0 ? undefined : { left: columnOffsets[index] ?? 0 };
+  };
   const settings = onChange && !reading ? (
     <>
       <ColumnSettings
@@ -179,14 +210,16 @@ export function DataTable({
         </Alert>
       )}
       <div className="min-h-0 flex-1 overflow-auto">
-        <Table containerClassName={config.freezeHeader === true ? "overflow-visible" : undefined}>
-          <TableHeader className={config.freezeHeader === true ? "sticky top-0 z-10 bg-card" : undefined}>
+        <Table containerClassName={config.freezeHeader === true || frozenCount > 0 ? "overflow-visible" : undefined}>
+          <TableHeader ref={headerRef} className={config.freezeHeader === true ? "sticky top-0 z-10 bg-card" : undefined}>
             {table.getHeaderGroups().map((group) => (
               <TableRow key={group.id}>
                 {group.headers.map((header) => (
                   <TableHead
                     key={header.id}
                     scope="col"
+                    className={frozenIds.includes(header.id) ? "sticky z-[2] bg-card" : undefined}
+                    style={frozenStyle(header.id)}
                     aria-sort={
                       state.sortCol === header.id
                         ? state.sortDir === "desc"
@@ -217,6 +250,8 @@ export function DataTable({
                   {row.getVisibleCells().map((cell) => (
                     <TableCell
                       key={cell.id}
+                      className={frozenIds.includes(cell.column.id) ? "sticky z-[1] bg-card" : undefined}
+                      style={frozenStyle(cell.column.id)}
                     >
                       {flexRender(
                         cell.column.columnDef.cell,
