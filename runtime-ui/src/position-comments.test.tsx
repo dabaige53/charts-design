@@ -44,8 +44,11 @@ it("saves and follows a marked element when its text and position change", async
     top = 110;
     heading.textContent = "Renamed heading";
     await waitFor(() => expect(marker.style.top).toBe("98px"));
-    heading.remove();
-    await waitFor(() => expect(screen.queryByRole("button", { name: /打开批注.*Review title/ })).toBeNull());
+    await act(async () => {
+      heading.remove();
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+    expect(screen.queryByRole("button", { name: /打开批注.*Review title/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "批注列表（1）" }));
     expect(screen.getByRole("button", { name: /位置未记录或已失效.*Review title/ })).toBeTruthy();
   } finally {
