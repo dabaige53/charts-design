@@ -20,19 +20,20 @@ function fixture() {
   return root;
 }
 
-// @wu-test type=behavior | scope=CI范围 | protects=文档误跑测试、混合改动漏跑产品检查、部署或采集改动漏跑容器
-test('selects jobs for documentation, scripts, product and container changes', () => {
+// @wu-test type=behavior | scope=checkScope | protects=纯文档触发编译、混合改动漏跑检查或交付、CI 配置改动触发生产镜像
+test('selects checks and production delivery by affected inputs', () => {
   const docs = ['docs/operations/testing.md', 'README.md', 'skills/analytical-reports/SKILL.md'];
-  const maintenance = ['bin/setup-worktree-skills.mjs', 'bin/check-doc-links.js', 'tests/development/workflow.test.mjs'];
-  assert.deepEqual(checkScope(docs), { scripts: false, tests: false, container: false });
-  assert.deepEqual(checkScope([...docs, ...maintenance]), { scripts: true, tests: false, container: false });
-  for (const file of ['runtime-ui/src/app.tsx', 'runtime-core/src/runtime/service.rs',
-    'skills/executive-charts/scripts/card.py', 'bin/install-native.mjs', 'new-config.json']) {
-    assert.deepEqual(checkScope([...docs, file]), { scripts: true, tests: true, container: false }, file);
-  }
-  for (const file of ['deploy/Dockerfile', '.github/workflows/dashboard-runtime.yml',
-    'runtime-core/src/runtime/publication_collector.rs', 'tests/integration/fixtures/publication-container.mjs']) {
-    assert.deepEqual(checkScope([...docs, file]), { scripts: true, tests: true, container: true }, file);
+  assert.deepEqual(checkScope(docs), { scripts: false, rust: false, ui: false, server: false });
+  assert.deepEqual(checkScope(['bin/check-doc-links.js']), { scripts: true, rust: false, ui: false, server: false });
+  assert.deepEqual(checkScope([...docs, 'runtime-core/src/runtime/service.rs']),
+    { scripts: true, rust: true, ui: false, server: true });
+  assert.deepEqual(checkScope([...docs, 'runtime-core/src/lib.rs', 'runtime-ui/src/app.tsx']),
+    { scripts: true, rust: true, ui: true, server: true });
+  assert.deepEqual(checkScope(['runtime-ui/package.json']), { scripts: true, rust: false, ui: true, server: true });
+  assert.deepEqual(checkScope(['.github/workflows/dashboard-runtime.yml']),
+    { scripts: true, rust: true, ui: true, server: false });
+  for (const file of ['deploy/Dockerfile', 'deploy/Dockerfile.dockerignore', 'tests/deploy/container-smoke.mjs']) {
+    assert.deepEqual(checkScope([file]), { scripts: true, rust: false, ui: false, server: true }, file);
   }
 });
 

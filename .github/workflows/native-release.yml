@@ -64,9 +64,19 @@ jobs:
       - name: Compile the Apple Silicon runtime
         if: steps.cache_check.outputs.cache-hit != 'true'
         working-directory: runtime-core
+        env:
+          WORKFLOW_HASH: ${{ hashFiles('.github/workflows/native-release.yml') }}
         run: |
+          binary=target/aarch64-apple-darwin/release/charts-design-core
+          stamp="$binary.source"
+          source="$(git rev-parse HEAD:runtime-core):$WORKFLOW_HASH"
+          if [[ -x "$binary" && -f "$stamp" && "$(<"$stamp")" == "$source" ]]; then
+            echo "Using the compiled runtime for the same source tree."
+            exit 0
+          fi
           rustup target add aarch64-apple-darwin
           cargo build --release --locked --target aarch64-apple-darwin --bin charts-design-core
+          printf '%s\n' "$source" > "$stamp"
       - name: Stage the release binary
         if: env.CACHE_ONLY != 'true'
         working-directory: runtime-core

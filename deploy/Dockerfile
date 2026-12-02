@@ -1,11 +1,19 @@
 # syntax=docker/dockerfile:1
-FROM rust:1.91.1-bookworm AS native
+FROM lukemathwalker/cargo-chef:0.1.73-rust-1.91.1-bookworm@sha256:ac22e8377f914b774d0d3a27cb60ab93b9115d39ef3f72e01f2dfbb55433b3eb AS chef
 WORKDIR /build/runtime-core
 ENV CARGO_BUILD_JOBS=2
+
+FROM chef AS recipe
 COPY runtime-core/ ./
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/build/runtime-core/target \
-    cargo build --release --locked --no-default-features --bin charts-design-core && cp target/release/charts-design-core /usr/local/bin/
+RUN cargo chef prepare --recipe-path /build/recipe.json
+
+FROM chef AS native
+COPY --from=recipe /build/recipe.json /build/recipe.json
+COPY runtime-core/rust-toolchain.toml ./
+# Export the compiled dependencies as a BuildKit layer reusable across source edits.
+RUN cargo chef cook --release --locked --no-default-features --bin charts-design-core --recipe-path /build/recipe.json
+COPY runtime-core/ ./
+RUN cargo build --release --locked --no-default-features --bin charts-design-core
 
 FROM oven/bun:1.3.8 AS preview
 WORKDIR /build/runtime-ui
@@ -19,7 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --home-dir /data charts \
  && install -d -o charts -g charts -m 0700 /data
-COPY --from=native /usr/local/bin/charts-design-core /usr/local/bin/
+COPY --from=native /build/runtime-core/target/release/charts-design-core /usr/local/bin/
 COPY --from=preview /build/runtime-ui/dist/preview.js /build/runtime-ui/dist/app.css /app/preview/
 COPY deploy/workspace.example.json /etc/charts-design/workspace.json
 ENV CHARTS_UI_DIST=/app/preview CHARTS_PORT=8000

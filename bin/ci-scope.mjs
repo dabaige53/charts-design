@@ -2,11 +2,6 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const checkedByStaticJob = new Set([
-  'bin/check-doc-links.js', 'bin/check-skill-links.js', 'bin/setup-worktree-skills.mjs',
-  'bin/check-js-syntax.mjs', 'bin/ci-scope.mjs', 'bin/verify-local.mjs',
-]);
-
 function isDocumentation(file) {
   return ['README.md', 'AGENTS.md', 'LICENSE'].includes(file) || file.startsWith('docs/')
     || (file.startsWith('skills/') && file.endsWith('.md'));
@@ -14,12 +9,13 @@ function isDocumentation(file) {
 
 export function checkScope(paths) {
   const code = paths.filter(file => !isDocumentation(file));
+  const workflow = code.includes('.github/workflows/dashboard-runtime.yml');
   return {
     scripts: code.length > 0,
-    tests: code.some(file => !checkedByStaticJob.has(file)
-      && !(file.startsWith('tests/development/') && file.endsWith('.test.mjs'))),
-    container: code.some(file => /^(deploy\/|tests\/(?:deploy|integration)\/|\.github\/)/.test(file)
-      || /^(?:runtime-core\/(?:Cargo\.|rust-toolchain\.toml|src\/runtime\/publication)|runtime-ui\/(?:bun\.lock|package\.json|scripts\/))/.test(file)),
+    rust: workflow || code.some(file => file.startsWith('runtime-core/')),
+    ui: workflow || code.some(file => file.startsWith('runtime-ui/') || file === '.bun-version' || file === 'package.json'),
+    server: code.some(file => /^(runtime-core|runtime-ui|deploy)\//.test(file)
+      || file === '.bun-version' || file === 'tests/deploy/container-smoke.mjs'),
   };
 }
 
