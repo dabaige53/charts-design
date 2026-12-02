@@ -1,6 +1,5 @@
 import { useId, useRef, useState } from "react";
 import { Settings2, X } from "lucide-react";
-import { Switch } from "radix-ui";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "./components/ui/popover";
 import { Input } from "./components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
@@ -77,11 +76,11 @@ function ScheduleEditor({ saved, draft, onChange, onSave, allowCron, disabled, n
   return <section className="space-y-3 border-t px-5 py-4">
     <div className="flex items-center justify-between">
       <h3 className="text-base font-medium">定时采集</h3>
-      <Switch.Root aria-label="定时采集" checked={saved.enabled} disabled={disabled}
-        className="inline-flex h-5 w-9 items-center rounded-full bg-muted-foreground/40 data-[state=checked]:bg-primary focus-visible:outline-ring disabled:opacity-60"
-        onCheckedChange={enabled => onSave({ ...(enabled ? draft : saved), enabled })}>
-        <Switch.Thumb className="ml-0.5 block size-4 rounded-full bg-background transition-transform data-[state=checked]:translate-x-4" />
-      </Switch.Root>
+      <button type="button" role="switch" aria-label="定时采集" aria-checked={saved.enabled} disabled={disabled}
+        className="group inline-flex h-5 w-9 items-center rounded-full bg-muted-foreground/40 aria-checked:bg-primary focus-visible:outline-ring disabled:opacity-60"
+        onClick={() => onSave({ ...(saved.enabled ? saved : draft), enabled: !saved.enabled })}>
+        <span className="ml-0.5 block size-4 rounded-full bg-background transition-transform group-aria-checked:translate-x-4" />
+      </button>
     </div>
     <div className="grid gap-3 sm:grid-cols-2">
       <ChoiceSelect label="调度方式" value={draft.mode} disabled={disabled}
