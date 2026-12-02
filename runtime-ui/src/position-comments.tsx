@@ -9,9 +9,11 @@ import { Textarea } from "./components/ui/textarea";
 import { Input } from "./components/ui/input";
 import { Field, FieldLabel } from "./components/ui/field";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./components/ui/tooltip";
+import { chartAnnotationRendered, locateChartPoint, pickChartPoint, type ChartPointTarget } from "./chart-annotation";
 import type { AnnotationAccess, Config, Document, Filter, ToolCall } from "./types";
 
 type Rect = { x: number; y: number; width: number; height: number };
+type ElementTarget = { type: "element"; key: string };
 type Selection = {
   componentId: string | null;
   anchor: {
@@ -20,6 +22,7 @@ type Selection = {
     quote: string;
     rect: Rect;
     occurrence?: number;
+    target?: ElementTarget | ChartPointTarget;
   };
 };
 type Draft = Selection & { id: string; text: string; editing?: string; original?: Config };
@@ -61,12 +64,25 @@ function textTargets(root: Element, quote: string) {
   );
 }
 
-function selected(root: HTMLElement, target: Element, area?: Rect): Selection | null {
+const elementMarker = "[data-annotation-key]";
+
+function markedElement(scope: HTMLElement, key: string) {
+  const component = scope.closest("[data-component-id]");
+  const matches = [...scope.querySelectorAll(elementMarker)].filter((element) =>
+    element.getAttribute("data-annotation-key") === key && element.closest("[data-component-id]") === component);
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function selected(root: HTMLElement, target: Element, area?: Rect, pointer?: { x: number; y: number }): Selection | null {
   const component = target.closest<HTMLElement>("[data-component-id]");
   const scope = component && root.contains(component) ? component : root;
   const bounds = scope.getBoundingClientRect();
   if (!bounds.width || !bounds.height) return null;
-  const box = area || target.getBoundingClientRect();
+  const point = !area && pointer ? pickChartPoint(target, pointer.x, pointer.y) : null;
+  const marked = !area && !point ? target.closest(elementMarker) : null;
+  const key = marked?.getAttribute("data-annotation-key");
+  const element = key && key.length <= 1000 && markedElement(scope, key) === marked ? marked : null;
+  const box = area || point?.rect || (element || target).getBoundingClientRect();
   const left = Math.max(bounds.left, box.x), top = Math.max(bounds.top, box.y);
   const right = Math.min(bounds.right, box.x + box.width), bottom = Math.min(bounds.bottom, box.y + box.height);
   if (right <= left || bottom <= top) return null;
@@ -80,6 +96,7 @@ function selected(root: HTMLElement, target: Element, area?: Rect): Selection | 
       kind: area ? "area" : "element",
       quote,
       occurrence: Math.max(0, matches.findIndex((element) => element === target || target.contains(element))),
+      ...(point ? { target: point.target } : element && key ? { target: { type: "element", key } } : {}),
       rect: {
         x: clamp((left - bounds.left) / bounds.width),
         y: clamp((top - bounds.top) / bounds.height),
@@ -90,13 +107,23 @@ function selected(root: HTMLElement, target: Element, area?: Rect): Selection | 
   };
 }
 
+function componentScope(root: HTMLElement, componentId: string | null) {
+  return componentId ? root.querySelector<HTMLElement>(`[data-component-id="${CSS.escape(componentId)}"]`) : root;
+}
+
 function locate(root: HTMLElement, value: Selection): Rect | null {
   const anchor = value.anchor;
   if (!anchor) return null;
-  const scope = value.componentId
-    ? root.querySelector<HTMLElement>(`[data-component-id="${CSS.escape(value.componentId)}"]`)
-    : root;
+  const scope = componentScope(root, value.componentId);
   if (!scope) return null;
+  if (anchor.target?.type === "element") {
+    const box = markedElement(scope, anchor.target.key)?.getBoundingClientRect();
+    return box && (box.width || box.height) ? box : null;
+  }
+  if (anchor.target?.type === "chart-point") {
+    const chart = scope.querySelector<HTMLElement>("[data-annotation-chart]");
+    return chart ? locateChartPoint(chart, anchor.target) : null;
+  }
   if (anchor.kind === "element" && anchor.quote) {
     const element = textTargets(scope, anchor.quote)[anchor.occurrence || 0];
     if (!element) return null;
@@ -301,12 +328,14 @@ export function PositionComments({
     const resize = new ResizeObserver(schedule), mutation = new MutationObserver(schedule);
     resize.observe(page);
     page.querySelectorAll("[data-component-id]").forEach((element) => resize.observe(element));
-    mutation.observe(page, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["style"] });
+    mutation.observe(page, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["style", "data-annotation-key"] });
+    page.addEventListener(chartAnnotationRendered, schedule);
     window.addEventListener("scroll", schedule, true);
     window.addEventListener("resize", schedule);
     schedule();
     return () => {
       cancelAnimationFrame(frame); resize.disconnect(); mutation.disconnect();
+      page.removeEventListener(chartAnnotationRendered, schedule);
       window.removeEventListener("scroll", schedule, true); window.removeEventListener("resize", schedule);
     };
   }, [active, notes, draft, root]);
@@ -334,8 +363,8 @@ export function PositionComments({
         setHover({ x: box.x, y: box.y, width: box.width, height: box.height });
       } else setHover(null);
     };
-    const choose = (target: Element, area?: Rect) => {
-      const selection = selected(page, target, area);
+    const choose = (target: Element, area?: Rect, pointer?: { x: number; y: number }) => {
+      const selection = selected(page, target, area, pointer);
       if (!selection) return;
       const previous = draftRef.current;
       const existing = reanchor.current || previous?.original;
@@ -356,7 +385,7 @@ export function PositionComments({
         const end = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-component-id]");
         const start = current.target.closest("[data-component-id]");
         choose(start && start === end ? current.target : page, area);
-      } else choose(current.target);
+      } else choose(current.target, undefined, current);
       setDragRect(null);
     };
     const cancel = () => { drag = null; setDragRect(null); };
@@ -669,7 +698,9 @@ export function PositionComments({
                   className="flex w-full items-start gap-3 rounded-md p-3 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary"
                   onClick={() => {
                     const page = root.current;
-                    const target = note.componentId ? page?.querySelector(`[data-component-id="${CSS.escape(note.componentId)}"]`) : page;
+                    const scope = page && componentScope(page, note.componentId);
+                    const anchor = note.anchor?.target;
+                    const target = scope && anchor?.type === "element" ? markedElement(scope, anchor.key) || scope : scope;
                     target?.scrollIntoView({ block: "center", behavior: "smooth" });
                     setOpenId(note.id); setListOpen(false);
                   }}>

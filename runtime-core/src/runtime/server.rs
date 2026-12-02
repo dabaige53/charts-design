@@ -57,6 +57,8 @@ const PREVIEW: &[&str] = &[
     "runtime_info",
     "runtime_keepalive",
     "runtime_report_error",
+    "workspace_collection_status",
+    super::publication::READER_COLLECT,
 ];
 const VIEW: &[&str] = &[
     "dashboard_get",
@@ -830,7 +832,9 @@ impl RemoteServer {
         mut args: Value,
         principal: &Principal,
     ) -> Result<Value> {
-        if super::publication::TOOLS.contains(&name) {
+        let reader_collection = name == super::publication::READER_COLLECT
+            || (!principal.edit && name == "workspace_collection_status");
+        if super::publication::TOOLS.contains(&name) && !reader_collection {
             require(principal.admin, "发布工作区需要作者身份", "FORBIDDEN")
                 .map_err(|e| e.with_status(403))?;
             args.as_object_mut()
@@ -839,7 +843,7 @@ impl RemoteServer {
             return self.service(project)?.call(name, &args);
         }
         require(
-            VIEW.contains(&name) || (principal.edit && EDIT.contains(&name)),
+            reader_collection || VIEW.contains(&name) || (principal.edit && EDIT.contains(&name)),
             "This link does not allow that operation",
             "FORBIDDEN",
         )
@@ -861,7 +865,8 @@ impl RemoteServer {
                 result["projectRoot"] = json!(project);
                 return Ok(result);
             }
-            if args.get("dashboardId").is_some()
+            if reader_collection
+                || args.get("dashboardId").is_some()
                 || super::contract::tool_schema(name)
                     .is_some_and(|s| s["properties"].get("dashboardId").is_some())
             {
@@ -872,6 +877,9 @@ impl RemoteServer {
                 principal.board(board)?;
                 args["dashboardId"] = json!(board);
             }
+        }
+        if reader_collection {
+            return super::publication::reader_collection(&service, name, &args);
         }
         if !principal.edit && READING.contains(&name) {
             pin_reader_revision(&service, &mut args)?;
@@ -1646,6 +1654,15 @@ impl LocalState {
                     if READING.contains(&name) && self.service.project_root.is_some() {
                         pin_reader_revision(&self.service, &mut args)?;
                     }
+                }
+                if name == super::publication::READER_COLLECT
+                    || (!principal.edit && name == "workspace_collection_status")
+                {
+                    return HttpOutput::json(&super::publication::reader_collection(
+                        &self.service,
+                        name,
+                        &args,
+                    )?);
                 }
                 let mut result = self.service.call(name, &args)?;
                 if !principal.edit && name == "dashboard_list" {

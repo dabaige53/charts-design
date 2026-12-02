@@ -6,25 +6,32 @@ import { FilterBar } from "./dashboard-filters";
 import { linkageConsumers, useDashboardRuntime } from "./runtime";
 import { VisibleComponent } from "./visible-component";
 import { Alert, AlertDescription } from "./components/ui/alert";
-import { DataUpdatedAt } from "./publication-refresh";
+import { DataUpdate, DataUpdatedAt } from "./publication-refresh";
 import { ReportView } from "./report";
 import { PositionComments } from "./position-comments";
 import { createAnnotationClient } from "./annotation-client";
 import { Button } from "./ui";
+import { PageFullscreenAction } from "./controls";
+import { toggleDocumentFullscreen } from "./fullscreen";
 import type { AnnotationAccess, Document, Filter, ToolCall } from "./types";
 
 const ignore = () => {};
 
 export function PreviewPage({
   document: initial, access = initial.annotationAccess, call, headers, initiallyOpen = false, dataCall, error, primaryFilterIds, navigation,
+  onFullscreen, pageFullscreen, published = false, collectionCall,
 }: {
   document: Document; access?: AnnotationAccess; call?: ToolCall; headers?: () => Record<string, string>;
   initiallyOpen?: boolean; dataCall?: ToolCall; error?: string; primaryFilterIds?: string[]; navigation?: ReactNode;
+  onFullscreen?: () => void; pageFullscreen?: boolean; published?: boolean; collectionCall?: ToolCall;
 }) {
   const read = useMemo(() => dataCall
     ?? createVersionReader({ ...initial, staticFiles: undefined }, "").call, [initial, dataCall]);
   const runtime = useDashboardRuntime(initial, read, !dataCall);
   const doc = runtime.document;
+  const fullscreen = onFullscreen ?? (published && document.fullscreenEnabled ? () => {
+    void toggleDocumentFullscreen().catch(error => runtime.setError(String(error)));
+  } : undefined);
   const root = useRef<HTMLDivElement>(null);
   const [notesOpen, setNotesOpen] = useState(initiallyOpen);
   const [canAnnotate, setCanAnnotate] = useState(access?.canAnnotate ?? false);
@@ -65,9 +72,11 @@ export function PreviewPage({
   };
   return <div ref={root} className="preview-page min-h-screen bg-canvas">
     <header className="dashboard-header flex flex-wrap items-center justify-between gap-3 border-b bg-card px-6 py-4">
-      <div>{showHeading && <h1 className="text-xl font-medium">{doc.manifest.title}</h1>}
-        {!report && doc.manifest.meta?.subtitle && <p className="text-xs text-muted-foreground">{doc.manifest.meta.subtitle}</p>}</div>
+      <div>{showHeading && <h1 data-annotation-key="page-title" className="text-xl font-medium">{doc.manifest.title}</h1>}
+        {!report && doc.manifest.meta?.subtitle && <p data-annotation-key="page-subtitle" className="text-xs text-muted-foreground">{doc.manifest.meta.subtitle}</p>}</div>
       <div data-annotation-ui className="flex flex-wrap items-center gap-3">{navigation}<DataUpdatedAt value={doc.snapshot?.updatedAt} />
+        {collectionCall && <DataUpdate call={collectionCall} dashboardId={doc.id} reader />}
+        {(published || onFullscreen) && <PageFullscreenAction onToggle={fullscreen} hostFullscreen={pageFullscreen} />}
         {access?.canRead && client && <Button size="icon" variant="ghost" aria-label={canAnnotate ? "添加位置批注" : "查看批注"}
           aria-pressed={notesOpen} onClick={() => setNotesOpen(!notesOpen)}><MessageSquareText /></Button>}</div>
     </header>

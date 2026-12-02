@@ -1,7 +1,37 @@
 use super::*;
+
+// @wu-test type=behavior | scope=采集 Cron 调度 | protects=把工作日规则按 UTC 解释、在周末采集或接受六字段表达式
+#[test]
+fn cron_schedule_uses_configured_zone_and_skips_weekends() {
+    let timestamp = |text| {
+        chrono::DateTime::parse_from_rfc3339(text)
+            .unwrap()
+            .timestamp()
+    };
+    let after = timestamp("2026-12-04T05:24:00Z");
+    let cron = Schedule::Cron {
+        enabled: true,
+        expression: "0 9 * * 1-5".into(),
+        time_zone: "Asia/Shanghai".into(),
+    };
+    assert_eq!(
+        cron.next_due(after).unwrap(),
+        Some(timestamp("2026-12-07T01:00:00Z"))
+    );
+    assert_eq!(cron.disabled().next_due(after).unwrap(), None);
+    let invalid = Schedule::Cron {
+        enabled: true,
+        expression: "0 0 9 * * 1-5".into(),
+        time_zone: "Asia/Shanghai".into(),
+    };
+    assert_eq!(
+        invalid.next_due(after).unwrap_err().code,
+        "INVALID_SCHEDULE"
+    );
+}
 use std::os::unix::fs::MetadataExt;
 
-// @wu-test type=integration | scope=publication_server::publish | protects=迟到的采集结果替换同时发布的新页面或生成历史内容
+// @wu-test type=integration | scope=publication_server::publish | protects=重新发布丢失元素批注，或迟到的采集结果替换新页面
 #[test]
 fn stale_collection_cannot_replace_a_new_publication() {
     let temp = tempfile::tempdir().unwrap();
@@ -31,6 +61,12 @@ fn stale_collection_cannot_replace_a_new_publication() {
     let id = bundle.key().unwrap();
     let first = workspace.publish(&id, &bundle, None).unwrap();
     let (old, pending) = workspace.current(&id).unwrap();
+    let note = json!({"id":"note","text":"核对标题","createdAt":"2026-12-02","anchor":{
+        "scope":"page","kind":"element","quote":"原页面","target":{"type":"element","key":"page-title"},
+        "rect":{"x":0.1,"y":0.1,"width":0.3,"height":0.1}
+    }});
+    let append = serde_json::to_vec(&json!({"append":note})).unwrap();
+    workspace.annotations(&id, &pending, Some(&append)).unwrap();
     bundle.document["manifest"]["title"] = json!("新页面");
     let second = workspace.publish(&id, &bundle, None).unwrap();
     assert_eq!(first["viewUrl"], second["viewUrl"]);
@@ -39,6 +75,9 @@ fn stale_collection_cannot_replace_a_new_publication() {
     let catalog = workspace.list(false).unwrap();
     assert_eq!(catalog["dashboards"].as_array().unwrap().len(), 1);
     assert_eq!(catalog["dashboards"][0]["title"], "新页面");
+    let (_, generation) = workspace.current(&id).unwrap();
+    let notes = workspace.annotations(&id, &generation, None).unwrap();
+    assert_eq!(notes["annotations"][0]["anchor"], note["anchor"]);
     assert_eq!(
         workspace.current(&id).unwrap().0.document["manifest"]["title"],
         "新页面"

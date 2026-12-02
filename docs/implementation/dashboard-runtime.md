@@ -71,7 +71,7 @@ MCP 文档写入默认 `responseMode: "summary"`，返回看板 ID、顶层修�
 | 动作 | 工具与结果 |
 | --- | --- |
 | 保存版本 | `dashboard_submit` 检查并保留不可变修订 |
-| 发布前预览 | `workspace_preview` 校验原项目的当前草稿修订并返回确认令牌 |
+| 发布前核对 | `workspace_preview` 校验原项目的当前草稿修订并返回确认令牌。发布面板用 `summaryOnly: true` 读取同步清单 |
 | 发布当前包 | `workspace_publish` 使用同一修订和确认令牌，向配置的目标提交整包并返回固定 `viewUrl` |
 
 每个目标独立保存该看板的当前包。配置、采集和访问见[发布工作区](../operations/publication-workspace.md)，原项目的检查点见[项目资产](project-runtime.md#保存发布与恢复)。

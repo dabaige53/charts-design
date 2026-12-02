@@ -20,6 +20,8 @@ sha2 = "=0.10.9"
 axum = "=0.8.9"
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "=0.10.4"
+croner = "=4.0.3"
 csv = "1.4"
 flate2 = "1.1"
 hmac = "0.12"

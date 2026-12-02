@@ -5,6 +5,7 @@ use super::{
     exports,
     publication::{self, Bundle},
     publication_collector::{self as collector, RunnerConfig},
+    publication_schedule::{next_run_at, Schedule},
     serialization::{unix_seconds, utcnow},
     service::{has_live, string, Service},
 };
@@ -29,6 +30,15 @@ use std::{
 };
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
+
+const WORKSPACE_DB_FILE: &str = "current.sqlite3";
+
+#[derive(Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase", deny_unknown_fields)]
+enum ScheduleUpdate {
+    Rule { schedule: Schedule },
+    Interval { interval_seconds: u64 },
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -173,9 +183,17 @@ impl Workspace {
             collecting: Mutex::new(HashSet::new()),
             _lock: lock,
         };
-        value.db()?.execute_batch("CREATE TABLE IF NOT EXISTS current_boards(
+        let publication_db = value.db()?;
+        publication_db.execute_batch("CREATE TABLE IF NOT EXISTS current_boards(
           id TEXT PRIMARY KEY,access_key TEXT NOT NULL,generation TEXT NOT NULL, product TEXT NOT NULL,title TEXT NOT NULL,
-          preview TEXT NOT NULL,updated TEXT NOT NULL,bundle BLOB NOT NULL,page BLOB NOT NULL, due INTEGER); CREATE TABLE IF NOT EXISTS board_projects(board TEXT PRIMARY KEY,origin TEXT NOT NULL,name TEXT); CREATE TABLE IF NOT EXISTS board_notes(board TEXT NOT NULL,id TEXT NOT NULL,note TEXT NOT NULL,PRIMARY KEY(board,id)); CREATE TABLE IF NOT EXISTS refresh_schedules(board TEXT PRIMARY KEY, seconds INTEGER NOT NULL)")?;
+          preview TEXT NOT NULL,updated TEXT NOT NULL,bundle BLOB NOT NULL,page BLOB NOT NULL, due INTEGER); CREATE TABLE IF NOT EXISTS board_projects(board TEXT PRIMARY KEY,origin TEXT NOT NULL,name TEXT); CREATE TABLE IF NOT EXISTS board_notes(board TEXT NOT NULL,id TEXT NOT NULL,note TEXT NOT NULL,PRIMARY KEY(board,id)); CREATE TABLE IF NOT EXISTS refresh_schedules(board TEXT PRIMARY KEY, seconds INTEGER NOT NULL, rule TEXT)")?;
+        if !publication_db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('refresh_schedules') WHERE name='rule')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )? {
+            publication_db.execute_batch("ALTER TABLE refresh_schedules ADD COLUMN rule TEXT")?;
+        }
         value.logs()?.execute_batch("CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY,board TEXT NOT NULL,started TEXT NOT NULL,
           duration_ms INTEGER NOT NULL,status TEXT NOT NULL,error TEXT);CREATE INDEX IF NOT EXISTS runs_board ON runs(board,id)")?;
         let logs = value.logs()?;
@@ -197,7 +215,7 @@ impl Workspace {
         Ok(value)
     }
     fn db(&self) -> Result<Connection> {
-        let db = Connection::open(self.root.join("current.sqlite3"))?;
+        let db = Connection::open(self.root.join(WORKSPACE_DB_FILE))?;
         db.busy_timeout(Duration::from_secs(15))?;
         db.execute_batch("PRAGMA secure_delete=ON;PRAGMA synchronous=FULL")?;
         Ok(db)
@@ -229,7 +247,7 @@ impl Workspace {
         let mut stmt = db.prepare(
             "SELECT b.id,b.access_key,b.product,b.title,b.preview,
                 json_extract(CAST(b.page AS TEXT),'$.snapshot.updatedAt'),
-                COALESCE(p.origin,json_extract(CAST(b.bundle AS TEXT),'$.origin')),p.name
+                COALESCE(p.origin,json_extract(CAST(b.bundle AS TEXT),'$.origin')),p.name,b.updated
              FROM current_boards AS b LEFT JOIN board_projects AS p ON p.board=b.id
              ORDER BY b.product,b.title,b.id",
         )?;
@@ -240,9 +258,15 @@ impl Workspace {
             let preview: Value = serde_json::from_str(&row.get::<_, String>(4)?)?;
             dashboards.push(json!({"dashboardId":id,"viewUrl":self.view_url(&id,&row.get::<_,String>(1)?),
                 "product":row.get::<_,String>(2)?,"title":row.get::<_,String>(3)?,"preview":preview,"updatedAt":row.get::<_,Option<String>>(5)?,"canManage":manager,
-                "projectId":row.get::<_,Option<String>>(6)?,"projectName":row.get::<_,Option<String>>(7)?}));
+                "projectId":row.get::<_,Option<String>>(6)?,"projectName":row.get::<_,Option<String>>(7)?,
+                "contentUpdatedAt":row.get::<_,String>(8)?}));
         }
-        Ok(json!({"dashboards":dashboards}))
+        let mut workspace = json!({"canManage":manager});
+        if manager {
+            workspace["directory"] = json!(self.root);
+            workspace["file"] = json!(WORKSPACE_DB_FILE);
+        }
+        Ok(json!({"dashboards":dashboards,"workspace":workspace}))
     }
     fn current(&self, id: &str) -> Result<(Bundle, String)> {
         let (bytes, generation): (Vec<u8>, String) = self
@@ -279,6 +303,9 @@ impl Workspace {
                     .as_ref()
                     .ok_or_else(|| invalid("目标工作区尚未配置采集环境"))?,
             )?;
+            if let Some(schedule) = spec.schedule()? {
+                schedule.next_due(unix_seconds())?;
+            }
         }
         let doc = &bundle.document;
         require(
@@ -340,9 +367,12 @@ impl Workspace {
         if bundle.collector.is_none() {
             tx.execute("DELETE FROM refresh_schedules WHERE board=?", [id])?;
         }
-        let due = Self::interval(&tx, id, bundle.collector.as_ref())?
-            .map(next_due)
-            .transpose()?;
+        let schedule = Self::effective_schedule(&tx, id, bundle.collector.as_ref())?;
+        let due = schedule
+            .as_ref()
+            .map(|rule| rule.next_due(unix_seconds()))
+            .transpose()?
+            .flatten();
         let key:String=tx.query_row("INSERT INTO current_boards(id,access_key,generation,product,title,preview,updated,bundle,page,due)
             VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET generation=excluded.generation,product=excluded.product,
             title=excluded.title,preview=excluded.preview,updated=excluded.updated,bundle=excluded.bundle,page=excluded.page,due=excluded.due
@@ -356,47 +386,66 @@ impl Workspace {
         tx.commit()?;
         Ok(json!({"ok":true,"dashboardId":id,"viewUrl":self.view_url(id,&key),"updatedAt":updated}))
     }
-    fn interval(
+    fn effective_schedule(
         db: &Connection,
         id: &str,
         collector: Option<&collector::CollectorSpec>,
-    ) -> Result<Option<u64>> {
-        let configured: Option<i64> = db
+    ) -> Result<Option<Schedule>> {
+        let Some(collector) = collector else {
+            return Ok(None);
+        };
+        let configured: Option<(i64, Option<String>)> = db
             .query_row(
-                "SELECT seconds FROM refresh_schedules WHERE board=?",
+                "SELECT seconds,rule FROM refresh_schedules WHERE board=?",
                 [id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        Ok(configured
-            .map(|seconds| seconds as u64)
-            .or_else(|| collector.and_then(|s| s.interval_seconds))
-            .filter(|v| *v > 0))
+        match configured {
+            Some((_, Some(rule))) => Ok(Some(serde_json::from_str(&rule)?)),
+            Some((0, None)) => Ok(Some(
+                collector
+                    .schedule()?
+                    .unwrap_or_else(|| Schedule::interval(3600))
+                    .disabled(),
+            )),
+            Some((seconds, None)) => Ok(Some(Schedule::interval(
+                u64::try_from(seconds).map_err(|_| invalid("存储的采集间隔无效"))?,
+            ))),
+            None => collector.schedule(),
+        }
     }
     fn schedule(&self, id: &str, body: &[u8]) -> Result<Value> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
-        struct Schedule {
-            interval_seconds: u64,
-        }
-        let setting: Schedule = serde_json::from_slice(body)?;
-        let seconds = setting.interval_seconds;
-        let due = if seconds == 0 {
-            None
-        } else {
-            Some(next_due(seconds)?)
-        };
+        let setting: ScheduleUpdate = serde_json::from_slice(body)?;
         let mut db = self.db()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let has_collector: bool = tx.query_row("SELECT COALESCE(json_type(CAST(bundle AS TEXT),'$.collector')='object', 0) FROM current_boards WHERE id=?", [id], |r| r.get(0)).optional()?.ok_or_else(not_found)?;
-        require(has_collector, "此看板未配置采集脚本", "NO_COLLECTOR")?;
-        tx.execute("INSERT INTO refresh_schedules(board,seconds) VALUES(?,?) ON CONFLICT(board) DO UPDATE SET seconds=excluded.seconds", params![id,seconds as i64])?;
+        let spec: String = tx.query_row("SELECT COALESCE(json_extract(CAST(bundle AS TEXT),'$.collector'),'null') FROM current_boards WHERE id=?", [id], |r| r.get(0)).optional()?.ok_or_else(not_found)?;
+        let collector = serde_json::from_str::<Option<collector::CollectorSpec>>(&spec)?
+            .ok_or_else(|| Error::new("NO_COLLECTOR", "此看板未配置采集脚本"))?;
+        let legacy = matches!(setting, ScheduleUpdate::Interval { .. });
+        let rule = match setting {
+            ScheduleUpdate::Rule { schedule } => schedule,
+            ScheduleUpdate::Interval {
+                interval_seconds: 0,
+            } => Self::effective_schedule(&tx, id, Some(&collector))?
+                .unwrap_or_else(|| Schedule::interval(3600))
+                .disabled(),
+            ScheduleUpdate::Interval { interval_seconds } => Schedule::interval(interval_seconds),
+        };
+        let due = rule.next_due(unix_seconds())?;
+        let seconds = rule.interval_seconds();
+        tx.execute("INSERT INTO refresh_schedules(board,seconds,rule) VALUES(?,?,?) ON CONFLICT(board) DO UPDATE SET seconds=excluded.seconds,rule=excluded.rule",
+            params![id,seconds as i64,serde_json::to_string(&rule)?])?;
         tx.execute(
             "UPDATE current_boards SET due=? WHERE id=?",
             params![due, id],
         )?;
         tx.commit()?;
-        Ok(json!({"intervalSeconds":seconds}))
+        if legacy {
+            Ok(json!({"intervalSeconds":seconds}))
+        } else {
+            Ok(json!({"schedule":rule,"intervalSeconds":seconds,"nextRunAt":next_run_at(due)}))
+        }
     }
     fn history(&self, id: &str) -> Result<Vec<Value>> {
         let db = self.logs()?;
@@ -418,10 +467,11 @@ impl Workspace {
             "SELECT COALESCE(json_extract(CAST(bundle AS TEXT),'$.collector'),'null'),due,json_extract(CAST(page AS TEXT),'$.snapshot.updatedAt') FROM current_boards WHERE id=?",
             [id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?.ok_or_else(not_found)?;
         let spec: Option<collector::CollectorSpec> = serde_json::from_str(&spec)?;
-        let interval = Self::interval(&tx, id, spec.as_ref())?.unwrap_or(0);
+        let schedule = Self::effective_schedule(&tx, id, spec.as_ref())?;
+        let interval = schedule.as_ref().map_or(0, Schedule::interval_seconds);
         tx.commit()?;
         Ok(
-            json!({"collector":spec,"intervalSeconds":interval,"nextRunAt":due.and_then(|t| chrono::DateTime::from_timestamp(t,0)).map(|t| t.to_rfc3339()),
+            json!({"canCollect":spec.is_some() && self.runner.is_some(),"collector":spec,"schedule":schedule,"intervalSeconds":interval,"nextRunAt":next_run_at(due),
             "dataUpdatedAt":updated,"logs":self.history(id)?}),
         )
     }
@@ -510,10 +560,11 @@ impl Workspace {
     }
     fn inspect(&self, id: &str) -> Result<Value> {
         let (bundle, _) = self.current(id)?;
-        let interval = Self::interval(&self.db()?, id, bundle.collector.as_ref())?;
+        let schedule = Self::effective_schedule(&self.db()?, id, bundle.collector.as_ref())?;
+        let interval = schedule.as_ref().map_or(0, Schedule::interval_seconds);
         let logs = self.history(id)?;
         Ok(
-            json!({"intervalSeconds":interval.unwrap_or(0),"dataUpdatedAt":bundle.document["snapshot"]["updatedAt"],"files":bundle.files,"collector":bundle.collector,"sources":bundle.document["manifest"]["sources"],"logs":logs}),
+            json!({"schedule":schedule,"intervalSeconds":interval,"dataUpdatedAt":bundle.document["snapshot"]["updatedAt"],"files":bundle.files,"collector":bundle.collector,"sources":bundle.document["manifest"]["sources"],"logs":logs}),
         )
     }
     fn collect(&self, id: &str, scheduled: bool) -> Result<Value> {
@@ -545,10 +596,15 @@ impl Workspace {
                         return Ok(json!({"skipped":true}));
                     }
                 }
-                let interval = Self::interval(&tx, id, bundle.collector.as_ref())?;
+                let schedule = Self::effective_schedule(&tx, id, bundle.collector.as_ref())?;
+                let due = schedule
+                    .as_ref()
+                    .map(|rule| rule.next_due(unix_seconds()))
+                    .transpose()?
+                    .flatten();
                 tx.execute(
                     "UPDATE current_boards SET due=? WHERE id=? AND generation=?",
-                    params![interval.map(next_due).transpose()?, id, generation],
+                    params![due, id, generation],
                 )?;
                 tx.commit()?;
             }
@@ -592,12 +648,6 @@ impl Workspace {
         Ok(rows)
     }
 }
-fn next_due(interval: u64) -> Result<i64> {
-    i64::try_from(interval)
-        .ok()
-        .and_then(|s| unix_seconds().checked_add(s))
-        .ok_or_else(|| invalid("采集时间间隔无效"))
-}
 fn replace_datasets(bundle: &mut Bundle, data: Value) -> Result<()> {
     let expected = bundle.document["manifest"]["datasets"]
         .as_object()
@@ -629,6 +679,20 @@ fn bytes(body: Vec<u8>, mime: &str) -> Response {
 fn json_response(value: Value) -> Response {
     ([(header::CACHE_CONTROL, "private, no-store")], Json(value)).into_response()
 }
+fn require_view_origin(
+    ws: &Workspace,
+    headers: &axum::http::HeaderMap,
+    message: &str,
+) -> Result<()> {
+    let origin = url::Url::parse(&ws.public_url)
+        .map_err(|_| invalid("工作区地址无效"))?
+        .origin()
+        .ascii_serialization();
+    if headers.get(header::ORIGIN).and_then(|h| h.to_str().ok()) != Some(origin.as_str()) {
+        return Err(Error::new("FORBIDDEN", message).with_status(403));
+    }
+    Ok(())
+}
 fn route(
     ws: &Workspace,
     method: Method,
@@ -642,7 +706,7 @@ fn route(
         if rest.is_empty() && !path.ends_with('/') {
             return Err(not_found());
         }
-        // Read access is scoped to this dashboard. The service never maps URL paths to project files.
+        // Link access is scoped to this dashboard. The service never maps URL paths to project files.
         let db = ws.db()?;
         let valid: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM current_boards WHERE id=? AND access_key=?)",
@@ -652,17 +716,22 @@ fn route(
         if !valid {
             return Err(not_found());
         }
+        if let ["collection"] = rest {
+            return match method {
+                Method::GET => Ok(json_response(publication::reader_collection_summary(
+                    &ws.collection_status(id)?,
+                ))),
+                Method::POST => {
+                    require_view_origin(ws, headers, "立即更新需要同源访问")?;
+                    ws.collect(id, false)?;
+                    Ok(json_response(json!({"ok": true})))
+                }
+                _ => Err(not_found()),
+            };
+        }
         if let ["annotations", generation] = rest {
             if method == Method::POST {
-                let origin = url::Url::parse(&ws.public_url)
-                    .map_err(|_| invalid("工作区地址无效"))?
-                    .origin()
-                    .ascii_serialization();
-                if headers.get(header::ORIGIN).and_then(|h| h.to_str().ok())
-                    != Some(origin.as_str())
-                {
-                    return Err(Error::new("FORBIDDEN", "批注需要同源访问").with_status(403));
-                }
+                require_view_origin(ws, headers, "批注需要同源访问")?;
             }
             require(
                 method == Method::GET || method == Method::POST,
@@ -691,7 +760,9 @@ fn route(
             return Err(Error::new("FORBIDDEN", "需要工作区管理权限").with_status(403))
         }
         (Method::PUT, ["api", "boards", id]) => {
-            ws.publish(id, &serde_json::from_slice(body)?, None)?
+            let mut receipt = ws.publish(id, &serde_json::from_slice(body)?, None)?;
+            receipt["directory"] = json!(ws.root);
+            receipt
         }
         (Method::GET, ["api", "boards", id, "collection"]) => ws.collection_status(id)?,
         (Method::GET, ["api", "boards", id, "management"]) => ws.inspect(id)?,

@@ -6,6 +6,7 @@ import { encodingOption } from "./charts/encoding";
 import { adaptOption } from "./charts/adaptive";
 import { encodingTable } from "../../runtime-ui/shared/encoding.mjs";
 import { applyEChartsOptions } from "../../runtime-ui/shared/echarts-options.mjs";
+import { chartAnnotationRendered } from "./chart-annotation";
 import type { Config, Document } from "./types";
 export type ChartContext = { document: Document; id: string };
 export const chartCodes = Object.keys(definitions);
@@ -165,12 +166,14 @@ export function EChartSurface({
   const callbacks = useRef({ onReady, onSelect });
   callbacks.current = { onReady, onSelect };
   useEffect(() => {
-    if (!target.current) return;
-    const chart = echarts.init(target.current, undefined, {
+    const host = target.current;
+    if (!host) return;
+    const chart = echarts.init(host, undefined, {
       renderer: "canvas",
     });
     callbacks.current.onReady?.(chart);
     chart.on("click", (point) => callbacks.current.onSelect?.(point));
+    chart.on("finished", () => host.dispatchEvent(new Event(chartAnnotationRendered, { bubbles: true })));
     let frame = 0, width = 0, height = 0;
     let renderedOption: Config | undefined;
     let renderedSelection: string | undefined;
@@ -252,7 +255,7 @@ export function EChartSurface({
     scheduleDraw.current = schedule;
     const observer = new ResizeObserver(schedule);
     motion.addEventListener("change", schedule);
-    observer.observe(target.current);
+    observer.observe(host);
     schedule();
     return () => {
       cancelAnimationFrame(frame);
@@ -268,7 +271,8 @@ export function EChartSurface({
   }, [option, selectedName]);
   return (
     <>
-      <div ref={target} className={className} role="img" aria-label={label} />
+      <div ref={target} className={className} role="img" aria-label={label}
+        data-annotation-chart="" data-annotation-key="chart" />
       {error && (
         <p role="alert" className="p-3 text-destructive">
           {error}

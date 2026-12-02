@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ReportView } from "./report";
 import type { Document } from "./types";
 
-// @wu-test type=behavior | scope=论文报告渲染 | protects=论文题名、摘要和图注退回普通看板样式
+// @wu-test type=behavior | scope=论文报告渲染 | protects=丢失论文摘要样式、图注编号或标题与图注的批注标识
 test("renders academic report metadata and plot using dedicated presentation", () => {
   const document = {
     manifest: {
@@ -17,13 +17,14 @@ test("renders academic report metadata and plot using dedicated presentation", (
   } as unknown as Document;
   const html = renderToStaticMarkup(<ReportView document={document} component={() => <canvas />} />);
   expect(html).toContain('<article class="prose-report">');
+  expect(html).toContain('<h1 data-annotation-key="page-title">航线研究</h1>');
   expect(html).toContain('<p class="report-subtitle"><em>');
   expect(html).toContain('<p class="report-abstract"><strong>摘要</strong>');
   expect(html).toContain('<p class="report-keywords"><strong>关键词：</strong>');
   expect(html).toContain('<h2>1. 收入变化</h2>');
   expect(html).toContain('href="#fig-trend">图 1</a>');
   expect(html).toContain('data-report-monochrome="true"');
-  expect(html).toContain("<figcaption>图 1　收入趋势</figcaption>");
+  expect(html).toContain('<figcaption data-annotation-key="report-figure-caption:trend">图 1　收入趋势</figcaption>');
 });
 
 // @wu-test type=behavior | scope=筛选式报告渲染 | protects=宽表挤进论文窄栏或表级筛选脱离所属表

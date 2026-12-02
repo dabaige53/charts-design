@@ -4,20 +4,17 @@ import {
   Pencil,
   Save,
   X,
-  Maximize2,
-  Minimize2,
-  FileDown,
+  Upload,
   MessageSquareText,
   MousePointer2,
   ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
-import { useFullscreenElement } from "./fullscreen";
 import {
   Button,
 } from "./ui";
 import { Input } from "./components/ui/input";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "./components/ui/dialog";
 import { Empty, EmptyHeader, EmptyTitle } from "./components/ui/empty";
 import { ComponentView } from "./component-view";
 import { DashboardGrid } from "./grid";
@@ -25,6 +22,7 @@ import { AnalyticalReportPage, ReportView } from "./report";
 import {
   ChoiceSelect,
   IconAction,
+  PageFullscreenAction,
 } from "./controls";
 import { useDashboardRuntime, layoutOperations } from "./runtime";
 import { FilterBar } from "./dashboard-filters";
@@ -33,7 +31,7 @@ import { browserDownload, deliverExport, type Download } from "./host";
 import { RecoveryAlert } from "./recovery-alert";
 import { PositionComments } from "./position-comments";
 import { createAnnotationClient } from "./annotation-client";
-import { WorkspaceCatalog, WorkspacePublish } from "./workspace-center";
+import { WorkspacePublish } from "./workspace-center";
 import { PreviewPage } from "./preview-page";
 import { useVisibleVersionCheck } from "./resource-refresh";
 import type { AnnotationAccess, Config, Document, Position, ToolCall } from "./types";
@@ -45,6 +43,7 @@ export function DashboardApp({
   pageFullscreen = false,
   download = browserDownload,
   readOnly = false,
+  readerCollection = false,
   staticMode = false,
   buildId,
   primaryFilterIds,
@@ -62,6 +61,7 @@ export function DashboardApp({
   pageFullscreen?: boolean;
   download?: Download;
   readOnly?: boolean;
+  readerCollection?: boolean;
   staticMode?: boolean;
   buildId?: string;
   primaryFilterIds?: string[];
@@ -78,8 +78,6 @@ export function DashboardApp({
   const liveData = hasLiveData(doc);
   const filterCall: ToolCall = useCallback((name, args) => call(name, args), [call, runtime.dataEpoch]);
   const analytical = doc.manifest.viewMode === "report";
-  const fullscreenElement = useFullscreenElement();
-  const isPageFullscreen = pageFullscreen || fullscreenElement === document.documentElement;
   const editUnavailable = "此链接为查看预览，请使用编辑预览链接操作";
   const baseAnnotationAccess = providedAnnotationAccess || doc.annotationAccess;
   const accessKey = JSON.stringify([baseAnnotationAccess?.scope, baseAnnotationAccess?.endpoint, doc.id]);
@@ -100,7 +98,8 @@ export function DashboardApp({
   const [editing, setEditing] = useState(false),
     [title, setTitle] = useState(initial.manifest.title),
     [boards, setBoards] = useState<Config[]>([]),
-    [panel, setPanel] = useState<"publish" | "catalog" | null>(null),
+    [publicationOpen, setPublicationOpen] = useState(false),
+    [publishing, setPublishing] = useState(false),
     [switchingId, setSwitchingId] = useState<string | null>(null),
     [notesOpen, setNotesOpen] = useState(annotationsInitiallyOpen),
     [annotationBusy, setAnnotationBusy] = useState(false),
@@ -118,7 +117,7 @@ export function DashboardApp({
     setEditing(false);
     draft.current = {};
     setTitle(doc.manifest.title);
-    setPanel(null);
+    setPublicationOpen(false);
     setLayoutKey((value) => value + 1);
   }, [runtime.saveRecoveryEpoch]);
   useEffect(() => {
@@ -142,6 +141,7 @@ export function DashboardApp({
     disabled={editing || runtime.saving || annotationBusy || notesOpen} liveReload={liveData ? runtime.reload : undefined} /> : undefined;
   if (readOnly) return <PreviewPage key={doc.id} document={doc} access={annotationAccess} call={annotationCall || call}
     headers={annotationHeaders} initiallyOpen={annotationsInitiallyOpen}
+    onFullscreen={onFullscreen} pageFullscreen={pageFullscreen} collectionCall={readerCollection ? call : undefined}
     dataCall={call} error={runtime.error} primaryFilterIds={primaryFilterIds} navigation={boards.length > 1 && <ChoiceSelect
       label="切换看板" labelHidden value={doc.id} disabled={!!switchingId}
       options={boards.map(board => ({ value: board.id, label: board.title || board.id }))}
@@ -156,15 +156,20 @@ export function DashboardApp({
       if (onOpenBrowser) void onOpenBrowser(browserAnnotationUrl).catch(error => runtime.setError(String(error)));
       else window.open(browserAnnotationUrl, "_blank", "noopener,noreferrer");
     }}>预览</Button>}
-    {doc.publicationAvailable !== false && <><Button variant="outline" disabled={editing || runtime.saving} onClick={() => setPanel("publish")}>发布</Button>
-    <Button variant="ghost" disabled={editing || runtime.saving} onClick={() => setPanel("catalog")}>工作区目录</Button>
-    <Dialog open={panel !== null} onOpenChange={open => { if (!open) setPanel(null); }}>
-      <DialogContent className="max-h-[90vh] overflow-auto">
-        <DialogHeader><DialogTitle>{panel === "publish" ? "发布到工作区" : "工作区目录"}</DialogTitle></DialogHeader>
-        {panel === "publish" && <WorkspacePublish key={doc.id + ":" + doc.revision} document={doc} call={call} onOpenBrowser={onOpenBrowser} />}
-        {panel === "catalog" && <WorkspaceCatalog call={call} onOpenBrowser={onOpenBrowser} />}
+    {doc.publicationAvailable !== false && <Dialog open={publicationOpen} onOpenChange={open => {
+      if (!publishing) setPublicationOpen(open);
+    }}>
+      <DialogTrigger asChild>
+        <Button variant="ghost" size="icon-xs" disabled={editing || runtime.saving} aria-label="发布与工作区目录" title="发布与工作区目录"><Upload /></Button>
+      </DialogTrigger>
+      <DialogContent closeDisabled={publishing} aria-describedby={undefined}
+        className="max-h-[90dvh] gap-5 overflow-auto rounded-xl p-0 sm:max-w-[696px]">
+        <DialogHeader className="mx-7 flex-row items-center border-b py-5 pr-9 max-sm:mx-4">
+          <DialogTitle className="font-sans text-xl font-medium tracking-normal normal-case">发布到工作区</DialogTitle>
+        </DialogHeader>
+        <WorkspacePublish key={doc.id + ":" + doc.revision} document={doc} call={call} onOpenBrowser={onOpenBrowser} onPublishing={setPublishing} />
       </DialogContent>
-    </Dialog></>}
+    </Dialog>}
   </>;
   if (analytical) {
     return (
@@ -309,7 +314,7 @@ export function DashboardApp({
                 onChange={(e) => setTitle(e.target.value)}
               />
             ) : (
-              <h1 className="text-xl font-semibold text-brand">
+              <h1 data-annotation-key="page-title" className="text-xl font-semibold text-brand">
                 {doc.manifest.title}
               </h1>
             )}
@@ -353,9 +358,7 @@ export function DashboardApp({
           )}
           {switchingId && <span role="status" className="sr-only">正在切换…</span>}
           {dataUpdate}
-          <IconAction label={isPageFullscreen ? "退出页面全屏" : "页面全屏"} onClick={onFullscreen} pressed={isPageFullscreen}>
-            {isPageFullscreen ? <Minimize2 /> : <Maximize2 />}
-          </IconAction>
+          <PageFullscreenAction onToggle={onFullscreen} hostFullscreen={pageFullscreen} />
           {canReadAnnotations && (
             <IconAction
               label={notesOpen ? "退出位置批注" : canAnnotate ? "添加位置批注" : "查看批注"}
@@ -374,29 +377,6 @@ export function DashboardApp({
             <ExternalLink />
           </IconAction>}
           {publication}
-          {(
-            <IconAction
-              label="导出 HTML"
-              disabled={staticMode || liveData}
-              unavailable={liveData ? "实时 SQL 看板通过服务页面查看" : "请在编辑预览页导出 HTML"}
-              onClick={() =>
-                guard(async () => {
-                  const result = await call("dashboard_export", {
-                    dashboardId: doc.id,
-                    expectedRevision: doc.revision,
-                    ...(doc.dataVersion ? { dataVersion: doc.dataVersion } : {}),
-                    format: "html",
-                    filters: runtime.view.filters,
-                    tableStates: runtime.view.tables,
-                    granularities: runtime.view.grains,
-                  });
-                  await deliver(result.export);
-                })
-              }
-            >
-              <FileDown />
-            </IconAction>
-          )}
           {(editing ? (
               <>
                 <IconAction

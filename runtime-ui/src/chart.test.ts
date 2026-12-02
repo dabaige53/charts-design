@@ -1,5 +1,7 @@
 import { describe, it, expect } from "bun:test";
+import { init } from "echarts";
 import definitions from "../fixtures/charts.json";
+import { locateChartPoint, pickChartPoint } from "./chart-annotation";
 import { chartOption, chartData } from "./chart";
 
 describe("图表组件", () => {
@@ -31,5 +33,40 @@ describe("图表组件", () => {
     expect(option.series).toEqual([{ type: "radar", data: [{ value: [2, 3] }] }]);
     expect(chartData(config)).toEqual({ headers: ["A", "B"], rows: [[2, 3]] });
     expect(() => chartData({ renderer: "html", html: "<p>2</p>" })).toThrow("未声明数据表");
+  });
+
+  // @wu-test type=integration | scope=ECharts 批注定位 | protects=柱子重排后批注留在旧位置或指向其他数据项
+  it("follows an ECharts bar by its data identity after reordering", () => {
+    const host = document.createElement("div");
+    host.dataset.annotationChart = "";
+    host.getBoundingClientRect = () => new window.DOMRect(20, 30, 400, 240);
+    document.body.append(host);
+    const chart = init(host, undefined, { renderer: "svg", width: 400, height: 240 });
+    const west = { name: "West", value: 30 };
+    const east = { id: "east", value: 50 };
+    const draw = (categories: string[], data: (typeof east | typeof west)[]) => chart.setOption({
+      animation: false,
+      grid: { top: 10, bottom: 10, left: 10, right: 10 },
+      xAxis: { type: "category", data: categories, show: false },
+      yAxis: { type: "value", max: 60, show: false },
+      series: [{ type: "bar", id: "revenue", data }],
+    });
+    try {
+      draw(["East", "West"], [east, west]);
+      const [x, y] = chart.convertToPixel({ seriesIndex: 0 }, [0, 25]);
+      const selected = pickChartPoint(host, x + 20, y + 30)!;
+      expect(selected.target).toEqual({ type: "chart-point", series: "id:revenue", item: "id:east" });
+      const [westX, westY] = chart.convertToPixel({ seriesIndex: 0 }, [1, 15]);
+      expect(pickChartPoint(host, westX + 20, westY + 30)?.target.item).toBe("name:West");
+      draw(["West", "East"], [west, { ...east, value: 40 }]);
+      const moved = locateChartPoint(host, selected.target)!;
+      expect(moved.x).toBeGreaterThan(selected.rect.x);
+      expect(moved.height).toBeLessThan(selected.rect.height);
+      draw(["West"], [west]);
+      expect(locateChartPoint(host, selected.target)).toBeNull();
+    } finally {
+      chart.dispose();
+      host.remove();
+    }
   });
 });

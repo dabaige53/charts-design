@@ -287,10 +287,10 @@ export function ComponentView({
               {editing && (
                 <GripVertical className="resize-handle mt-1 size-4 shrink-0 text-muted-foreground" />
               )}
-              <span className="min-w-0 break-words">{c.title}</span>
+              <span data-annotation-key="component-title" className="min-w-0 break-words">{c.title}</span>
             </CardTitle>}
             {!reading && family !== "kpi" && (c.subtitle || config.subtitle) && (
-              <CardDescription>
+              <CardDescription data-annotation-key="component-subtitle">
                 {c.subtitle || config.subtitle}
               </CardDescription>
             )}

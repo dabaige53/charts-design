@@ -91,7 +91,7 @@ fn text_output(output: HttpOutput) -> String {
     }
 }
 
-// @wu-test type=integration | scope=local preview authorization | protects=reader tokens remain bound to one saved page, cannot write and never reveal the author's edit URL
+// @wu-test type=integration | scope=local preview authorization | protects=reader tokens remain bound to one page and its collection, cannot edit or schedule and never reveal the author's edit URL
 #[test]
 fn local_reader_routes_use_saved_content_and_enforce_page_scope() {
     let (_root, state) = local();
@@ -185,6 +185,56 @@ fn local_reader_routes_use_saved_content_and_enforce_page_scope() {
     assert_eq!(read["document"]["revision"], 1);
     assert_eq!(read["document"]["manifest"]["title"], "Saved title");
     assert_eq!(read["projectRoot"], json!(state.service.project_root));
+    let history_path = "/api/tools/workspace_collection_status";
+    let history = json_output(
+        state
+            .handle(&input(
+                Method::POST,
+                history_path,
+                &reader,
+                json!({"dashboardId":"main"}),
+            ))
+            .unwrap(),
+    );
+    assert_eq!(
+        history,
+        json!({"canCollect":false,"dataUpdatedAt":null,"logs":[]})
+    );
+    let collect_path = "/api/tools/workspace_reader_collect";
+    assert_eq!(
+        state
+            .handle(&input(
+                Method::POST,
+                collect_path,
+                &reader,
+                json!({"dashboardId":"main"})
+            ))
+            .err()
+            .unwrap()
+            .code,
+        "NOT_FOUND"
+    );
+    for (path, args) in [
+        (history_path, json!({"dashboardId":"other"})),
+        (collect_path, json!({"dashboardId":"other"})),
+        (
+            "/api/tools/workspace_collect",
+            json!({"dashboardId":"main"}),
+        ),
+        (
+            "/api/tools/workspace_schedule",
+            json!({"dashboardId":"main", "intervalSeconds":0}),
+        ),
+    ] {
+        assert_eq!(
+            state
+                .handle(&input(Method::POST, path, &reader, args))
+                .err()
+                .unwrap()
+                .code,
+            "FORBIDDEN"
+        );
+    }
     let full = json_output(
         state
             .handle(&input(
@@ -311,12 +361,12 @@ fn local_reader_routes_use_saved_content_and_enforce_page_scope() {
     }
 }
 
-// @wu-test type=integration | scope=local HTTP annotations | protects=reader additions keep unverified identity, author replacement uses optimistic concurrency and target resolution does not advance content revisions
+// @wu-test type=integration | scope=local HTTP annotations | protects=reader additions retain element targets and unverified identity, and target resolution does not advance content revisions
 #[test]
 fn annotations_keep_separate_revision_and_author_management_rules() {
     let (_root, state) = local();
     let reader = state.preview_token("main").unwrap();
-    let note = json!({"id":"note","componentId":"findings","text":"核对说明","createdAt":"2026-11-28","anchor":{"scope":"component","kind":"area","quote":"","rect":{"x":0.1,"y":0.1,"width":0.4,"height":0.2}},"author":{"name":"Forged","verified":true}});
+    let note = json!({"id":"note","componentId":"findings","text":"核对说明","createdAt":"2026-11-28","anchor":{"scope":"component","kind":"element","quote":"","target":{"type":"element","key":"component-title"},"rect":{"x":0.1,"y":0.1,"width":0.4,"height":0.2}},"author":{"name":"Forged","verified":true}});
     let added = json_output(
         state
             .handle(&input(
@@ -340,6 +390,7 @@ fn annotations_keep_separate_revision_and_author_management_rules() {
             .unwrap(),
     );
     assert_eq!(read["canManageAnnotations"], false);
+    assert_eq!(read["annotations"][0]["anchor"], note["anchor"]);
     assert_eq!(
         read["annotations"][0]["author"],
         json!({"name":"Reader","verified":false})
@@ -726,7 +777,7 @@ async fn signed_downloads_allow_only_existing_project_exports() {
     }
 }
 
-// @wu-test type=integration | scope=workspace HTTP routing and access boundary | protects=only versioned UI resources become public, author scope is enforced, and malformed paths are rejected
+// @wu-test type=integration | scope=workspace HTTP routing and access boundary | protects=only versioned UI resources become public, reader collection stays within page scope, and malformed paths are rejected
 #[test]
 fn workspace_routes_and_publication_identity_validate_explicit_scope() {
     let (_root, server) = remote();
@@ -768,6 +819,44 @@ fn workspace_routes_and_publication_identity_validate_explicit_scope() {
     assert_eq!(annotations["independentSave"], true);
     assert_eq!(annotations["canAnnotate"], true);
     assert_eq!(annotations["canManageAnnotations"], false);
+    let check_collection = |tool: &str, board: &str| {
+        let mut request = input(
+            Method::POST,
+            &format!("/api/v1/p/project/tools/{tool}"),
+            reader,
+            json!({"dashboardId":board}),
+        );
+        request.verified = Some(ProjectPrincipal {
+            project: "project".into(),
+            principal: server.principal(reader, "project").unwrap(),
+        });
+        server.handle(&request)
+    };
+    assert_eq!(
+        json_output(check_collection("workspace_collection_status", "main").unwrap())["canCollect"],
+        false
+    );
+    assert_eq!(
+        check_collection("workspace_reader_collect", "main")
+            .err()
+            .unwrap()
+            .code,
+        "NOT_FOUND"
+    );
+    assert_eq!(
+        check_collection("workspace_reader_collect", "other")
+            .err()
+            .unwrap()
+            .code,
+        "FORBIDDEN"
+    );
+    assert_eq!(
+        check_collection("workspace_schedule", "main")
+            .err()
+            .unwrap()
+            .code,
+        "FORBIDDEN"
+    );
     let wrong = input(
         Method::POST,
         "/api/v1/p/project/annotations/main",
