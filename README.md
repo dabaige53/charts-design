@@ -12,9 +12,9 @@ npx --package charts-design charts-design-runtime mcp --runtime-root /absolute/p
 
 单一连接可处理多个项目。`projectRoot` 使用绝对目录，每次调用独立选择项目。
 
-npm 首次安装会下载并校验对应平台的 Rust 程序；已有同版本程序直接复用。npm 启动器使用 Node.js，运行 MCP 不需要 Python、Bun 或本地 Rust 工具链。直接使用已下载的二进制时，将命令名换为 `charts-design-core`。本地安装与更新见[安装说明](docs/operations/local-mcp-update.md)，工作区预览服务部署见[自托管服务](docs/operations/self-hosted-server.md)。
+npm 首次安装会下载并校验对应平台的 Rust 程序；已有同版本程序直接复用。npm 启动器使用 Node.js，运行 MCP 不需要 Python、Bun 或本地 Rust 工具链。直接使用已下载的二进制时，将命令名换为 `charts-design-core`。
 
-在原项目编辑看板或报告，通过同一流程发布到配置好的本机或云端工作区。每个工作区为每张看板保留一份当前发布包。产品使用固定链接预览，读者可筛选、查看图表和明细并添加位置批注。工作区可选配置数据采集。配置与脚本示例见[发布工作区](docs/operations/publication-workspace.md)。查地址、已发布项目或看板链接时，可用[工作区运维 Skill](skills/workspace-operations/SKILL.md)。
+在原项目编辑看板或报告，通过同一流程发布到配置好的本机或云端工作区。每个工作区为每张看板保留一份当前发布包。产品使用固定链接预览，读者可筛选、查看图表和明细并添加位置批注。工作区可选配置数据采集。查地址、已发布项目或看板链接时，可用[工作区运维 Skill](skills/workspace-operations/SKILL.md)。
 
 ## 从数据到可交付成果
 
@@ -24,7 +24,7 @@ npm 首次安装会下载并校验对应平台的 Rust 程序；已有同版本�
 4. **保存。** 用一次 `dashboard_submit` 提交相关改动。文案修改确认保存回执即可交付，指标或筛选改变时查看受影响结果。
 5. **按需交付。** 在原项目打开发布面板，核对目标工作区和同步清单后发布，获取固定链接。也可以按需提供临时预览或导出文件。
 
-JSON 对象直接作为 MCP 参数，文件不是创作前提。完整示例和恢复规则见[原生创作](skills/executive-charts/references/mcp-authoring.md)与[共享交付](skills/executive-charts/references/mcp-delivery.md)。
+JSON 对象直接作为 MCP 参数，文件不是创作前提；完整合同与示例以连接后的 `charts://contract` 与 `chart_declarations` 为准。
 
 ## 能力
 
@@ -39,7 +39,7 @@ JSON 对象直接作为 MCP 参数，文件不是创作前提。完整示例和�
 | 版本与协作 | 原项目草稿、发布前校验、工作区当前内容与位置批注 |
 | 交付 | 原项目编辑与预览、发布到本机或服务器工作区、产品内嵌预览 |
 
-数据、指标口径、比较基准与来源由项目保存。图表推荐和布局用于辅助选型，作者可根据业务判断选择预设或自定义图形。详见[产品约定](docs/agent/PRODUCT.md)和[设计规范](docs/reference/DESIGN.md)。
+数据、指标口径、比较基准与来源由项目保存。图表推荐和布局用于辅助选型，作者可根据业务判断选择预设或自定义图形。视觉与交互判断见[设计规范](docs/reference/DESIGN.md)。
 
 ## CLI
 
@@ -61,16 +61,15 @@ charts-design-runtime --project-root /absolute/path/project validate overview
 charts-design-runtime --project-root /absolute/path/project export overview --format json --output overview.json
 ```
 
-`call` 支持 `--json-file -` 从标准输入读取参数；所有原子操作以 `contract` 或连接中的 `charts://contract` 为准。外部工作区导入和文件修改见[声明文件](skills/executive-charts/references/mcp-authoring.md#声明文件与-cli)。
+`call` 支持 `--json-file -` 从标准输入读取参数；所有原子操作以 `contract` 或连接中的 `charts://contract` 为准。
 
 ## Skills 与开发
 
 - [executive-charts](skills/executive-charts/SKILL.md)：从决策问题、数据口径到图表选型、筛选和看板交付。
 - [analytical-reports](skills/analytical-reports/SKILL.md)：以证据组织 Markdown 报告，保持正文、图表和指标定义一致。
-- [文档目录](docs/README.md)：按产品、实现和运维查找说明。
 - [开发入口](AGENTS.md)：源码职责、变更边界与验证要求。
 
-首次开发用 `bun run setup`。已知受影响的用例时用 `bun run test <测试文件>`。需要本地预览时，前端用 `bun run ui:prepare`，改过 Rust 再用 `bun run native:dev`。按需选用[快速开发命令](docs/operations/testing.md)。
+首次开发用 `bun run setup`。已知受影响的用例时用 `bun test <测试文件>`。需要本地预览时，前端用 `bun run ui:prepare`，改过 Rust 再用 `bun run native:dev`；全部脚本见 `package.json`。
 
 ## 开源协议
 

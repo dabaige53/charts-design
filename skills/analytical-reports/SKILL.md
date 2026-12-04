@@ -1,67 +1,13 @@
 ---
 name: analytical-reports
-description: Create, migrate, revise and publish evidence-based analytical reports in Charts Design. Use for narrative business reports and research-style analysis that combine Markdown, figures, sources and calculation notes.
+description: Create, migrate, revise and publish evidence-based analytical reports in Charts Design.
 ---
 
 # Analytical Reports
 
-Write a report that answers the user's question with traceable data and figures. Save Markdown as the report source. The shared renderer presents `report` as a standalone, full-width academic reading page. Use MCP or CLI to revise the source and chart declarations.
+Schema, fence limits, and operations come from `charts://contract` and `charts://examples/academic-report`. Keep these domain judgments:
 
-For an external report migration, inventory each source page before editing. Map its sections, figures, notes, table filters and metric definitions to the report. Compare both versions using the same data period, reader permissions and filter choices. Record any missing source evidence. Use MCP to create or revise the report, or the native CLI to validate and submit existing files.
-
-## Read the project and evidence
-
-Use the original project's `projectRoot` for each authoring call. On an existing report, read `dashboard_get`, its Markdown, referenced components and data before changing it. Use the returned revision for the next write.
-
-When readers need filter controls, use `filtered-report`. Bind each filter to its field and consuming components. Check both the selected and cleared states. Numeric claims in authored Markdown describe a fixed scope. Name that scope when nearby figures can be filtered.
-
-Inspect the source's grain, time range, units and calculations. Register sources, datasets and metrics so figures and prose use the same definitions. Follow the write receipt's `nextCalls` to inspect a sample with `dataset_preview`. Use the full data for distributions. Review imported `unverified` metrics. For ratios, specify the numerator, denominator, aggregation and treatment of missing values or a zero denominator.
-
-For a new report, use [the academic master](references/academic-master.md) for reading structure. Read `charts://examples/academic-report` when its runnable Markdown and declaration batch are needed; reuse an already inspected example for the same server version. Replace case-specific sources, data, IDs and claims with the current report's evidence. Do not ask about routine section or typography choices when the task and evidence suffice.
-
-Read the connected `charts://contract` for relevant operations and batch selected presets with `chart_declarations {"codes":["c02","t01"]}`; use 1–8 unique codes or `code` for one. Match the figure to the evidence: ordered periods for trends, comparable measures for rankings, and an explicit denominator for shares. Include uncertainty or a comparison baseline when supported. For custom ECharts or HTML figures, use the renderer and bindings supported by the connected declarations.
-
-## Compose the report
-
-Lead with the main finding, then develop the evidence in reading order. Include the title, relevant context and methods, analytical sections, figures and conclusions. Add an abstract, keywords, appendix or limitations when they help this report's reader. Authors, citations and causal claims require supporting evidence.
-
-Use ordinary Markdown. The renderer numbers second-level sections and figures. Place a top-level `chart` fence where each saved component belongs:
-
-```chart
-{"componentId":"trend","caption":"Monthly revenue","source":"Source: reviewed sales snapshot; revenue summed by month, in CNY."}
-```
-
-Introduce the finding, reference `[图](#fig-trend)`, insert the figure, then explain what the comparison means. Repeated references to a component target its first figure. Caption and source are plain strings, limited to 500 and 1000 Unicode characters respectively.
-
-Use the reader's language and apply the same unit and precision to comparable values. Distinguish percentage change from a difference in percentage points. Keep findings in Markdown. Show metric names, values, units and comparisons on KPI cards; put their definitions and calculation scope in component details.
-
-## Notes and appendix
-
-Use named notes for definitions, provenance or qualifications:
-
-```markdown
-收入[^revenue]
-
-[^revenue]: 收入按同一观察范围求和，单位万元。
-```
-
-The renderer numbers notes in a final 注释 section with links back to the text. Define every reference; repeated references share a number. Put note references in prose beside figures. Longer formulas and schema descriptions can use a normal `## 附录：指标口径` section.
-
-## Write and deliver
-
-1. Choose the ID and title for a new report, or read the latest revision with `dashboard_get`. To inspect data before composing, use `dashboard_create`, `dataset_import` and `dataset_preview`, retaining the returned revision.
-2. Use `dashboard_submit` with `createTitle` for a new report or `expectedRevision` for an edit. Include source, dataset, metric and component operations together with `set_report_markdown` and `set_view_mode`=`report` (or `filtered-report` when controls are needed). Pass the Markdown string directly. Submit component structure diagrams with `put_component` using the connected `structureDiagramSchema`. Use `config.presentation.structureDiagram` for legacy components and `presentation.structureDiagram` for other kinds.
-3. Check changed claims, figures and notes against the same dataset version and filter scope. For copy edits, the save receipt is sufficient. If you need sample rows, set a small `component_data.limit`.
-4. Use `dashboard_preview` for a temporary preview and `dashboard_export` for HTML or JSON. For publication, identify the configured destination with `workspace_targets` when needed. Call `workspace_preview` with `dashboardId` and the saved `expectedRevision`. After confirmation, pass the same ID and revision, the returned `previewToken`, and the chosen `targetWorkspace` to `workspace_publish`. If the preview changed, preview the current revision again before publishing. Deliver the returned `viewUrl`. For a new analysis, include its main finding and sources.
-
-## Revise or refresh
-
-Preserve accepted Markdown, captions, notes, sources and stable component IDs outside the requested change. For refreshed data, recompute affected statements and figures together. If a report intentionally describes a fixed snapshot, retain and identify that snapshot.
-
-Use `dashboard_annotations` for comments in the original project. Open the published preview to read comments saved in its workspace. Check a questioned number against the source before changing it. The original project holds revision history. Each publication workspace serves the current report.
-
-## Statistical figures
-
-For distributions and raw-observation comparisons, use the connected statistical declarations. Use `kind: "statistical"`, a histogram, boxplot or regression `plot`, a typed dataset, and explicit `analysis.definition` and `unit`.
-
-These figures consume raw observations and render static SVG/PNG. Embed them with the same chart fences. Use the report caption as the figure title.
+- **Argument order**: Lead with the main finding, introduce evidence in reading order, reference `[图](#fig-<id>)` before the `chart` fence, then explain what the comparison means.
+- **Evidence discipline**: Authors, citations, and causal claims require direct supporting evidence. Distinguish percentage change from percentage-point difference.
+- **Filter scope honesty**: Use `filtered-report` when readers need controls; authored Markdown numbers reflect a fixed scope, so state that scope explicitly beside filterable figures.
+- **Revisions**: Preserve accepted Markdown, captions, notes, and stable component IDs outside the requested change; recompute affected prose and figures together on data refresh.
