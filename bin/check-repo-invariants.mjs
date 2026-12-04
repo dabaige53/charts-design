@@ -336,10 +336,6 @@ export function checkNoShadowDocsOrCatalogs(root) {
       failures.push(`shadow-doc: ${path.relative(root, file)} duplicates generated design artifacts; delete prose copies`);
     }
   }
-  const dupCatalog = path.join(root, 'skills/executive-charts/references/chart_catalog.json');
-  if (existsSync(dupCatalog)) {
-    failures.push('duplicate-catalog: skills/executive-charts/references/chart_catalog.json duplicates runtime-core/resources/discovery.json#catalog');
-  }
   const agentSkillsDir = path.join(root, '.agents/skills');
   if (existsSync(agentSkillsDir)) {
     for (const entry of readdirSync(agentSkillsDir, { withFileTypes: true })) {

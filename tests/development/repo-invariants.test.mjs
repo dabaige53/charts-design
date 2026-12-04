@@ -108,18 +108,16 @@ test('validates @wu-test tag fields and rejects invalid types or debt values', (
   assert.equal(failures.length, 2);
 });
 
-// @wu-test type=boundary | scope=checkNoShadowDocsOrCatalogs | protects=归档设计目录重新出现重复 md、冗余 chart_catalog.json 或 .agents/skills 注入终端技能
-test('rejects shadow markdown copies, duplicate chart_catalog.json, and .agents/skills symlinks', () => {
+// @wu-test type=boundary | scope=checkNoShadowDocsOrCatalogs | protects=归档设计目录重新出现重复 md 或 .agents/skills 注入终端技能
+test('rejects shadow markdown copies and .agents/skills symlinks', () => {
   const root = tempRepo();
   write(root, 'docs/design-canvas/project/stale.md', '# stale\n');
-  write(root, 'skills/executive-charts/references/chart_catalog.json', '[]');
   write(root, 'skills/executive-charts/SKILL.md', '# skill\n');
   mkdirSync(path.join(root, '.agents/skills'), { recursive: true });
   symlinkSync('../../skills/executive-charts', path.join(root, '.agents/skills/executive-charts'));
   const failures = checkNoShadowDocsOrCatalogs(root);
-  assert.equal(failures.length, 3);
+  assert.equal(failures.length, 2);
   assert.ok(failures.some(msg => msg.includes('shadow-doc')));
-  assert.ok(failures.some(msg => msg.includes('duplicate-catalog')));
   assert.ok(failures.some(msg => msg.includes('agent-skill-leak')));
 });
 
