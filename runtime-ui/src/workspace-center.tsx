@@ -100,8 +100,9 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
   const canManage = current?.workspace?.canManage !== false;
   const peers = check?.groupMembers ?? [];
   const selected = peers.filter(peer => selectedPeers.includes(peer.dashboardId));
-  const summaries = batchCheck?.dashboards ?? (check && !selected.length ? [{ dashboardId, summary: check.summary }] : []);
-  const confirmed = selected.length ? batchCheck : check;
+  const singleSummary = check?.summary;
+  const summaries = batchCheck?.dashboards ?? (singleSummary && !selected.length ? [{ dashboardId, summary: singleSummary }] : []);
+  const confirmed = selected.length ? batchCheck : singleSummary ? check : null;
   const canPublish = !!(target && current && !unavailable && canManage && confirmed && !receipt && !busy && !previewing);
   const folder = current?.workspace?.directory;
   const previewBatch = async () => {
@@ -230,7 +231,7 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
           </dd>
         </div>}
       </dl>)}
-      {!check && !checkError && <p role="status" className="text-muted-foreground">正在读取同步清单…</p>}
+      {!singleSummary && !checkError && <p role="status" className="text-muted-foreground">正在读取同步清单…</p>}
     </section>
     <section className="space-y-3 border-t pt-4">
       <h3 className="text-base font-medium">工作区目录</h3>

@@ -8,7 +8,7 @@ import type { Config, Document } from "./types";
 
 afterEach(cleanup);
 
-// @wu-test type=boundary | scope=DashboardApp 发布权限和入口 | protects=远程仅编辑者看到无法使用的入口或发布图标无法打开合并面板
+// @wu-test type=boundary | scope=DashboardApp 发布权限和入口 | protects=仅编辑者看到发布入口、合并面板无法打开或缺少清单时允许确认
 it("opens the combined publication dialog only when permitted", async () => {
   const initial: Document = {
     id: "paper", revision: 1, publicationAvailable: false,
@@ -37,6 +37,7 @@ it("opens the combined publication dialog only when permitted", async () => {
   expect(await screen.findByRole("dialog", { name: "发布到工作区" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "工作区目录" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "同步清单" })).toBeTruthy();
+  expect((screen.getByRole("button", { name: "确认发布" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "关闭" }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "发布到工作区" })).toBeNull());
 });
