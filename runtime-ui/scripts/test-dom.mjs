@@ -5,7 +5,7 @@ const dom = new JSDOM('<!doctype html><html><body></body></html>', {
   pretendToBeVisual: true,
 });
 for (const name of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLIFrameElement',
-  'HTMLFormElement', 'DocumentFragment', 'Element', 'Node', 'Event', 'CustomEvent', 'MouseEvent',
+  'HTMLFormElement', 'HTMLInputElement', 'DocumentFragment', 'Element', 'Node', 'NodeFilter', 'Event', 'CustomEvent', 'MouseEvent',
   'MessageEvent', 'MutationObserver', 'DOMParser']) {
   Object.defineProperty(globalThis, name, { configurable: true, writable: true,
     value: name === 'window' ? dom.window : dom.window[name] });

@@ -7,6 +7,7 @@ fn configuration() -> (BTreeMap<String, String>, CollectorSpec, RunnerConfig) {
         entry: "scripts/collect.py".into(),
         interpreter: "python".into(),
         interval_seconds: Some(60),
+        cron: None,
     };
     let runtime = RunnerConfig {
         image: "collector:local".into(),

@@ -1,25 +1,11 @@
 ---
 name: workspace-operations
-description: 通过 Charts Design MCP 查找已配置的发布工作区地址、默认目标、已发布项目、看板固定预览链接和采集状态。适用于工作区运维查询及更新已知的连接地址。
+description: 通过 Charts Design MCP 查找已配置的发布工作区地址、默认目标、已发布项目、看板固定预览链接和采集状态。
 ---
 
 # Charts Design 工作区运维
 
-工作区保存每张看板的当前发布内容。作者在原项目编辑并发布，读者通过工作区返回的固定预览链接查看。
+工具参数以 `tools/list` 为准：
 
-## 查地址、项目和链接
-
-| 要查什么 | 调用和取值 |
-| --- | --- |
-| 配置了哪些工作区，地址是什么 | 调用 `workspace_targets`，从 `workspaces[].name`、`workspaces[].url` 和 `defaultWorkspace` 读取结果。用户指定原项目时，按当前 MCP 的项目传参规则传 `projectRoot`，以取得该项目的默认值。 |
-| 工作区有哪些项目和看板 | 调用 `workspace_catalog` 读取所有可访问工作区。在返回的 `dashboards` 中按 `targetWorkspace` 筛选，再按 `projectId` 归组，显示 `projectName`、看板名称和 ID。旧条目没有项目名时显示项目 ID，有 `unavailable` 时说明对应工作区查询失败。项目清单来自已发布看板。 |
-| 获取某张看板的预览链接 | 用工作区、项目和看板名或稳定 ID 在目录中定位。匹配多个条目时请用户选目标。返回条目里的 `viewUrl`。同一个工作区地址和固定看板链接用途不同，链接以实际返回值为准。 |
-| 查询采集配置和最近运行 | 已知原项目看板 ID 时用 `workspace_collection_status` 查项目默认工作区。指定非默认工作区时，具备管理权限才用 `workspace_inspect`，传工作区名和目录返回的看板 ID。只提取用户需要的更新时间、调度和运行状态。 |
-
-没有可用的 Charts Design MCP 时，说明缺失的入口。看板名称、目标名称与 URL 都以实际配置和目录响应为准。查看和提供链接无需重新发布。
-
-## 改工作区连接地址
-
-用户明确要求修改地址时，先从 `workspace_targets` 核对目标名称。仅当当前环境能访问 **MCP 进程实际使用**、且获授权修改的 `CHARTS_PUBLICATION_TARGETS` 配置文件时，更新对应 `workspaces.<名称>.url`，保留其他目标、`defaultWorkspace` 和 `tokenEnv`。远端用 HTTPS，回环地址可用 HTTP。重新调用 `workspace_targets` 确认新地址。无法访问该配置时，报告工作区名称和需要由部署者更新的字段。
-
-如果用户要更改**读者预览链接的域名**，需要更新发布服务的 `publicUrl`，并让新域名的 HTTPS 代理指向该服务。配置生效后，用 `workspace_catalog` 查询对应看板的 `viewUrl`，核对返回的域名。
+- 看板名、目标名和 `viewUrl` 一律以 `workspace_targets` / `workspace_catalog` 实际返回为准；查询链接无需重新发布，匹配多条时请用户确认。
+- 区分两类地址：修改**作者端连接地址**改 MCP 进程使用的 `CHARTS_PUBLICATION_TARGETS` 对应 `url`（远端必须 HTTPS）；修改**读者预览链接域名**须改发布服务的 `publicUrl` 与 HTTPS 反向代理，再通过 `workspace_catalog` 核验 `viewUrl`。

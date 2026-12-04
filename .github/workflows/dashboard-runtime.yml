@@ -53,7 +53,8 @@ jobs:
         if: inputs.mode != 'acceptance' && steps.scope.outputs.scripts == 'true'
         run: |
           bun bin/check-js-syntax.mjs
-          bun test tests/development/workflow.test.mjs
+          bun run check:invariants
+          bun test tests/development/workflow.test.mjs tests/development/repo-invariants.test.mjs
 
   macos:
     name: Check Apple Silicon runtime and UI

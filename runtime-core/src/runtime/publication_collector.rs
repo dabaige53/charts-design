@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::error::{Error, Result};
+use super::publication_schedule::{CronSpec, Schedule};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +19,18 @@ pub struct CollectorSpec {
     pub entry: String,
     pub interpreter: String,
     pub interval_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cron: Option<CronSpec>,
+}
+
+impl CollectorSpec {
+    pub(super) fn schedule(&self) -> Result<Option<Schedule>> {
+        match (&self.cron, self.interval_seconds) {
+            (Some(_), Some(_)) => Err(invalid("采集配置只能声明 Cron 或间隔中的一种")),
+            (Some(cron), None) => Ok(Some(Schedule::cron(cron))),
+            (None, interval) => Ok(interval.map(Schedule::interval)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

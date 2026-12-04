@@ -3,6 +3,7 @@ use super::{
     error::{require, Error, Result},
     model,
     publication_collector::CollectorSpec,
+    serialization::unix_seconds,
     service::{has_live, integer, string, Service},
     statistics,
 };
@@ -61,6 +62,27 @@ impl Bundle {
     pub fn token(&self) -> Result<String> {
         Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(self)?)))
     }
+
+    fn checklist(&self) -> Result<Value> {
+        let id = string(&self.document, "id")?;
+        let manifest = &self.document["manifest"];
+        let datasets: Vec<_> = self.document["snapshot"]["datasets"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(id, rows)| {
+                json!({"id":id,"rowCount":rows.as_array().map_or(0, Vec::len),
+                    "fieldCount":manifest["datasets"][id]["fields"].as_object().map_or(0, |fields| fields.len())})
+            })
+            .collect();
+        Ok(json!({
+            "title":manifest["title"],
+            "componentCount":manifest["components"].as_object().map_or(0, |components| components.len()),
+            "datasets":datasets,
+            "files":self.files.keys().map(|name| format!("publication/{id}/{name}")).collect::<Vec<_>>(),
+            "collector":self.collector,
+        }))
+    }
 }
 
 fn publication_key(origin: &str, board: &str) -> Result<String> {
@@ -107,6 +129,11 @@ fn draft_config(root: &Path, board: &str) -> Result<(std::path::PathBuf, DraftCo
     } else {
         DraftConfig::default()
     };
+    if let Some(spec) = &config.collector {
+        if let Some(schedule) = spec.schedule()? {
+            schedule.next_due(unix_seconds())?;
+        }
+    }
     Ok((folder, config))
 }
 
@@ -326,6 +353,104 @@ impl Target {
         Ok(data)
     }
 }
+
+fn published_target<'a>(
+    service: &Service,
+    settings: &'a Targets,
+    board: &str,
+) -> Result<Option<(&'a str, &'a Target, String)>> {
+    let Some(name) = &settings.default_workspace else {
+        return Ok(None);
+    };
+    let db = service.store.connect()?;
+    let initialized: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='publication_origin' AND type='table')",
+        [], |r| r.get(0),
+    )?;
+    if !initialized {
+        return Ok(None);
+    }
+    use rusqlite::OptionalExtension;
+    let origin: Option<String> = db
+        .query_row(
+            "SELECT id FROM publication_origin WHERE singleton=1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(origin) = origin else {
+        return Ok(None);
+    };
+    Ok(Some((
+        name,
+        &settings.workspaces[name],
+        publication_key(&origin, board)?,
+    )))
+}
+
+fn published_collection_status(
+    service: &Service,
+    settings: &Targets,
+    board: &str,
+) -> Result<Option<Value>> {
+    let Some((name, target, id)) = published_target(service, settings, board)? else {
+        return Ok(None);
+    };
+    match target.request(
+        reqwest::Method::GET,
+        &format!("boards/{id}/collection"),
+        None,
+    ) {
+        Ok(mut info) => {
+            info["state"] = json!("published");
+            info["dashboardId"] = json!(id);
+            info["targetWorkspace"] = json!(name);
+            Ok(Some(info))
+        }
+        Err(e) if e.status == 404 && e.code == "NOT_FOUND" => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+pub(super) const READER_COLLECT: &str = "workspace_reader_collect";
+
+pub(super) fn reader_collection(service: &Service, name: &str, args: &Value) -> Result<Value> {
+    let board = string(args, "dashboardId")?;
+    model::check_identifier(board)?;
+    let settings = Targets::load(service)?;
+    if name == READER_COLLECT {
+        let (_, target, id) = published_target(service, &settings, board)?.ok_or_else(|| {
+            Error::new("NOT_FOUND", "此看板尚未发布到默认工作区").with_status(404)
+        })?;
+        target.request(reqwest::Method::POST, &format!("boards/{id}/collect"), None)?;
+        return Ok(json!({"ok": true}));
+    }
+    let status = published_collection_status(service, &settings, board)?.unwrap_or(Value::Null);
+    Ok(reader_collection_summary(&status))
+}
+
+pub(super) fn reader_collection_summary(status: &Value) -> Value {
+    let mut summary = json!({
+        "canCollect": status["canCollect"].as_bool().unwrap_or(!status["collector"].is_null()),
+        "dataUpdatedAt": status["dataUpdatedAt"],
+        "logs": status["logs"].as_array().map_or(&[][..], Vec::as_slice),
+    });
+    if !status.is_null() {
+        summary["collector"] = json!(status["collector"]
+            .get("entry")
+            .map(|entry| json!({"entry":entry})));
+        for field in [
+            "targetWorkspace",
+            "schedule",
+            "intervalSeconds",
+            "nextRunAt",
+        ] {
+            summary[field] = status[field].clone();
+        }
+    }
+    summary
+}
+
 pub const TOOLS: &[&str] = &[
     "workspace_targets",
     "workspace_collection_status",
@@ -343,6 +468,9 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
         let bundle = prepare(service, args)?;
         let token = bundle.token()?;
         if name == "workspace_preview" {
+            if args["summaryOnly"] == true {
+                return Ok(json!({"previewToken":token,"summary":bundle.checklist()?}));
+            }
             let compact = service.store.compact(&bundle.document)?;
             return Ok(
                 json!({"previewToken":token,"document":reader_document(service,&bundle,&compact)?,
@@ -351,7 +479,7 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
         }
         require(
             args["previewToken"] == token,
-            "页面、SQL、脚本或数据已变更，请重新预览",
+            "页面、SQL、脚本或数据已变更，请重新核对发布清单",
             "PREVIEW_CHANGED",
         )?;
         let settings = Targets::load(service)?;
@@ -373,42 +501,12 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
                 return Ok(json!({"state":"noProject"}));
             };
             let (_, draft) = draft_config(root, board)?;
-            let mut status = json!({"state":"draft","collector":draft.collector,"files":draft.files,
-                "targetWorkspace":settings.default_workspace});
-            let Some(name) = &settings.default_workspace else {
-                return Ok(status);
-            };
-            let db = service.store.connect()?;
-            let initialized:bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='publication_origin' AND type='table')",[],|r|r.get(0))?;
-            if !initialized {
-                return Ok(status);
-            }
-            use rusqlite::OptionalExtension;
-            let origin: Option<String> = db
-                .query_row(
-                    "SELECT id FROM publication_origin WHERE singleton=1",
-                    [],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(origin) = origin {
-                let id = publication_key(&origin, board)?;
-                match settings.workspaces[name].request(
-                    reqwest::Method::GET,
-                    &format!("boards/{id}/collection"),
-                    None,
-                ) {
-                    Ok(mut info) => {
-                        info["state"] = json!("published");
-                        info["dashboardId"] = json!(id);
-                        info["targetWorkspace"] = json!(name);
-                        status = info;
-                    }
-                    Err(e) if e.status == 404 && e.code == "NOT_FOUND" => {}
-                    Err(e) => return Err(e),
-                }
-            }
-            Ok(status)
+            Ok(
+                published_collection_status(service, &settings, board)?.unwrap_or_else(|| {
+                    json!({"state":"draft","collector":draft.collector,"files":draft.files,
+                    "targetWorkspace":settings.default_workspace})
+                }),
+            )
         }
         "workspace_targets" => {
             let workspaces: Vec<_> = settings
@@ -419,11 +517,22 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
             Ok(json!({"workspaces":workspaces,"defaultWorkspace":settings.default_workspace}))
         }
         "workspace_catalog" => {
+            let selected = args["targetWorkspace"].as_str();
+            if let Some(name) = selected {
+                settings.select(Some(name))?;
+            }
             let mut dashboards = Vec::new();
             let mut unavailable = Vec::new();
+            let mut workspace = Value::Null;
             for (name, target) in settings.workspaces {
+                if selected.is_some_and(|selected| selected != name) {
+                    continue;
+                }
                 match target.request(reqwest::Method::GET, "boards", None) {
                     Ok(value) => {
+                        if selected.is_some() {
+                            workspace = value["workspace"].clone();
+                        }
                         for mut item in value["dashboards"]
                             .as_array()
                             .ok_or_else(|| Error::new("INVALID_RESPONSE", "工作区目录无效"))?
@@ -436,19 +545,26 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
                     Err(_) => unavailable.push(name),
                 }
             }
-            Ok(json!({"dashboards":dashboards,"unavailable":unavailable}))
+            let mut result = json!({"dashboards":dashboards,"unavailable":unavailable});
+            if selected.is_some() {
+                result["workspace"] = workspace;
+            }
+            Ok(result)
         }
         "workspace_collect" | "workspace_inspect" | "workspace_schedule" => {
             let (_, target) = settings.select(args["targetWorkspace"].as_str())?;
             let id = string(args, "dashboardId")?;
             model::check_identifier(id)?;
             if name == "workspace_schedule" {
+                let setting = if args["schedule"].is_object() {
+                    json!({"schedule":args["schedule"]})
+                } else {
+                    json!({"intervalSeconds":args["intervalSeconds"]})
+                };
                 target.request(
                     reqwest::Method::PUT,
                     &format!("boards/{id}/schedule"),
-                    Some(serde_json::to_vec(
-                        &json!({"intervalSeconds":args["intervalSeconds"]}),
-                    )?),
+                    Some(serde_json::to_vec(&setting)?),
                 )
             } else if name == "workspace_collect" {
                 target.request(reqwest::Method::POST, &format!("boards/{id}/collect"), None)

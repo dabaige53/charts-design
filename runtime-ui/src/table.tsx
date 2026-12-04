@@ -186,6 +186,7 @@ export function DataTable({
                 {group.headers.map((header) => (
                   <TableHead
                     key={header.id}
+                    data-annotation-key={`column:${header.id}`}
                     scope="col"
                     aria-sort={
                       state.sortCol === header.id

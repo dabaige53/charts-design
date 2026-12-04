@@ -1,6 +1,6 @@
 {
   "name": "charts-design",
-  "version": "1.2.51",
+  "version": "1.2.53",
   "description": "Versioned dashboard data, metrics and MCP runtime with shared React UI components.",
   "bin": {
     "charts-design": "./bin/cli.js",
@@ -24,9 +24,10 @@
     "test:js": "bun test ./tests/runtime ./tests/development ./tests/deploy",
     "test:components": "bun run --cwd runtime-ui test:components",
     "test:container": "docker build -f deploy/Dockerfile -t charts-design:local . && bun tests/deploy/container-smoke.mjs --image charts-design:local",
-    "check": "bun run check:skills && bun run check:docs && bun bin/check-js-syntax.mjs",
+    "check": "bun run check:skills && bun run check:docs && bun run check:invariants && bun bin/check-js-syntax.mjs",
     "check:skills": "bun bin/check-skill-links.js",
     "check:docs": "bun bin/check-doc-links.js",
+    "check:invariants": "bun bin/check-repo-invariants.mjs",
     "runtime:serve": "bun bin/dashboard-runtime.js serve",
     "runtime:mcp": "bun bin/dashboard-runtime.js mcp",
     "deploy:init": "bun deploy/init.mjs",
@@ -56,11 +57,7 @@
     "mcp.json",
     "README.md",
     "AGENTS.md",
-    "docs/README.md",
-    "docs/implementation/",
-    "docs/operations/",
-    "docs/reference/",
-    "docs/agent/"
+    "docs/reference/"
   ],
   "keywords": [
     "mckinsey",

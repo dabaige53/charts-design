@@ -247,14 +247,14 @@ export const MetricCard = memo(function MetricCard({ config }: { config: Config 
         <div className="grid grid-cols-2 gap-5">
           <div>
             <p className="mb-2 text-xs text-muted-foreground">{c.leftTitle}</p>
-            <p className="text-2xl font-semibold text-brand">
+            <p data-annotation-key="metric-left-value" className="text-2xl font-semibold text-brand">
               <AnimatedValue value={c.leftVal} />
             </p>
             {c.leftYoy && delta("同比", c.leftYoy)}
           </div>
           <div>
             <p className="mb-2 text-xs text-muted-foreground">{c.rightTitle}</p>
-            <p className="text-2xl font-semibold text-brand">
+            <p data-annotation-key="metric-right-value" className="text-2xl font-semibold text-brand">
               <AnimatedValue value={c.rightVal} />
             </p>
             {c.rightYoy && delta("同比", c.rightYoy)}
@@ -269,6 +269,7 @@ export const MetricCard = memo(function MetricCard({ config }: { config: Config 
               </p>
             )}
             <p
+              data-annotation-key="metric-value"
               className={
                 type === "mc16" ? "metric-value metric-hero" : "metric-value"
               }

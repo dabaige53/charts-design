@@ -515,6 +515,25 @@ pub fn validate_annotations(notes: &Value, components: Option<&Value>) -> Result
                 "Invalid annotation quote",
                 "INVALID_DOCUMENT",
             )?;
+            if let Some(target) = a.get("target") {
+                let key = |field: &str| {
+                    target[field].as_str().is_some_and(|value| {
+                        !value.trim().is_empty() && value.chars().count() <= 1000
+                    })
+                };
+                let valid = match target["type"].as_str() {
+                    Some("element") => key("key"),
+                    Some("chart-point") => {
+                        a["scope"] == "component" && key("series") && key("item")
+                    }
+                    _ => false,
+                };
+                require(
+                    a["kind"] == "element" && valid,
+                    "Invalid annotation target",
+                    "INVALID_DOCUMENT",
+                )?;
+            }
             if a["scope"] == "text" {
                 require(
                     a["quote"].as_str().is_some_and(|s| !s.trim().is_empty()),

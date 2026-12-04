@@ -92,6 +92,9 @@ for (const file of files) {
 if (parsed) console.log(`语法检查通过：${parsed} 个文件`);
 if (docs) run(process.execPath, ['run', 'check:docs']);
 if (skills) run(process.execPath, ['run', 'check:skills']);
+if ((parsed || rust) && existsSync(path.join(root, 'bin/check-repo-invariants.mjs'))) {
+  run(process.execPath, ['bin/check-repo-invariants.mjs']);
+}
 if (rust) run('cargo', ['fmt', '--check'], path.join(root, 'runtime-core'));
 if (skipped.length) console.log('需按改动另选检查：', skipped.join('、'));
 if (!files.size) console.log(`工作区相对 ${values.base} 没有改动。`);

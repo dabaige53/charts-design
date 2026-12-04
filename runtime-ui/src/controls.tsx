@@ -103,6 +103,7 @@ import {
 } from "./components/ui/tooltip";
 import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group";
 import { Calendar } from "./components/ui/calendar";
+import { useFullscreenElement } from "./fullscreen";
 import { Alert, AlertDescription } from "./components/ui/alert";
 import {
   Pagination as PaginationNav,
@@ -643,6 +644,17 @@ export function IconAction({
       </Tooltip>
     </TooltipProvider>
   );
+}
+
+export function PageFullscreenAction({ onToggle, hostFullscreen = false }: {
+  onToggle?: () => void;
+  hostFullscreen?: boolean;
+}) {
+  const fullscreenElement = useFullscreenElement();
+  const active = hostFullscreen || fullscreenElement === document.documentElement;
+  return <IconAction label={active ? "退出页面全屏" : "页面全屏"} onClick={onToggle} pressed={active}>
+    {active ? <Minimize2 /> : <Maximize2 />}
+  </IconAction>;
 }
 
 export function ChartToolbar({

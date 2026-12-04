@@ -6,6 +6,59 @@ import type { Config, Document } from "./types";
 
 afterEach(cleanup);
 
+// @wu-test type=integration | scope=PositionComments 元素标识 | protects=元素改名或移动后旧引文失效导致标记消失
+it("saves and follows a marked element when its text and position change", async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+  Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: class { observe() {} disconnect() {} } });
+  const page = document.createElement("div");
+  const heading = document.createElement("h1");
+  heading.dataset.annotationKey = "page-title";
+  heading.textContent = "Old heading";
+  let top = 20;
+  heading.getBoundingClientRect = () => new window.DOMRect(30, top, 80, 20);
+  page.getBoundingClientRect = () => new window.DOMRect(0, 0, 300, 300);
+  page.append(heading);
+  document.body.append(page);
+  try {
+    const doc: Document = { id: "board", revision: 2,
+      manifest: { title: "Board", components: {}, filters: [], layout: {}, metrics: {}, datasets: {} },
+      snapshot: { datasets: {} } };
+    let saved: Config | undefined;
+    const call = mock(async (name: string, args?: Config) => {
+      if (name === "dashboard_annotations_update") {
+        saved = args?.append;
+        return { revision: 2, annotation: saved };
+      }
+      return { revision: 2, annotations: saved ? [saved] : [], independentSave: true };
+    });
+    render(<TooltipProvider><PositionComments document={doc} root={{ current: page }} active onActiveChange={() => {}}
+      onActivityChange={() => {}} call={call} readOnly={false} filters={[]} projectRoot="sample" onNotesChange={() => {}} /></TooltipProvider>);
+    fireEvent.keyDown(heading, { key: "Enter" });
+    fireEvent.change(await screen.findByRole("textbox", { name: "批注内容" }), { target: { value: "Review title" } });
+    const submit = screen.getByRole<HTMLButtonElement>("button", { name: "提交批注" });
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    const marker = await screen.findByRole("button", { name: /打开批注.*Review title/ });
+    expect(saved?.anchor.target).toEqual({ type: "element", key: "page-title" });
+    expect(marker.style.top).toBe("8px");
+    top = 110;
+    heading.textContent = "Renamed heading";
+    await waitFor(() => expect(marker.style.top).toBe("98px"));
+    await act(async () => {
+      heading.remove();
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+    expect(screen.queryByRole("button", { name: /打开批注.*Review title/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "批注列表（1）" }));
+    expect(screen.getByRole("button", { name: /位置未记录或已失效.*Review title/ })).toBeTruthy();
+  } finally {
+    cleanup();
+    page.remove();
+    if (original) Object.defineProperty(globalThis, "ResizeObserver", original);
+    else Reflect.deleteProperty(globalThis, "ResizeObserver");
+  }
+});
+
 // @wu-test type=integration | scope=PositionComments 旧批注定位 | protects=无引文且无坐标的旧批注使批注列表和正常标记停止渲染
 it("keeps an unpositioned comment readable without hiding valid markers", async () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");

@@ -13,6 +13,7 @@ import { browserDownload, bytesToBase64, type Download } from "./host";
 import { WebAccess } from "./web-access";
 import { createCosTools } from "./cos-client";
 import { WorkspaceCatalog } from "./workspace-center";
+import { toggleDocumentFullscreen } from "./fullscreen";
 import { Button } from "./ui";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./components/ui/dialog";
 import type { AnnotationAccess, Config, Document, ToolCall } from "./types";
@@ -282,9 +283,7 @@ function Root() {
                   ? "inline"
                   : "fullscreen",
             })
-          : document.fullscreenElement
-            ? document.exitFullscreen()
-            : document.documentElement.requestFullscreen();
+          : toggleDocumentFullscreen();
         void action.catch((e) => setError(String(e)));
       }
     : undefined;
@@ -297,6 +296,7 @@ function Root() {
       call={call}
       download={download}
       readOnly={!!boot.readOnly}
+      readerCollection={boot.mode === "web" && !!boot.readOnly}
       onFullscreen={full}
       pageFullscreen={hostFullscreen}
       primaryFilterIds={boot.primaryFilterIds}

@@ -21,6 +21,7 @@ pub mod object_storage;
 pub mod operations;
 pub mod publication;
 pub mod publication_collector;
+mod publication_schedule;
 pub mod publication_server;
 pub mod serialization;
 pub mod server;

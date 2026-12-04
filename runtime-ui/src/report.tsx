@@ -72,6 +72,7 @@ export function ReportView({
       <ReactMarkdown
         remarkPlugins={[remarkGfm, numberBlocks]}
         components={{
+          h1: ({ children }) => <h1 data-annotation-key="page-title">{children}</h1>,
           pre: ({ children, node }) => {
             const code = node?.children[0];
             return code?.type === "element" &&
@@ -103,7 +104,7 @@ export function ReportView({
                 const number = Number(node.properties["data-figure"]);
                 if (node.properties["data-table"] === "true") return (
                   <section className="mt-3 mb-6">
-                    {ref.caption && <p className="mb-2 text-sm font-medium">表 {number}　{ref.caption}</p>}
+                    {ref.caption && <p data-annotation-key={`report-table-caption:${ref.componentId}`} className="mb-2 text-sm font-medium">表 {number}　{ref.caption}</p>}
                     {tableFilters?.(ref.componentId)}
                     {component(ref.componentId)}
                     {ref.source && <p className="text-xs text-muted-foreground">{ref.source}</p>}
@@ -126,7 +127,7 @@ export function ReportView({
                     <div className={chart ? "report-plot" : "h-[420px]"}>
                       {component(ref.componentId)}
                     </div>
-                    <figcaption>
+                    <figcaption data-annotation-key={`report-figure-caption:${ref.componentId}`}>
                       图 {number}
                       {caption ? `　${caption}` : ""}
                     </figcaption>
