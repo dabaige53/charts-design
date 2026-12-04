@@ -212,6 +212,7 @@ impl ShareAnnotations {
                 .find(|p| p["id"] == board)
                 .ok_or_else(|| Error::new("FORBIDDEN", "此分享不包含该页面"))?;
             if matches!(action, "query_list" | "query_save") {
+                super::store::init_sqlite_saved_queries(&tx)?;
                 super::store::sqlite_saved_queries(&tx, board, payload, action == "query_save")?
             } else if action == "read" {
                 let mut stmt =

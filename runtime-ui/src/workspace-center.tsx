@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { Button } from "./ui";
+import { Checkbox } from "./components/ui/checkbox";
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "./components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select";
 import { dateLabel } from "./publication-refresh";
@@ -16,18 +17,23 @@ function webUrl(value: unknown): string | null {
 }
 
 type WorkspaceTarget = { name: string; url: string };
-type PublicationCheck = {
+type PublicationSummary = {
+  title: string;
+  componentCount: number;
+  datasets: { id: string; rowCount: number; fieldCount: number }[];
+  files: string[];
+  collector: {
+    entry: string; interpreter: string; intervalSeconds: number | null;
+    cron?: { expression: string; timeZone: string };
+  } | null;
+};
+type DraftSelection = { dashboardId: string; expectedRevision: number };
+type GroupMember = DraftSelection & { title: string };
+type PublicationCheck = { previewToken: string; summary: PublicationSummary; groupMembers?: GroupMember[] };
+type BatchCheck = {
   previewToken: string;
-  summary: {
-    title: string;
-    componentCount: number;
-    datasets: { id: string; rowCount: number; fieldCount: number }[];
-    files: string[];
-    collector: {
-      entry: string; interpreter: string; intervalSeconds: number | null;
-      cron?: { expression: string; timeZone: string };
-    } | null;
-  };
+  dashboards: { dashboardId: string; summary: PublicationSummary }[];
+  selection: DraftSelection[];
 };
 type TargetCatalog = {
   dashboards: {
@@ -48,14 +54,18 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
   const [targets, setTargets] = useState<WorkspaceTarget[]>([]);
   const [target, setTarget] = useState("");
   const [check, setCheck] = useState<PublicationCheck | null>(null);
+  const [selectedPeers, setSelectedPeers] = useState<string[]>([]);
+  const [batchCheck, setBatchCheck] = useState<BatchCheck | null>(null);
+  const [previewing, setPreviewing] = useState(false);
   const [checkAttempt, setCheckAttempt] = useState(0);
   const [catalog, setCatalog] = useState<{ target: string; value: TargetCatalog } | null>(null);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [confirmationOpen, setConfirmationOpen] = useState(false);
-  const [receipt, setReceipt] = useState<{ url: string | null; directory?: string } | null>(null);
+  const [receipt, setReceipt] = useState<{ links: { url: string | null; title?: string }[]; directory?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [checkError, setCheckError] = useState("");
+  const [batchError, setBatchError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -88,27 +98,51 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
   const current = catalog?.target === target ? catalog.value : undefined;
   const unavailable = current?.unavailable.includes(target);
   const canManage = current?.workspace?.canManage !== false;
-  const summary = check?.summary;
-  const canPublish = !!(target && current && !unavailable && canManage && check && !receipt && !busy);
+  const peers = check?.groupMembers ?? [];
+  const selected = peers.filter(peer => selectedPeers.includes(peer.dashboardId));
+  const summaries = batchCheck?.dashboards ?? (check && !selected.length ? [{ dashboardId, summary: check.summary }] : []);
+  const confirmed = selected.length ? batchCheck : check;
+  const canPublish = !!(target && current && !unavailable && canManage && confirmed && !receipt && !busy && !previewing);
   const folder = current?.workspace?.directory;
-  const publishedUrl = receipt?.url;
+  const previewBatch = async () => {
+    const selection = [{ dashboardId, expectedRevision }, ...selected.map(({ dashboardId, expectedRevision }) =>
+      ({ dashboardId, expectedRevision }))];
+    setPreviewing(true);
+    setBatchError("");
+    setBatchCheck(null);
+    try {
+      const result = await call("workspace_preview", { dashboards: selection, summaryOnly: true });
+      setBatchCheck({ ...(result as Omit<BatchCheck, "selection">), selection });
+    } catch (failure) {
+      setBatchError(failure instanceof Error ? failure.message : String(failure));
+      setCheck(null);
+      setCheckAttempt(attempt => attempt + 1);
+    } finally {
+      setPreviewing(false);
+    }
+  };
   const publish = async () => {
-    if (!canPublish || !check) return;
+    if (!canPublish || !confirmed) return;
     setBusy(true);
     onPublishing?.(true);
     setError("");
     try {
       const result = await call("workspace_publish", {
-        dashboardId, expectedRevision, previewToken: check.previewToken, targetWorkspace: target,
+        ...(batchCheck ? { dashboards: batchCheck.selection } : { dashboardId, expectedRevision }),
+        previewToken: confirmed.previewToken, targetWorkspace: target,
       });
-      const url = webUrl(result.viewUrl);
-      setReceipt({ url, directory: result.directory ?? folder });
+      const links = batchCheck ? batchCheck.dashboards.map(({ dashboardId, summary }) => ({
+        title: summary.title,
+        url: webUrl(result.dashboards?.find((board: Config) => board.sourceDashboardId === dashboardId)?.viewUrl),
+      })) : [{ url: webUrl(result.viewUrl) }];
+      setReceipt({ links, directory: result.directory ?? folder });
       setCatalogAttempt(attempt => attempt + 1);
-      if (!url) setError("发布成功，但服务未返回有效的预览链接。");
+      if (links.some(link => !link.url)) setError("发布成功，但服务未返回有效的预览链接。");
     } catch (failure) {
       setConfirmationOpen(false);
       setError(failure instanceof Error ? failure.message : String(failure));
       setCheck(null);
+      setBatchCheck(null);
       setCheckAttempt(attempt => attempt + 1);
     } finally {
       setBusy(false);
@@ -148,10 +182,25 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
         </div>
       </dl>}
     </div>
+    {!!peers.length && <fieldset className="space-y-2 border-t pt-4" disabled={busy || previewing || !!receipt}>
+      <legend className="text-base font-medium">一并发布的同组看板</legend>
+      {peers.map(peer => <label key={peer.dashboardId} className="flex items-center gap-2">
+        <Checkbox checked={selectedPeers.includes(peer.dashboardId)} onCheckedChange={checked => {
+          setSelectedPeers(ids => checked === true ? [...ids, peer.dashboardId] : ids.filter(id => id !== peer.dashboardId));
+          setBatchCheck(null);
+          setBatchError("");
+        }} />
+        <span>{peer.title}</span>
+      </label>)}
+      {!!selected.length && <Button variant="outline" disabled={previewing || busy || !!receipt} onClick={() => void previewBatch()}>
+        {previewing ? "正在预览…" : "预览所选看板"}
+      </Button>}
+    </fieldset>}
     <section className="space-y-3 border-t pt-4">
       <h3 className="text-base font-medium">同步清单</h3>
       {checkError && <p role="alert" className="text-destructive">{checkError}</p>}
-      {summary ? <dl className="space-y-3">
+      {batchError && <p role="alert" className="text-destructive">{batchError}</p>}
+      {summaries.map(({ dashboardId, summary }) => <dl key={dashboardId} className="space-y-3">
         <div className="grid gap-1 sm:grid-cols-[6rem_minmax(0,1fr)] sm:gap-3">
           <dt className="text-xs text-muted-foreground">项目文件</dt>
           <dd>{summary.files.length ? <ul className="space-y-1 font-mono">{summary.files.map(file =>
@@ -180,7 +229,8 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
             </>}
           </dd>
         </div>}
-      </dl> : !checkError && <p role="status" className="text-muted-foreground">正在读取同步清单…</p>}
+      </dl>)}
+      {!check && !checkError && <p role="status" className="text-muted-foreground">正在读取同步清单…</p>}
     </section>
     <section className="space-y-3 border-t pt-4">
       <h3 className="text-base font-medium">工作区目录</h3>
@@ -217,16 +267,20 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
         </DialogHeader>
         {error && <p role="alert" className="text-destructive">{error}</p>}
         <dl className="grid gap-3">
-          {receipt ? publishedUrl && <div className="grid gap-1">
-            <dt className="text-xs text-muted-foreground">发布链接</dt>
-            <dd><a className="wrap-anywhere text-primary underline" href={publishedUrl}
+          {receipt ? receipt.links.map(({ url, title }, index) => url && <div key={index} className="grid gap-1">
+            <dt className="text-xs text-muted-foreground">{title ?? "发布链接"}</dt>
+            <dd><a className="wrap-anywhere text-primary underline" href={url}
               target="_blank" rel="noreferrer" onClick={onOpenBrowser ? event => {
                 event.preventDefault();
-                void onOpenBrowser(publishedUrl).catch(failure => setError(String(failure.message || failure)));
-              } : undefined}>{publishedUrl}</a></dd>
-          </div> : <div className="grid gap-1">
+                void onOpenBrowser(url).catch(failure => setError(String(failure.message || failure)));
+              } : undefined}>{url}</a></dd>
+          </div>) : <div className="grid gap-1">
             <dt className="text-xs text-muted-foreground">目标工作区</dt>
             <dd>{target}</dd>
+          </div>}
+          {!receipt && batchCheck && <div className="grid gap-1">
+            <dt className="text-xs text-muted-foreground">发布看板</dt>
+            <dd>{batchCheck.dashboards.map(({ summary }) => summary.title).join("、")}</dd>
           </div>}
           <div className="grid gap-1">
             <dt className="text-xs text-muted-foreground">目标文件夹</dt>

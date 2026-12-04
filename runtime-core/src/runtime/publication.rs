@@ -36,6 +36,7 @@ pub fn check_draft_path(path: &Path) -> Result<()> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DraftConfig {
     product: Option<String>,
+    navigation_group: Option<String>,
     #[serde(default)]
     files: Vec<String>,
     collector: Option<CollectorSpec>,
@@ -48,6 +49,8 @@ pub struct Bundle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_name: Option<String>,
     pub product: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub navigation_group: Option<String>,
     pub document: Value,
     pub files: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -75,14 +78,45 @@ impl Bundle {
                     "fieldCount":manifest["datasets"][id]["fields"].as_object().map_or(0, |fields| fields.len())})
             })
             .collect();
-        Ok(json!({
+        let mut summary = json!({
             "title":manifest["title"],
             "componentCount":manifest["components"].as_object().map_or(0, |components| components.len()),
             "datasets":datasets,
             "files":self.files.keys().map(|name| format!("publication/{id}/{name}")).collect::<Vec<_>>(),
             "collector":self.collector,
-        }))
+        });
+        if let Some(group) = &self.navigation_group {
+            summary["navigationGroup"] = json!(group);
+        }
+        Ok(summary)
     }
+}
+
+pub(super) fn batch_keys(bundles: &[Bundle]) -> Result<Vec<String>> {
+    require(
+        bundles.len() >= 2,
+        "批量发布至少选择两张看板",
+        "INVALID_ARGUMENT",
+    )?;
+    let first = &bundles[0];
+    require(
+        first.navigation_group.is_some()
+            && bundles.iter().all(|bundle| {
+                bundle.origin == first.origin && bundle.navigation_group == first.navigation_group
+            }),
+        "批量发布的看板必须属于同一原项目和 navigationGroup",
+        "INVALID_ARGUMENT",
+    )?;
+    let keys = bundles
+        .iter()
+        .map(Bundle::key)
+        .collect::<Result<Vec<_>>>()?;
+    require(
+        keys.iter().collect::<BTreeSet<_>>().len() == keys.len(),
+        "批量发布不能重复选择同一张看板",
+        "INVALID_ARGUMENT",
+    )?;
+    Ok(keys)
 }
 
 fn publication_key(origin: &str, board: &str) -> Result<String> {
@@ -154,6 +188,9 @@ fn prepare(service: &Service, args: &Value) -> Result<Bundle> {
     )?;
     check_dashboard(service, &doc)?;
     let (folder, config) = draft_config(root, board)?;
+    if let Some(group) = &config.navigation_group {
+        model::check_identifier(group)?;
+    }
     let mut files = BTreeMap::new();
     #[cfg(unix)]
     let mut executable_files = BTreeSet::new();
@@ -202,6 +239,7 @@ fn prepare(service: &Service, args: &Value) -> Result<Bundle> {
         product: config
             .product
             .unwrap_or_else(|| service.project_name.clone()),
+        navigation_group: config.navigation_group,
         document,
         files,
         executable_files,
@@ -462,14 +500,107 @@ pub const TOOLS: &[&str] = &[
     "workspace_schedule",
 ];
 
+fn group_members(service: &Service, bundle: &Bundle) -> Result<Vec<Value>> {
+    let Some(group) = &bundle.navigation_group else {
+        return Ok(Vec::new());
+    };
+    let root = project(service)?;
+    let current = string(&bundle.document, "id")?;
+    let boards = service.store.list()?;
+    let mut members = Vec::new();
+    for board in boards.as_array().unwrap() {
+        let id = string(board, "id")?;
+        // Only show peers whose draft configuration confirms membership.
+        if id != current
+            && draft_config(root, id)
+                .is_ok_and(|(_, config)| config.navigation_group.as_ref() == Some(group))
+        {
+            members.push(json!({"dashboardId":id,"expectedRevision":board["revision"],"title":board["title"]}));
+        }
+    }
+    Ok(members)
+}
+
+fn batch(service: &Service, name: &str, args: &Value, selection: &[Value]) -> Result<Value> {
+    require(
+        selection
+            .iter()
+            .map(|board| board["dashboardId"].as_str().unwrap())
+            .collect::<BTreeSet<_>>()
+            .len()
+            == selection.len(),
+        "批量发布不能重复选择同一张看板",
+        "INVALID_ARGUMENT",
+    )?;
+    let bundles = selection
+        .iter()
+        .map(|board| {
+            prepare(service, board).map_err(|mut error| {
+                error.message = format!(
+                    "{}：{}",
+                    board["dashboardId"].as_str().unwrap(),
+                    error.message
+                );
+                error
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    batch_keys(&bundles)?;
+    let body = serde_json::to_vec(&bundles)?;
+    require(
+        body.len() <= MAX_BODY,
+        "整批发布内容超过 256 MiB",
+        "PAYLOAD_TOO_LARGE",
+    )?;
+    let mut digest = Sha256::new();
+    digest.update(b"workspace-batch-v1");
+    digest.update(Sha256::digest(&body));
+    digest.update(serde_json::to_vec(selection)?);
+    let token = format!("{:x}", digest.finalize());
+    if name == "workspace_preview" {
+        drop(body);
+        let mut dashboards = Vec::with_capacity(bundles.len());
+        for bundle in &bundles {
+            let mut item =
+                json!({"dashboardId":bundle.document["id"],"summary":bundle.checklist()?});
+            if args["summaryOnly"] != true {
+                let compact = service.store.compact(&bundle.document)?;
+                item["document"] = reader_document(service, bundle, &compact)?;
+            }
+            dashboards.push(item);
+        }
+        return Ok(
+            json!({"previewToken":token,"navigationGroup":bundles[0].navigation_group,"dashboards":dashboards}),
+        );
+    }
+    require(
+        args["previewToken"] == token,
+        "选中的看板、页面、文件或数据已变更，请重新核对整批发布清单",
+        "PREVIEW_CHANGED",
+    )?;
+    let settings = Targets::load(service)?;
+    let (target_name, target) = settings.select(args["targetWorkspace"].as_str())?;
+    let mut result = target.request(reqwest::Method::PUT, "boards", Some(body))?;
+    result["targetWorkspace"] = json!(target_name);
+    Ok(result)
+}
+
 pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
     super::contract::validate_args(name, args)?;
     if name == "workspace_preview" || name == "workspace_publish" {
+        if let Some(selection) = args["dashboards"].as_array() {
+            return batch(service, name, args, selection);
+        }
         let bundle = prepare(service, args)?;
         let token = bundle.token()?;
         if name == "workspace_preview" {
             if args["summaryOnly"] == true {
-                return Ok(json!({"previewToken":token,"summary":bundle.checklist()?}));
+                let mut result = json!({"previewToken":token,"summary":bundle.checklist()?});
+                let members = group_members(service, &bundle)?;
+                if !members.is_empty() {
+                    result["groupMembers"] = json!(members);
+                }
+                return Ok(result);
             }
             let compact = service.store.compact(&bundle.document)?;
             return Ok(

@@ -53,6 +53,7 @@ fn stale_collection_cannot_replace_a_new_publication() {
         origin: Uuid::new_v4().to_string(),
         project_name: Some("门店项目".into()),
         product: "产品".into(),
+        navigation_group: None,
         files: Default::default(),
         executable_files: Default::default(),
         collector: None,

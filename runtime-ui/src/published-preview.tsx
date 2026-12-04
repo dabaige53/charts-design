@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { PreviewPage } from "./preview-page";
+import { ChoiceSelect } from "./controls";
 import { TooltipProvider } from "./components/ui/tooltip";
 import type { Document, ToolCall } from "./types";
 
@@ -23,7 +24,30 @@ function PublishedPage({ initial }: { initial: Document }) {
     if (update) setDoc(await readDocument());
     return update ? result : { ...result, targetWorkspace: location.host };
   };
-  return <PreviewPage document={doc} published collectionCall={collectionCall} />;
+  const endpoint = doc.savedQueriesEndpoint;
+  const queryCall: ToolCall | undefined = endpoint ? async (name, args) => {
+    const action = name === "dashboard_save_query" ? "save" : "list";
+    const response = await fetch(new URL(`${endpoint}/${action}`, location.href), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(args),
+      cache: "no-store",
+    });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error?.message ?? "无法读取或保存查询");
+    return result;
+  } : undefined;
+  const peers = doc.publishedPeers ?? [];
+  const navigation = peers.length > 0 && <ChoiceSelect
+    label="切换看板" labelHidden value={doc.id}
+    options={[{ value: doc.id, label: doc.manifest.title }, ...peers.map(peer => ({
+      value: peer.id, label: peer.title,
+    }))]}
+    onChange={id => {
+      const peer = peers.find(peer => peer.id === id);
+      if (peer) location.assign(peer.viewUrl);
+    }} />;
+  return <PreviewPage document={doc} published collectionCall={collectionCall} queryCall={queryCall} navigation={navigation} />;
 }
 
 const root = createRoot(document.getElementById("root")!);

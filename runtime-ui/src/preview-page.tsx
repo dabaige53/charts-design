@@ -19,11 +19,11 @@ const ignore = () => {};
 
 export function PreviewPage({
   document: initial, access = initial.annotationAccess, call, headers, initiallyOpen = false, dataCall, error, primaryFilterIds, navigation,
-  onFullscreen, pageFullscreen, published = false, collectionCall,
+  onFullscreen, pageFullscreen, published = false, collectionCall, queryCall,
 }: {
   document: Document; access?: AnnotationAccess; call?: ToolCall; headers?: () => Record<string, string>;
   initiallyOpen?: boolean; dataCall?: ToolCall; error?: string; primaryFilterIds?: string[]; navigation?: ReactNode;
-  onFullscreen?: () => void; pageFullscreen?: boolean; published?: boolean; collectionCall?: ToolCall;
+  onFullscreen?: () => void; pageFullscreen?: boolean; published?: boolean; collectionCall?: ToolCall; queryCall?: ToolCall;
 }) {
   const read = useMemo(() => dataCall
     ?? createVersionReader({ ...initial, staticFiles: undefined }, "").call, [initial, dataCall]);
@@ -45,7 +45,7 @@ export function PreviewPage({
   const showHeading = !report || !/^\s*#\s+/m.test(doc.manifest.report?.markdown ?? "");
   const filters = runtime.view.filters;
   const renderFilters = (items: Filter[], tableId?: string) => <FilterBar document={doc} filters={items}
-    call={read} readOnly tableId={tableId} primaryFilterIds={tableId ? undefined : primaryFilterIds}
+    call={read} readOnly queryCall={queryCall} tableId={tableId} primaryFilterIds={tableId ? undefined : primaryFilterIds}
     onChange={runtime.setFilter} onApply={runtime.setFilters}
     onClear={() => runtime.setFilters(new Map(items.map(filter => [filter.id, []])))} />;
   const render = (id: string) => {

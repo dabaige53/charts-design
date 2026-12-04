@@ -94,6 +94,56 @@ it("checks the selected workspace and requires a second confirmation before publ
   expect(await screen.findByRole("dialog", { name: "发布成功" })).toBeTruthy();
 });
 
+// @wu-test type=integration | scope=WorkspacePublish 批量确认 | protects=选择变化后沿用旧令牌、未确认就写入或回执缺少某张看板的链接
+it("previews the selected group once and shows each link after one confirmation", async () => {
+  const sales = { dashboardId: "sales", expectedRevision: 5, title: "销售" };
+  const costs = { dashboardId: "costs", expectedRevision: 2, title: "成本" };
+  const call = mock(async (name: string, args?: Config) => {
+    if (name === "workspace_targets") return targets;
+    if (name === "workspace_catalog") return catalog;
+    if (name === "workspace_preview") {
+      if (!args?.dashboards) return { ...checklist, groupMembers: [sales, costs] };
+      return {
+        previewToken: args.dashboards.length === 2 ? "pair-token" : "group-token",
+        dashboards: args.dashboards.map((item: Config) => ({
+          dashboardId: item.dashboardId,
+          summary: { ...checklist.summary, title: [sales, costs].find(peer => peer.dashboardId === item.dashboardId)?.title ?? checklist.summary.title },
+        })),
+      };
+    }
+    if (name === "workspace_publish") return {
+      dashboards: ["sales", "board", "costs"].map(id => ({ sourceDashboardId: id, viewUrl: `https://b.example.com/view/${id}/signed/` })),
+    };
+    throw Error(`Unexpected tool ${name}`);
+  });
+  render(<WorkspacePublish document={doc} call={call} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "销售" }));
+  const confirm = screen.getByRole("button", { name: "确认发布" }) as HTMLButtonElement;
+  expect(confirm.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "预览所选看板" }));
+  await waitFor(() => expect(confirm.disabled).toBe(false));
+  fireEvent.click(screen.getByRole("checkbox", { name: "成本" }));
+  expect(confirm.disabled).toBe(true);
+  const dashboards = [
+    { dashboardId: "board", expectedRevision: 3 }, { dashboardId: "sales", expectedRevision: 5 }, { dashboardId: "costs", expectedRevision: 2 },
+  ];
+  fireEvent.click(screen.getByRole("button", { name: "预览所选看板" }));
+  await waitFor(() => expect(confirm.disabled).toBe(false));
+  expect(call).toHaveBeenCalledWith("workspace_preview", { dashboards, summaryOnly: true });
+  fireEvent.click(confirm);
+  const dialog = within(await screen.findByRole("dialog", { name: "确认发布" }));
+  expect(dialog.getByText("当前草稿、销售、成本")).toBeTruthy();
+  expect(call.mock.calls.filter(([name]) => name === "workspace_publish")).toHaveLength(0);
+  fireEvent.click(dialog.getByRole("button", { name: "确认发布" }));
+  const receipt = within(await screen.findByRole("dialog", { name: "发布成功" }));
+  expect(receipt.getAllByRole("link").map(link => link.getAttribute("href"))).toEqual(
+    ["board", "sales", "costs"].map(id => `https://b.example.com/view/${id}/signed/`),
+  );
+  expect(call.mock.calls.filter(([name]) => name === "workspace_publish")).toEqual([
+    ["workspace_publish", { dashboards, previewToken: "group-token", targetWorkspace: "A" }],
+  ]);
+});
+
 // @wu-test type=integration | scope=WorkspacePublish 发布回执 | protects=发布成功但链接缺失时显示无效链接或允许重复确认
 it("reports a missing link after a completed publication", async () => {
   const call = mock(async (name: string) => {

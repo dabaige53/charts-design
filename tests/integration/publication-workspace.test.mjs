@@ -265,3 +265,209 @@ test('publish, replace and collect through two independent publication services'
     rmSync(folder,{recursive:true,force:true});
   }
 },120000);
+
+// @wu-test type=integration | scope=正式看板分组与查询历史 | protects=分组泄露其他读者的链接、查询串到其他看板或表格、重新发布丢失或误用旧筛选条件
+test('signed publication links switch within their audience and retain scoped queries', async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'charts-reader-'));
+  const project = path.join(folder, 'author');
+  const runtime = path.join(folder, 'runtime');
+  const targets = path.join(folder, 'targets.json');
+  const env = {...process.env, CHARTS_STORAGE_BACKEND:'local', CHARTS_PUBLICATION_TARGETS:targets,
+    TEST_PUBLISH:randomUUID(), TEST_READ:randomUUID()};
+  const call = (tool, args, root = project) => JSON.parse(execFileSync(binary,
+    ['--runtime-root', runtime, '--project-root', root, 'call', tool, '--json-file', '-'],
+    {env, input:JSON.stringify(args), encoding:'utf8'}));
+  const configure = (board, group, root = project) => {
+    const dir = path.join(root, 'publication', board);
+    mkdirSync(dir, {recursive:true});
+    put(path.join(dir, 'publication.json'), group ? {navigationGroup:group} : {});
+  };
+  const publish = (dashboardId, expectedRevision, root = project) => {
+    const draft = {dashboardId, expectedRevision};
+    const {previewToken} = call('workspace_preview', {...draft, summaryOnly:true}, root);
+    return call('workspace_publish', {...draft, previewToken, targetWorkspace:'readers'}, root);
+  };
+  const read = async receipt => {
+    const response = await fetch(new URL('document.json', receipt.viewUrl), {credentials:'omit'});
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  const query = (receipt, doc, action, args, origin = new URL(receipt.viewUrl).origin) =>
+    fetch(new URL(doc.savedQueriesEndpoint + '/' + action, receipt.viewUrl), {
+      method:'POST', credentials:'omit', headers:{Origin:origin, 'Content-Type':'application/json'},
+      body:JSON.stringify({dashboardId:doc.id, ...args}),
+    });
+  const reportFilter = {id:'region', label:'Region', field:'region', op:'in', values:[], componentIds:['table', 'cost']};
+  const filters = [reportFilter, ...['table','cost'].map(id => ({
+    ...reportFilter, id:id+'Region', scope:'table', componentIds:[id],
+  }))];
+  const draftOperations = [
+    {op:'put_source', id:'input', value:{kind:'fixture', name:'Synthetic channels'}},
+    {op:'put_dataset', id:'channels', meta:{sourceId:'input', fields:{region:{type:'string'}, area:{type:'string'}}},
+      rows:[{region:'East',area:'Urban'}, {region:'West',area:'Rural'}]},
+    ...['table','cost'].map(id => ({op:'put_component', id, value:{kind:'table', title:id, datasetId:'channels'}})),
+    {op:'set_view_mode', value:'filtered-report'},
+    {op:'set_report_markdown', value:[
+      'Sales by region', '', '```chart', '{"componentId":"table"}', '```',
+      '', '```chart', '{"componentId":"cost"}', '```',
+    ].join('\n')},
+    {op:'set_filters', value:filters},
+  ];
+  let workspace;
+  try {
+    workspace = await start(folder, 'readers', env);
+    put(targets, {defaultWorkspace:'readers', workspaces:{readers:{url:workspace.url, tokenEnv:'TEST_PUBLISH'}}});
+    const add = (id, title, group, root = project) => {
+      const {revision} = call('dashboard_submit', {dashboardId:id, createTitle:title, operations:draftOperations}, root);
+      configure(id, group, root);
+      return {revision, receipt:publish(id, revision, root)};
+    };
+    const sales = add('sales', 'Sales', 'finance');
+    expect((await read(sales.receipt)).publishedPeers).toBeUndefined();
+    const costs = add('costs', 'Costs', 'finance');
+    const outside = add('outside', 'Outside', 'private');
+    const otherProject = add('other', 'Another project', 'finance', path.join(folder,'another-author'));
+    const page = await read(sales.receipt);
+    expect(page.publishedPeers).toEqual([{id:costs.receipt.dashboardId, title:'Costs', viewUrl:costs.receipt.viewUrl}]);
+    expect((await read(page.publishedPeers[0])).publishedPeers).toEqual([
+      {id:sales.receipt.dashboardId, title:'Sales', viewUrl:sales.receipt.viewUrl},
+    ]);
+    expect((await read(outside.receipt)).publishedPeers).toBeUndefined();
+    expect((await read(otherProject.receipt)).publishedPeers).toBeUndefined();
+    const unauthorized = {viewUrl:outside.receipt.viewUrl.replace(/[^/]+\/$/, sales.receipt.viewUrl.split('/').at(-2) + '/')};
+    expect((await fetch(unauthorized.viewUrl + 'document.json')).status).toBe(404);
+    expect((await query(unauthorized, page, 'list', {})).status).toBe(404);
+
+    const saved = {name:'East regions', conditions:{region:['East']}};
+    expect((await query(sales.receipt, page, 'save', saved, 'https://elsewhere.example')).status).toBe(403);
+    expect(await (await query(sales.receipt, page, 'save', saved)).json()).toEqual({saved:true});
+    expect(await (await query(sales.receipt, page, 'save', {
+      tableId:'table', name:'East regions', conditions:{tableRegion:['East']},
+    })).json()).toEqual({saved:true});
+    const list = async (receipt, doc, args = {}) => (await query(receipt, doc, 'list', args)).json();
+    expect(await list(sales.receipt, await read(sales.receipt))).toEqual({queries:[{...saved, stale:false}]});
+    expect(await list(sales.receipt, page, {tableId:'table'})).toEqual({
+      queries:[{name:saved.name, conditions:{tableRegion:['East']}, stale:false}],
+    });
+    expect(await list(sales.receipt, page, {tableId:'cost'})).toEqual({queries:[]});
+    expect(await list(costs.receipt, await read(costs.receipt))).toEqual({queries:[]});
+
+    const change = (expectedRevision, operations) => call('dashboard_submit', {
+      dashboardId:'sales', expectedRevision, operations,
+    }).revision;
+    const retitled = change(sales.revision, [{op:'set_title', value:'Updated Sales'}]);
+    const sameGroup = publish('sales', retitled);
+    expect(sameGroup.viewUrl).toBe(sales.receipt.viewUrl);
+    expect((await (await query(sameGroup, page, 'list', {})).json()).error.code).toBe('PUBLICATION_CHANGED');
+    expect(await list(sameGroup, await read(sameGroup))).toEqual({queries:[{...saved, stale:false}]});
+
+    const changed = change(retitled, [{op:'set_filters', value:[{...reportFilter, field:'area'}, ...filters.slice(1)]}]);
+    const changedRules = publish('sales', changed);
+    const current = await read(changedRules);
+    expect(await list(changedRules, current)).toEqual({queries:[{...saved, stale:true}]});
+    expect((await list(changedRules, current, {tableId:'table'})).queries[0].stale).toBe(false);
+
+    configure('costs', null);
+    const ungrouped = publish('costs', costs.revision);
+    expect(ungrouped.viewUrl).not.toBe(costs.receipt.viewUrl);
+    expect((await fetch(costs.receipt.viewUrl)).status).toBe(404);
+    expect((await read(changedRules)).publishedPeers).toBeUndefined();
+    expect((await read(ungrouped)).publishedPeers).toBeUndefined();
+  } finally {
+    await workspace?.stop();
+    rmSync(folder, {recursive:true, force:true});
+  }
+}, 30_000);
+
+// @wu-test type=integration | scope=同组看板批量预览与发布 | protects=错误选集获批、单页变更后仍发布或中途失败留下部分看板
+test('confirms and publishes one same-group batch atomically', async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'charts-batch-'));
+  const project = path.join(folder, 'author');
+  const targets = path.join(folder, 'targets.json');
+  const env = {...process.env, CHARTS_STORAGE_BACKEND:'local', CHARTS_PUBLICATION_TARGETS:targets,
+    TEST_PUBLISH:randomUUID(), TEST_READ:randomUUID()};
+  const run = (tool, args) => spawnSync(binary, [
+    '--runtime-root', path.join(folder, 'runtime'), '--project-root', project, 'call', tool, '--json-file', '-',
+  ], {env, input:JSON.stringify(args), encoding:'utf8'});
+  const call = (tool, args) => {
+    const result = run(tool, args);
+    expect(result.status, result.stderr).toBe(0);
+    return JSON.parse(result.stdout);
+  };
+  const rejected = (tool, args, message) => {
+    const result = run(tool, args);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(message);
+  };
+  const draft = (id, title, group) => {
+    const {revision} = call('dashboard_submit', {dashboardId:id, createTitle:title, operations:[
+      {op:'put_source', id:'input', value:{kind:'fixture', name:'Synthetic totals'}},
+      {op:'put_dataset', id:'totals', meta:{sourceId:'input', fields:{value:{type:'number'}}}, rows:[{value:1}]},
+      {op:'put_component', id:'table', value:{kind:'table', title:'Totals', datasetId:'totals'}},
+    ]});
+    const dir = path.join(project, 'publication', id);
+    mkdirSync(dir, {recursive:true});
+    put(path.join(dir, 'publication.json'), {navigationGroup:group});
+    return {dashboardId:id, expectedRevision:revision};
+  };
+  let workspace;
+  try {
+    workspace = await start(folder, 'batch', env);
+    put(targets, {defaultWorkspace:'batch', workspaces:{batch:{url:workspace.url, tokenEnv:'TEST_PUBLISH'}}});
+    const sales = draft('sales', 'Batch Sales', 'finance');
+    const costs = draft('costs', 'Batch Costs', 'finance');
+    const outside = draft('outside', 'Outside', 'other');
+    const dashboards = [sales, costs];
+    const preview = input => call('workspace_preview', {dashboards:input, summaryOnly:true});
+    const check = preview(dashboards);
+    expect(check.navigationGroup).toBe('finance');
+    expect(check.dashboards.map(item => [item.dashboardId, item.summary.title])).toEqual([
+      ['sales', 'Batch Sales'], ['costs', 'Batch Costs'],
+    ]);
+    expect(check.dashboards[0].document).toBeUndefined();
+    const full = call('workspace_preview', {dashboards});
+    expect(full.previewToken).toBe(check.previewToken);
+    expect(full.dashboards.map(item => item.document.manifest.title)).toEqual(['Batch Sales','Batch Costs']);
+    expect(call('workspace_preview', {...sales, summaryOnly:true}).groupMembers).toEqual([
+      {...costs, title:'Batch Costs'},
+    ]);
+    rejected('workspace_preview', {dashboards:[sales,outside]}, 'navigationGroup');
+    rejected('workspace_preview', {dashboards:[sales,{...sales, expectedRevision:sales.expectedRevision+1}]}, '不能重复选择');
+    rejected('workspace_publish', {dashboards:[costs,sales], previewToken:check.previewToken}, '重新核对整批发布清单');
+    expect((await fetch(workspace.url + '/api/boards', {
+      method:'PUT', headers:{Authorization:'Bearer ' + env.TEST_READ}, body:'[]',
+    })).status).toBe(403);
+
+    const db = new Database(path.join(workspace.root, 'current.sqlite3'));
+    try {
+      db.exec(`CREATE TRIGGER reject_costs BEFORE INSERT ON current_boards
+        WHEN new.title = 'Batch Costs' BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END`);
+      rejected('workspace_publish', {dashboards, previewToken:check.previewToken, targetWorkspace:'batch'}, 'fixture write failure');
+      expect(call('workspace_catalog', {targetWorkspace:'batch'}).dashboards).toEqual([]);
+      db.exec('DROP TRIGGER reject_costs');
+    } finally {
+      db.close();
+    }
+
+    const receipt = call('workspace_publish', {dashboards, previewToken:check.previewToken, targetWorkspace:'batch'});
+    expect([receipt.ok, receipt.targetWorkspace, receipt.navigationGroup]).toEqual([true,'batch','finance']);
+    expect(receipt.dashboards.map(item => [item.sourceDashboardId,item.title])).toEqual([
+      ['sales','Batch Sales'], ['costs','Batch Costs'],
+    ]);
+    for (const [index, item] of receipt.dashboards.entries()) {
+      const page = await (await fetch(new URL('document.json', item.viewUrl))).json();
+      expect(page.manifest.title).toBe(item.title);
+      expect(page.publishedPeers.map(peer => peer.viewUrl)).toEqual([receipt.dashboards[1-index].viewUrl]);
+    }
+    const edit = call('dashboard_submit', {...costs, operations:[{op:'set_title', value:'Updated Costs'}]});
+    rejected('workspace_publish', {dashboards, previewToken:check.previewToken}, '草稿已变更');
+    expect(call('workspace_catalog', {}).dashboards.map(board => board.title)).toEqual(['Batch Costs','Batch Sales']);
+    const current = [sales, {...costs, expectedRevision:edit.revision}];
+    const updated = call('workspace_publish', {dashboards:current, previewToken:preview(current).previewToken});
+    expect(updated.dashboards.map(item => item.viewUrl)).toEqual(receipt.dashboards.map(item => item.viewUrl));
+    expect(updated.dashboards[1].title).toBe('Updated Costs');
+  } finally {
+    await workspace?.stop();
+    rmSync(folder, {recursive:true, force:true});
+  }
+}, 30_000);

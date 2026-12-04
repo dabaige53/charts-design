@@ -44,6 +44,8 @@ export type ComponentSpec = {
 };
 export type Document = {
   annotationAccess?: AnnotationAccess;
+  savedQueriesEndpoint?: string;
+  publishedPeers?: { id: string; title: string; viewUrl: string }[];
   publicationAvailable?: boolean;
   publication?: { shareId: string; revision: number };
   browserSinglePage?: boolean;

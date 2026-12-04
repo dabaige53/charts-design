@@ -149,12 +149,14 @@ export function FilterBar({
   primaryFilterIds,
   tableId,
   readOnly = false,
+  queryCall,
 }: {
   tableId?: string;
   readOnly?: boolean;
   document: Document;
   filters: Filter[];
   call: ToolCall;
+  queryCall?: ToolCall;
   onChange: (id: string, values: any[]) => void;
   onApply: (updates: ReadonlyMap<string, any[]>) => void;
   onClear: () => void;
@@ -210,7 +212,7 @@ export function FilterBar({
             </IconAction>
           )}
         </div>
-        {!readOnly && !!declared.length && <FilterParameters call={call} tableId={tableId} document={doc} filters={declared} onApply={onApply} />}
+        {(!readOnly || queryCall) && !!declared.length && <FilterParameters call={queryCall ?? call} tableId={tableId} document={doc} filters={declared} onApply={onApply} />}
       </div>
       {!!advanced.length && (
         <div className="filter-advanced-row" data-expanded={expanded} inert={!expanded}>

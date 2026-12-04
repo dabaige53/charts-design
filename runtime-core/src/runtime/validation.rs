@@ -1081,7 +1081,72 @@ pub fn validate(doc: &Value) -> Result<()> {
     if let Some(report) = m.get("report") {
         model::validate_report(report, Some(&m["components"]))?;
     }
-    let filters = m["filters"]
+    validate_filters(m, &m["filters"])?;
+    if let Some(saved) = m.get("layoutTemplate") {
+        need(
+            saved.as_object().is_some_and(|o| {
+                layouts::TEMPLATES.contains(&saved["id"].as_str().unwrap_or(""))
+                    && o.keys().all(|k| ["id", "order"].contains(&k.as_str()))
+            }),
+            "Invalid manifest.layoutTemplate",
+        )?;
+        need(
+            saved["order"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .all(|k| k.as_str().is_some_and(|k| components.contains_key(k))),
+            "manifest.layoutTemplate.order refers to a missing component",
+        )?;
+    }
+    for (bp, cols) in layouts::COLS {
+        let positions = m["layout"][bp].as_array().ok_or_else(|| {
+            Error::new("INVALID_DOCUMENT", format!("{bp}: layout must be an array"))
+        })?;
+        let ids: HashSet<_> = positions.iter().filter_map(|p| p["id"].as_str()).collect();
+        need(
+            positions.len() == components.len()
+                && ids.len() == components.len()
+                && components.keys().all(|k| ids.contains(k.as_str())),
+            format!("{bp}: every component needs exactly one placement"),
+        )?;
+        for (i, p) in positions.iter().enumerate() {
+            need(
+                ["x", "y", "w", "h"]
+                    .iter()
+                    .all(|k| p[*k].as_i64().is_some()),
+                "Layout uses integer grid coordinates",
+            )?;
+            let x = p["x"].as_i64().unwrap();
+            let y = p["y"].as_i64().unwrap();
+            let w = p["w"].as_i64().unwrap();
+            let h = p["h"].as_i64().unwrap();
+            need(
+                x >= 0
+                    && (0..=10000).contains(&y)
+                    && (1..=cols).contains(&w)
+                    && (2..=100).contains(&h)
+                    && x <= cols - w,
+                format!("{bp}: layout out of bounds"),
+            )?;
+            for q in &positions[..i] {
+                need(
+                    !layouts::overlaps(p, q),
+                    format!("{bp}: overlapping cards {} and {}", p["id"], q["id"]),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/validation_existing.rs"]
+mod runtime_validation_tests;
+
+pub(crate) fn validate_filters(m: &Value, filters: &Value) -> Result<()> {
+    let components = m["components"].as_object().unwrap();
+    let filters = filters
         .as_array()
         .filter(|a| a.len() <= 30)
         .ok_or_else(|| Error::new("INVALID_DOCUMENT", "Invalid filters"))?;
@@ -1205,64 +1270,5 @@ pub fn validate(doc: &Value) -> Result<()> {
             }
         }
     }
-    if let Some(saved) = m.get("layoutTemplate") {
-        need(
-            saved.as_object().is_some_and(|o| {
-                layouts::TEMPLATES.contains(&saved["id"].as_str().unwrap_or(""))
-                    && o.keys().all(|k| ["id", "order"].contains(&k.as_str()))
-            }),
-            "Invalid manifest.layoutTemplate",
-        )?;
-        need(
-            saved["order"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .all(|k| k.as_str().is_some_and(|k| components.contains_key(k))),
-            "manifest.layoutTemplate.order refers to a missing component",
-        )?;
-    }
-    for (bp, cols) in layouts::COLS {
-        let positions = m["layout"][bp].as_array().ok_or_else(|| {
-            Error::new("INVALID_DOCUMENT", format!("{bp}: layout must be an array"))
-        })?;
-        let ids: HashSet<_> = positions.iter().filter_map(|p| p["id"].as_str()).collect();
-        need(
-            positions.len() == components.len()
-                && ids.len() == components.len()
-                && components.keys().all(|k| ids.contains(k.as_str())),
-            format!("{bp}: every component needs exactly one placement"),
-        )?;
-        for (i, p) in positions.iter().enumerate() {
-            need(
-                ["x", "y", "w", "h"]
-                    .iter()
-                    .all(|k| p[*k].as_i64().is_some()),
-                "Layout uses integer grid coordinates",
-            )?;
-            let x = p["x"].as_i64().unwrap();
-            let y = p["y"].as_i64().unwrap();
-            let w = p["w"].as_i64().unwrap();
-            let h = p["h"].as_i64().unwrap();
-            need(
-                x >= 0
-                    && (0..=10000).contains(&y)
-                    && (1..=cols).contains(&w)
-                    && (2..=100).contains(&h)
-                    && x <= cols - w,
-                format!("{bp}: layout out of bounds"),
-            )?;
-            for q in &positions[..i] {
-                need(
-                    !layouts::overlaps(p, q),
-                    format!("{bp}: overlapping cards {} and {}", p["id"], q["id"]),
-                )?;
-            }
-        }
-    }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/validation_existing.rs"]
-mod runtime_validation_tests;

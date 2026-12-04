@@ -9,7 +9,7 @@ import type { Document, Filter, ToolCall } from "./types";
 
 type FilterValue = string | number | boolean | null;
 
-type SavedQuery = { name: string; conditions: unknown; local?: boolean };
+type SavedQuery = { name: string; conditions: unknown; local?: boolean; stale?: boolean };
 
 function parseParameters(parsed: unknown, filters: Filter[], doc: Document) {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
@@ -98,6 +98,7 @@ export function FilterParameters({
         if (!Array.isArray(shared)) throw Error("服务端未返回查询历史。");
         if (current !== request.current) return;
         setQueries(shared);
+        if (doc.savedQueriesEndpoint) return;
         // Older versions saved private queries in this browser.
         // Storage restrictions must not prevent reading server results.
         try {
@@ -140,7 +141,11 @@ export function FilterParameters({
     }
   }
 
-  function apply({ name, conditions }: SavedQuery) {
+  function apply({ name, conditions, stale }: SavedQuery) {
+    if (stale) {
+      setError(`「${name}」的筛选字段或规则已变更。请使用当前筛选栏重新保存查询。`);
+      return;
+    }
     let updates;
     try {
       updates = parseParameters(conditions, filters, doc);

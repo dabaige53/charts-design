@@ -69,6 +69,11 @@ fn ensure_dir(path: &Path) -> Result<PathBuf> {
     Ok(path.canonicalize()?)
 }
 
+pub(crate) fn init_sqlite_saved_queries(db: &Connection) -> Result<()> {
+    db.execute_batch("CREATE TABLE IF NOT EXISTS saved_queries(board TEXT NOT NULL, scope TEXT NOT NULL, name TEXT NOT NULL, conditions TEXT NOT NULL, PRIMARY KEY(board,scope,name));")?;
+    Ok(())
+}
+
 pub(crate) fn sqlite_saved_queries(
     db: &Connection,
     board: &str,
@@ -76,7 +81,6 @@ pub(crate) fn sqlite_saved_queries(
     save: bool,
 ) -> Result<Value> {
     let scope = args["tableId"].as_str().unwrap_or("");
-    db.execute_batch("CREATE TABLE IF NOT EXISTS saved_queries(board TEXT NOT NULL, scope TEXT NOT NULL, name TEXT NOT NULL, conditions TEXT NOT NULL, PRIMARY KEY(board,scope,name));")?;
     if save {
         let name = args["name"].as_str().unwrap().trim();
         let inserted = db.execute(
@@ -234,6 +238,7 @@ impl Store {
             );
         }
         let db = self.connect()?;
+        init_sqlite_saved_queries(&db)?;
         sqlite_saved_queries(&db, board, args, save)
     }
     pub fn is_project(&self) -> bool {

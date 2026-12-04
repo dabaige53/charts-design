@@ -1,6 +1,6 @@
 //! Dedicated publication service. Only the current package and reader document occupy a slot.
 use super::{
-    assets, cloud,
+    assets, cloud, contract,
     error::{require, Error, Result},
     exports,
     publication::{self, Bundle},
@@ -8,6 +8,8 @@ use super::{
     publication_schedule::{next_run_at, Schedule},
     serialization::{unix_seconds, utcnow},
     service::{has_live, string, Service},
+    store::{init_sqlite_saved_queries, sqlite_saved_queries},
+    validation::validate_filters,
 };
 use axum::{
     body::{to_bytes, Body},
@@ -19,8 +21,9 @@ use axum::{
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     env,
     fs::{self, File},
     net::SocketAddr,
@@ -32,6 +35,14 @@ use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 const WORKSPACE_DB_FILE: &str = "current.sqlite3";
+
+struct PreparedPublication {
+    preview: String,
+    updated: String,
+    generation: String,
+    packed: Vec<u8>,
+    page: Vec<u8>,
+}
 
 #[derive(Deserialize)]
 #[serde(untagged, rename_all_fields = "camelCase", deny_unknown_fields)]
@@ -184,9 +195,15 @@ impl Workspace {
             _lock: lock,
         };
         let publication_db = value.db()?;
+        init_sqlite_saved_queries(&publication_db)?;
         publication_db.execute_batch("CREATE TABLE IF NOT EXISTS current_boards(
           id TEXT PRIMARY KEY,access_key TEXT NOT NULL,generation TEXT NOT NULL, product TEXT NOT NULL,title TEXT NOT NULL,
           preview TEXT NOT NULL,updated TEXT NOT NULL,bundle BLOB NOT NULL,page BLOB NOT NULL, due INTEGER); CREATE TABLE IF NOT EXISTS board_projects(board TEXT PRIMARY KEY,origin TEXT NOT NULL,name TEXT); CREATE TABLE IF NOT EXISTS board_notes(board TEXT NOT NULL,id TEXT NOT NULL,note TEXT NOT NULL,PRIMARY KEY(board,id)); CREATE TABLE IF NOT EXISTS refresh_schedules(board TEXT PRIMARY KEY, seconds INTEGER NOT NULL, rule TEXT)")?;
+        publication_db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS board_navigation(
+                board TEXT PRIMARY KEY, origin TEXT NOT NULL, audience TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS board_navigation_audience ON board_navigation(origin,audience);",
+        )?;
         if !publication_db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('refresh_schedules') WHERE name='rule')",
             [],
@@ -281,7 +298,62 @@ impl Workspace {
         Ok((serde_json::from_slice(&bytes)?, generation))
     }
     fn publish(&self, id: &str, bundle: &Bundle, expected: Option<&str>) -> Result<Value> {
+        let prepared = self.prepare_publication(id, bundle)?;
+        let mut db = self.db()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(expected) = expected {
+            let current: Option<String> = tx
+                .query_row(
+                    "SELECT generation FROM current_boards WHERE id=?",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            require(
+                current.as_deref() == Some(expected),
+                "采集期间看板已更新，本次结果已丢弃",
+                "PUBLICATION_CHANGED",
+            )?;
+        }
+        let receipt = self.write_publication(&tx, id, bundle, prepared)?;
+        tx.commit()?;
+        Ok(receipt)
+    }
+    fn publish_batch(&self, bundles: &[Bundle]) -> Result<Value> {
+        let ids = publication::batch_keys(bundles)?;
+        let items = ids
+            .iter()
+            .zip(bundles)
+            .map(|(id, bundle)| {
+                self.prepare_publication(id, bundle).map_err(|mut error| {
+                    error.message = format!(
+                        "{}：{}",
+                        bundle.document["id"].as_str().unwrap(),
+                        error.message
+                    );
+                    error
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let mut db = self.db()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut dashboards = Vec::with_capacity(bundles.len());
+        for ((id, bundle), item) in ids.iter().zip(bundles).zip(items) {
+            let mut receipt = self.write_publication(&tx, id, bundle, item)?;
+            receipt["sourceDashboardId"] = bundle.document["id"].clone();
+            receipt["title"] = bundle.document["manifest"]["title"].clone();
+            dashboards.push(receipt);
+        }
+        tx.commit()?;
+        Ok(
+            json!({"ok":true,"directory":self.root,"navigationGroup":bundles[0].navigation_group,"dashboards":dashboards}),
+        )
+    }
+    fn prepare_publication(&self, id: &str, bundle: &Bundle) -> Result<PreparedPublication> {
         require(bundle.key()? == id, "看板身份不一致", "INVALID_ARGUMENT")?;
+        if let Some(group) = &bundle.navigation_group {
+            super::model::check_identifier(group)?;
+        }
         require(
             !bundle.product.trim().is_empty() && bundle.product.chars().count() <= 240,
             "产品名称无效",
@@ -347,44 +419,236 @@ impl Workspace {
         let generation = Uuid::new_v4().simple().to_string();
         page["annotationAccess"] = json!({"endpoint":format!("annotations/{generation}"),"scope":id,
             "canRead":true,"canAnnotate":true,"canManageAnnotations":false,"author":{"name":"访客","verified":false}});
-        let page = serde_json::to_vec(&page)?;
-        let mut db = self.db()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Some(expected) = expected {
-            let current: Option<String> = tx
-                .query_row(
-                    "SELECT generation FROM current_boards WHERE id=?",
-                    [id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            require(
-                current.as_deref() == Some(expected),
-                "采集期间看板已更新，本次结果已丢弃",
-                "PUBLICATION_CHANGED",
-            )?;
-        }
+        Ok(PreparedPublication {
+            preview: serde_json::to_string(&preview)?,
+            updated,
+            generation,
+            packed,
+            page: serde_json::to_vec(&page)?,
+        })
+    }
+    fn write_publication(
+        &self,
+        tx: &Connection,
+        id: &str,
+        bundle: &Bundle,
+        prepared: PreparedPublication,
+    ) -> Result<Value> {
+        let PreparedPublication {
+            preview,
+            updated,
+            generation,
+            packed,
+            page,
+        } = prepared;
         if bundle.collector.is_none() {
             tx.execute("DELETE FROM refresh_schedules WHERE board=?", [id])?;
         }
-        let schedule = Self::effective_schedule(&tx, id, bundle.collector.as_ref())?;
+        let schedule = Self::effective_schedule(tx, id, bundle.collector.as_ref())?;
         let due = schedule
             .as_ref()
             .map(|rule| rule.next_due(unix_seconds()))
             .transpose()?
             .flatten();
+        let previous_group: Option<String> = tx
+            .query_row(
+                "SELECT audience FROM board_navigation WHERE board=?",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let rotate_key = previous_group != bundle.navigation_group;
         let key:String=tx.query_row("INSERT INTO current_boards(id,access_key,generation,product,title,preview,updated,bundle,page,due)
             VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET generation=excluded.generation,product=excluded.product,
-            title=excluded.title,preview=excluded.preview,updated=excluded.updated,bundle=excluded.bundle,page=excluded.page,due=excluded.due
+            title=excluded.title,preview=excluded.preview,updated=excluded.updated,bundle=excluded.bundle,page=excluded.page,due=excluded.due,
+            access_key=CASE WHEN ? THEN excluded.access_key ELSE current_boards.access_key END
             RETURNING access_key",params![id,Uuid::new_v4().simple().to_string(),generation,bundle.product,
-            string(&doc["manifest"],"title")?,serde_json::to_string(&preview)?,updated,packed,page,due],|r|r.get(0))?;
+            string(&bundle.document["manifest"],"title")?,preview,updated,packed,page,due,rotate_key],|r|r.get(0))?;
+        if let Some(group) = &bundle.navigation_group {
+            tx.execute(
+                "INSERT INTO board_navigation VALUES(?,?,?)
+                 ON CONFLICT(board) DO UPDATE SET origin=excluded.origin,audience=excluded.audience",
+                params![id, Uuid::parse_str(&bundle.origin).expect("validated by bundle.key").simple().to_string(), group],
+            )?;
+        } else if rotate_key {
+            tx.execute("DELETE FROM board_navigation WHERE board=?", [id])?;
+        }
         tx.execute(
             "INSERT INTO board_projects(board,origin,name) VALUES(?,?,?)
              ON CONFLICT(board) DO UPDATE SET origin=excluded.origin,name=excluded.name",
             params![id, bundle.origin, bundle.project_name],
         )?;
-        tx.commit()?;
         Ok(json!({"ok":true,"dashboardId":id,"viewUrl":self.view_url(id,&key),"updatedAt":updated}))
+    }
+    fn reader_page(&self, db: &mut Connection, id: &str, key: &str) -> Result<Value> {
+        let tx = db.transaction()?;
+        let (page, generation): (Vec<u8>, String) = tx
+            .query_row(
+                "SELECT page,generation FROM current_boards WHERE id=? AND access_key=?",
+                params![id, key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(not_found)?;
+        // A signed page link grants access to peers only through an explicit
+        // shared audience claim from the same author project.
+        let mut stmt = tx.prepare(
+            "SELECT b.id,b.title,b.access_key FROM board_navigation source
+             JOIN board_navigation peer ON peer.origin=source.origin AND peer.audience=source.audience
+             JOIN current_boards b ON b.id=peer.board
+             WHERE source.board=? AND b.id<>source.board ORDER BY b.title,b.id",
+        )?;
+        let peers = stmt.query_map([id], |r| {
+            let peer: String = r.get(0)?;
+            let key: String = r.get(2)?;
+            Ok(json!({"id":peer,"title":r.get::<_, String>(1)?,"viewUrl":self.view_url(&peer,&key)}))
+        })?.collect::<std::result::Result<Vec<_>, _>>()?;
+        drop(stmt);
+        tx.commit()?;
+        let mut page: Value = serde_json::from_slice(&page)?;
+        page["savedQueriesEndpoint"] = json!(format!("queries/{generation}"));
+        if !peers.is_empty() {
+            page["publishedPeers"] = json!(peers);
+        }
+        Ok(page)
+    }
+    fn saved_queries(
+        &self,
+        db: &mut Connection,
+        id: &str,
+        key: &str,
+        generation: &str,
+        args: &Value,
+        save: bool,
+    ) -> Result<Value> {
+        contract::validate_args(
+            if save {
+                "dashboard_save_query"
+            } else {
+                "dashboard_saved_queries"
+            },
+            args,
+        )?;
+        let tx = db.transaction_with_behavior(if save {
+            TransactionBehavior::Immediate
+        } else {
+            TransactionBehavior::Deferred
+        })?;
+        let (manifest, current_generation, draft_id): (String, String, String) = tx.query_row(
+            "SELECT json_extract(CAST(page AS TEXT),'$.manifest'),generation,json_extract(CAST(page AS TEXT),'$.id')
+             FROM current_boards WHERE id=? AND access_key=?",
+            params![id,key], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
+        ).optional()?.ok_or_else(not_found)?;
+        require(
+            current_generation == generation,
+            "页面已更新，请重新打开后使用查询历史。",
+            "PUBLICATION_CHANGED",
+        )?;
+        let manifest: Value = serde_json::from_str(&manifest)?;
+        require(
+            args["dashboardId"] == draft_id,
+            "查询所属看板无效",
+            "INVALID_ARGUMENT",
+        )?;
+        let table = args["tableId"].as_str();
+        let report = matches!(
+            manifest["viewMode"].as_str(),
+            Some("report" | "filtered-report")
+        );
+        let filters: BTreeMap<_, _> = manifest["filters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|filter| match table {
+                Some(table) => {
+                    report && filter["scope"] == "table" && filter["componentIds"][0] == table
+                }
+                None => !report || filter["scope"] != "table",
+            })
+            .map(|filter| (filter["id"].as_str().unwrap(), filter))
+            .collect();
+        require(
+            !filters.is_empty(),
+            "此筛选栏已不可用。",
+            "INVALID_ARGUMENT",
+        )?;
+        let rules: BTreeMap<_, _> = filters
+            .iter()
+            .map(|(id, filter)| {
+                let field = filter["field"].as_str().unwrap();
+                let targets: BTreeMap<_, _> = filter["componentIds"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|target| {
+                        let target = target.as_str().unwrap();
+                        let component = &manifest["components"][target];
+                        let dataset = component["datasetId"]
+                            .as_str()
+                            .or(component["binding"]["datasetId"].as_str())
+                            .unwrap();
+                        (
+                            target,
+                            (
+                                dataset,
+                                &manifest["datasets"][dataset]["fields"][field]["type"],
+                            ),
+                        )
+                    })
+                    .collect();
+                (
+                    id,
+                    (
+                        field,
+                        &filter["op"],
+                        filter["scope"].as_str().unwrap_or("report"),
+                        filter["selectionMode"].as_str().unwrap_or("multiple"),
+                        filter["required"] == true,
+                        targets,
+                    ),
+                )
+            })
+            .collect();
+        let signature = format!("{:x}", Sha256::digest(serde_json::to_vec(&rules)?));
+        if save {
+            require(
+                !string(args, "name")?.trim().is_empty(),
+                "请输入查询名称。",
+                "INVALID_ARGUMENT",
+            )?;
+            let values = args["conditions"].as_object().unwrap();
+            require(
+                values.keys().all(|id| filters.contains_key(id.as_str())),
+                "查询包含此筛选栏以外的条件。",
+                "INVALID_ARGUMENT",
+            )?;
+            let selected: Vec<_> = filters
+                .into_iter()
+                .map(|(id, filter)| {
+                    let mut filter = filter.clone();
+                    filter["values"] = values.get(id).cloned().unwrap_or_else(|| json!([]));
+                    filter
+                })
+                .collect();
+            validate_filters(&manifest, &json!(selected))?;
+            require(
+                !selected.iter().any(super::model::required_filter_is_empty),
+                "请填写必填筛选条件。",
+                "INVALID_ARGUMENT",
+            )?;
+            let mut stored = args.clone();
+            stored["conditions"] = json!({"values":values,"signature":signature});
+            let result = sqlite_saved_queries(&tx, id, &stored, true)?;
+            tx.commit()?;
+            return Ok(result);
+        }
+        let mut result = sqlite_saved_queries(&tx, id, args, false)?;
+        for query in result["queries"].as_array_mut().unwrap() {
+            let stored = query["conditions"].take();
+            query["conditions"] = stored["values"].clone();
+            query["stale"] = json!(stored["signature"] != signature);
+        }
+        Ok(result)
     }
     fn effective_schedule(
         db: &Connection,
@@ -707,7 +971,7 @@ fn route(
             return Err(not_found());
         }
         // Link access is scoped to this dashboard. The service never maps URL paths to project files.
-        let db = ws.db()?;
+        let mut db = ws.db()?;
         let valid: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM current_boards WHERE id=? AND access_key=?)",
             params![id, key],
@@ -744,10 +1008,22 @@ fn route(
                 (method == Method::POST).then_some(body),
             )?));
         }
+        if let ["queries", generation, action @ ("list" | "save")] = rest {
+            require(method == Method::POST, "需要 POST", "INVALID_REQUEST")?;
+            require_view_origin(ws, headers, "查询历史需要同源访问")?;
+            return Ok(json_response(ws.saved_queries(
+                &mut db,
+                id,
+                key,
+                generation,
+                &serde_json::from_slice(body)?,
+                *action == "save",
+            )?));
+        }
         require(method == Method::GET, "需要 GET", "INVALID_REQUEST")?;
         return match rest{
             []=>Ok(bytes(format!("<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Charts Design</title>{}<link rel=\"stylesheet\" href=\"app.css\"><div id=\"root\"></div><script src=\"preview.js\"></script></html>",assets::favicon_link()).into_bytes(),"text/html; charset=utf-8")),
-            ["document.json"]=>Ok(bytes(db.query_row("SELECT page FROM current_boards WHERE id=? AND access_key=?",params![id,key],|r|r.get(0))?,"application/json")),
+            ["document.json"]=>Ok(bytes(serde_json::to_vec(&ws.reader_page(&mut db,id,key)?)?,"application/json")),
             ["preview.js"]=>Ok(bytes(fs::read(assets::dist().join("preview.js"))?,"application/javascript")),
             ["app.css"]=>Ok(bytes(fs::read(assets::dist().join("app.css"))?,"text/css")),
             _=>Err(not_found()),
@@ -758,6 +1034,10 @@ fn route(
         (Method::GET, ["api", "boards"]) => ws.list(manager)?,
         (_, _) if !manager => {
             return Err(Error::new("FORBIDDEN", "需要工作区管理权限").with_status(403))
+        }
+        (Method::PUT, ["api", "boards"]) => {
+            let bundles: Vec<Bundle> = serde_json::from_slice(body)?;
+            ws.publish_batch(&bundles)?
         }
         (Method::PUT, ["api", "boards", id]) => {
             let mut receipt = ws.publish(id, &serde_json::from_slice(body)?, None)?;
@@ -802,10 +1082,11 @@ async fn handle(State(ws): State<Arc<Workspace>>, req: Request<Body>) -> Respons
     } else {
         None
     };
-    let note =
-        method == Method::POST && path.starts_with("/view/") && path.contains("/annotations/");
-    let body = if note || method == Method::PUT && role == Some(true) {
-        let limit = if note {
+    let reader_write = method == Method::POST
+        && path.starts_with("/view/")
+        && (path.contains("/annotations/") || path.contains("/queries/"));
+    let body = if reader_write || method == Method::PUT && role == Some(true) {
+        let limit = if reader_write {
             32 * 1024
         } else {
             publication::MAX_BODY
