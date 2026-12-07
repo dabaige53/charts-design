@@ -58,7 +58,7 @@ const definition: ChartDefinition = {
       rows: d.plfRange.map((r: any, i: any) => [
         r,
         d.density[i],
-        i === d.density.indexOf(Math.max(...d.density))
+        d.density.length && i === d.density.indexOf(Math.max(...d.density))
           ? labels[0] || ""
           : labels[1] || "",
       ]),

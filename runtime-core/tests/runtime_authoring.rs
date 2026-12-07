@@ -814,3 +814,42 @@ fn expired_result_is_diagnosable_by_its_response_id() {
     }
     assert!(!diagnostics.to_string().contains("合成测试的业务内容"));
 }
+
+// @wu-test type=behavior | scope=chart_recommend & chart_declarations | protects=新增可联动预设未在 MCP 推荐和声明中暴露为支持筛选绑定
+#[test]
+fn newly_bindable_presets_are_exposed_by_recommend_and_declarations() {
+    let relation = discovery::recommend(
+        &json!({"intent":"relationship","measures":2,"requiresFilterBinding":true}),
+        None,
+    )
+    .unwrap();
+    let r01 = relation["charts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["code"] == "r01")
+        .expect("r01 should be recommended with requiresFilterBinding=true");
+    assert_eq!(r01["filterBinding"], "supported");
+    assert_eq!(r01["bindingMode"], "preset");
+
+    let flow = discovery::recommend(
+        &json!({"intent":"flow","measures":1,"requiresFilterBinding":true}),
+        None,
+    )
+    .unwrap();
+    assert!(flow["charts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["code"] == "f01" && c["bindingMode"] == "preset"));
+
+    let decls = discovery::declarations(&json!({"codes":["k01","k04","r01","c05"]})).unwrap();
+    let codes = &decls["legacy"]["chartCodes"];
+    assert_eq!(
+        codes["k01"]["filterBinding"]["modes"],
+        json!(["preset", "encoding"])
+    );
+    assert_eq!(codes["k04"]["filterBinding"]["modes"], json!(["preset"]));
+    assert_eq!(codes["r01"]["filterBinding"]["modes"], json!(["preset"]));
+    assert_eq!(codes["c05"]["filterBinding"]["modes"], json!(["preset"]));
+}

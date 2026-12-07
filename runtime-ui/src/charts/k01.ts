@@ -8,6 +8,7 @@ const definition: ChartDefinition = {
     const tooltipLabel = (presentation.tooltipValueLabels || ["占比"])[0];
     const unit = (presentation.units || [cfg.unit || "%"])[0];
     return {
+      color: tokens.commonOption.color,
       tooltip: {
         trigger: "item",
         ...presetTooltipStyle(tokens.palette.rule),

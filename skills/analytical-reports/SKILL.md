@@ -13,7 +13,7 @@ For an external report migration, inventory each source page before editing. Map
 
 Use the original project's `projectRoot` for each authoring call. On an existing report, read `dashboard_get`, its Markdown, referenced components and data before changing it. Use the returned revision for the next write.
 
-When readers need filter controls, use `filtered-report`. Bind each filter to its field and consuming components. Check both the selected and cleared states. Numeric claims in authored Markdown describe a fixed scope. Name that scope when nearby figures can be filtered.
+When readers need filter controls, use `filtered-report`. Bind each filter to its field and consuming components, and bind `categoryField` (plus `linkGroup` across datasets when needed) on charts that should support click-to-link with native highlight and dimming. Check both the selected and cleared states. Numeric claims in authored Markdown describe a fixed scope. Name that scope when nearby figures can be filtered.
 
 Inspect the source's grain, time range, units and calculations. Register sources, datasets and metrics so figures and prose use the same definitions. Follow the write receipt's `nextCalls` to inspect a sample with `dataset_preview`. Use the full data for distributions. Review imported `unverified` metrics. For ratios, specify the numerator, denominator, aggregation and treatment of missing values or a zero denominator.
 

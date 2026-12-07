@@ -17,8 +17,9 @@ const definition: ChartDefinition = {
       ...tokens.commonOption,
       tooltip: {
         ...presetTooltipStyle(tokens.palette.rule),
-        formatter: (params: any) =>
-          `<div class="font-bold text-primary-strong mb-1">${params.data[3]}</div><div class="space-y-0.5 text-xs">${params.data
+        formatter: (params: any) => {
+          const row = Array.isArray(params.data) ? params.data : params.value;
+          return `<div class="font-bold text-primary-strong mb-1">${row[3]}</div><div class="space-y-0.5 text-xs">${row
             .slice(0, 3)
             .map(
               (value: any, index: any) =>
@@ -26,7 +27,8 @@ const definition: ChartDefinition = {
             )
             .join(
               "",
-            )}<div class="flex justify-between gap-4"><span class="text-ink-muted">${tooltipLabels[3]}:</span><span class="font-mono font-bold text-primary">${params.data[0] ? (params.data[1] / params.data[0]).toFixed(1) : "0.0"}${units[3] || ""}</span></div></div>`,
+            )}<div class="flex justify-between gap-4"><span class="text-ink-muted">${tooltipLabels[3]}:</span><span class="font-mono font-bold text-primary">${row[0] ? (row[1] / row[0]).toFixed(1) : "0.0"}${units[3] || ""}</span></div></div>`;
+        },
       },
       xAxis: {
         type: "value",
@@ -62,7 +64,8 @@ const definition: ChartDefinition = {
           label: {
             show: true,
             position: "top",
-            formatter: (params: any) => params.data[3],
+            formatter: (params: any) =>
+              (Array.isArray(params.data) ? params.data : params.value)[3],
             color: tokens.palette.ink,
             fontSize: 10,
             fontWeight: 600,

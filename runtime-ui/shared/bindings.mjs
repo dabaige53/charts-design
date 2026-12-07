@@ -42,12 +42,44 @@ export function resolveOriginal(doc,id,granularity='month'){
   if(b.orderBy){const mid=b.measures[b.orderBy.target],sign=b.orderBy.direction==='desc'?-1:1;
     keys.sort((a,c)=>{const av=groups.get(a)[mid],cv=groups.get(c)[mid];
       return av==null?(cv==null?String(a).localeCompare(String(c)):1):cv==null?-1:sign*(av-cv)||String(a).localeCompare(String(c));});}
+  if(raw.code==='r01'){
+    raw.data.routes=keys.flatMap(k=>{
+      const values=['x','y'].map(target=>{const mid=b.measures[target],value=groups.get(k)[mid];return value==null?null:rounded(value*(b.scale?.[target]??1),metrics[mid]);});
+      return k!==''&&values.every(v=>v!=null)?[[...values,k]]:[];
+    });
+    return raw;
+  }
   if(raw.code==='r02'){
     raw.data.clusters=keys.flatMap(k=>{
       const values=['x','y','size'].map(target=>{const mid=b.measures[target],value=groups.get(k)[mid];return value==null?null:rounded(value*(b.scale?.[target]??1),metrics[mid]);});
       return k!==''&&values.every(v=>v!=null)&&values[2]>=0?[[...values,k]]:[];
     });
     return raw;
+  }
+  if(['k01','k03','k05','f01'].includes(raw.code)){
+    const mid=b.measures.value;
+    raw.data[b.categoryTarget]=keys.flatMap(k=>{
+      const value=groups.get(k)[mid];
+      const shown=value==null?null:rounded(value*(b.scale?.value??1),metrics[mid]);
+      return k!==''&&shown!=null?[{name:String(k),value:shown}]:[];
+    });
+    raw.hasGranularity=!!b.timeGrain;return raw;
+  }
+  if(raw.code==='k04'){
+    const mid=b.measures.counts;
+    if(!b.orderBy){
+      keys.sort((a,c)=>{const av=groups.get(a)[mid],cv=groups.get(c)[mid];
+        return av==null?(cv==null?String(a).localeCompare(String(c)):1):cv==null?-1:(cv-av)||String(a).localeCompare(String(c));});
+    }
+    const counts=keys.map(k=>{const value=groups.get(k)[mid];return value==null?null:rounded(value*(b.scale?.counts??1),metrics[mid]);});
+    const total=counts.reduce((sum,v)=>sum+(typeof v==='number'&&v>0?v:0),0);
+    let running=0;
+    const cumPercent=counts.map(v=>{
+      if(typeof v==='number'&&v>0)running+=v;
+      return total>0?Number(((running/total)*100).toFixed(1)):0;
+    });
+    raw.data.causes=keys;raw.data.counts=counts;raw.data.cumPercent=cumPercent;
+    raw.hasGranularity=!!b.timeGrain;return raw;
   }
   if(raw.code==='t06')raw.data={};
   raw.data[b.categoryTarget]=keys;

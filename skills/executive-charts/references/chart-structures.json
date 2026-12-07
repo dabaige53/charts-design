@@ -283,7 +283,17 @@
     "name": "棒棒糖图",
     "question": "各项得分的差距和等级是什么？",
     "dataNeeded": "categories 对应 scores。评级需要明确 high、medium 分界及三个标签。",
-    "filterModes": [],
+    "filterModes": [
+      "preset"
+    ],
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "categories",
+      "measures": {
+        "scores": "metric-1"
+      }
+    },
     "operation": {
       "op": "put_component",
       "id": "chart-c05",
@@ -700,7 +710,17 @@
     "name": "阶梯折线图",
     "question": "数值在哪个区间边界发生跳变？",
     "dataNeeded": "segments 为有序区间，rates 为各段固定值。",
-    "filterModes": [],
+    "filterModes": [
+      "preset"
+    ],
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "period",
+      "categoryTarget": "segments",
+      "measures": {
+        "rates": "metric-1"
+      }
+    },
     "operation": {
       "op": "put_component",
       "id": "chart-t03",
@@ -999,8 +1019,17 @@
     "question": "一个整体由哪些互斥部分构成？",
     "dataNeeded": "demographics 每项含 name 和非负 value；展示百分比须有明确分母。",
     "filterModes": [
+      "preset",
       "encoding"
     ],
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "demographics",
+      "measures": {
+        "value": "metric-1"
+      }
+    },
     "operation": {
       "op": "put_component",
       "id": "chart-k01",
@@ -1068,7 +1097,19 @@
     "name": "百分比堆叠条形图",
     "question": "不同组之间的构成有何差别？",
     "dataNeeded": "hubs 为分组，appDirect、corpDirect、ota 为三项份额；同组之和为 100。",
-    "filterModes": [],
+    "filterModes": [
+      "preset"
+    ],
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "hubs",
+      "measures": {
+        "appDirect": "metric-1",
+        "corpDirect": "metric-2",
+        "ota": "metric-3"
+      }
+    },
     "operation": {
       "op": "put_component",
       "id": "chart-k02",
@@ -1133,7 +1174,17 @@
     "name": "矩形树图",
     "question": "哪些项目占据总量的大部分？",
     "dataNeeded": "assets 每项含 name、非负 value；面积按同一可加总指标比较。",
-    "filterModes": [],
+    "filterModes": [
+      "preset"
+    ],
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "assets",
+      "measures": {
+        "value": "metric-1"
+      }
+    },
     "operation": {
       "op": "put_component",
       "id": "chart-k03",
@@ -1181,7 +1232,17 @@
     "name": "帕累托图",
     "question": "前几项能解释多大比例的总数？",
     "dataNeeded": "causes 按 counts 降序，cumPercent 为该顺序的累计百分数，末项为 100。",
-    "filterModes": [],
+    "filterModes": [
+      "preset"
+    ],
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "causes",
+      "measures": {
+        "counts": "metric-1"
+      }
+    },
     "operation": {
       "op": "put_component",
       "id": "chart-k04",
@@ -1246,7 +1307,17 @@
     "name": "实心饼图",
     "question": "少数类别各占整体多少？",
     "dataNeeded": "shares 每项含 name、value；此处 value 是百分比。totals.value 填用于回算各部分数量的总量。",
-    "filterModes": [],
+    "filterModes": [
+      "preset"
+    ],
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "shares",
+      "measures": {
+        "value": "metric-1"
+      }
+    },
     "operation": {
       "op": "put_component",
       "id": "chart-k05",
@@ -1495,7 +1566,17 @@
     "name": "密度曲线",
     "question": "分布在哪里集中，是否存在多个峰？",
     "dataNeeded": "plfRange 为有序取值点，density 为已估计的非负密度；需要已知估计口径。",
-    "filterModes": [],
+    "filterModes": [
+      "preset"
+    ],
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "plfRange",
+      "measures": {
+        "density": "metric-1"
+      }
+    },
     "operation": {
       "op": "put_component",
       "id": "chart-d03",
@@ -1629,7 +1710,17 @@
     "name": "转化漏斗",
     "question": "逐阶段保留下来的数量有多少？",
     "dataNeeded": "stages 按流程排序，每项含 name、value；计算转化率要使用同一批对象。",
-    "filterModes": [],
+    "filterModes": [
+      "preset"
+    ],
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "stages",
+      "measures": {
+        "value": "metric-1"
+      }
+    },
     "operation": {
       "op": "put_component",
       "id": "chart-f01",
@@ -2059,7 +2150,20 @@
     "name": "基准指数走势",
     "question": "不同规模的序列从同一基期起增长多快？",
     "dataNeeded": "nodes 为期间；east、south、north、west 为统一基期归一到 100 的四个序列。",
-    "filterModes": [],
+    "filterModes": [
+      "preset"
+    ],
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "period",
+      "categoryTarget": "nodes",
+      "measures": {
+        "east": "metric-1",
+        "south": "metric-2",
+        "north": "metric-3",
+        "west": "metric-4"
+      }
+    },
     "operation": {
       "op": "put_component",
       "id": "chart-fn04",
@@ -2137,7 +2241,17 @@
     "name": "多指标子弹图",
     "question": "哪些指标超过共同目标线，差距是多少？",
     "dataNeeded": "metrics 为名称，actual 是同尺度的实际值，target 是共享目标标量；单位不同时先归一。",
-    "filterModes": [],
+    "filterModes": [
+      "preset"
+    ],
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "metrics",
+      "measures": {
+        "actual": "metric-1"
+      }
+    },
     "operation": {
       "op": "put_component",
       "id": "chart-m01",
@@ -2197,7 +2311,19 @@
     "name": "情景预测扇形图",
     "question": "预测区间随时间扩大还是收敛？",
     "dataNeeded": "quarters 为期间，baseline、optimistic、pessimistic 为同一模型口径的中、上、下路径。按情景或区间的真实含义标注。",
-    "filterModes": [],
+    "filterModes": [
+      "preset"
+    ],
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "period",
+      "categoryTarget": "quarters",
+      "measures": {
+        "baseline": "metric-1",
+        "optimistic": "metric-2",
+        "pessimistic": "metric-3"
+      }
+    },
     "operation": {
       "op": "put_component",
       "id": "chart-m02",
@@ -2266,7 +2392,17 @@
     "name": "阈值监控图",
     "question": "哪些对象超过已定义的警戒线？",
     "dataNeeded": "airports 为对象，overage 为监控值，thresholds.warning 与数值单位一致。",
-    "filterModes": [],
+    "filterModes": [
+      "preset"
+    ],
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "airports",
+      "measures": {
+        "overage": "metric-1"
+      }
+    },
     "operation": {
       "op": "put_component",
       "id": "chart-m03",
@@ -2374,7 +2510,18 @@
     "name": "四象限散点图",
     "question": "各对象在两个指标上落入哪个象限？",
     "dataNeeded": "routes 每行 [x, y, 对象名]；thresholds.x 和 thresholds.y 按有依据的分界设置。",
-    "filterModes": [],
+    "filterModes": [
+      "preset"
+    ],
+    "presetBinding": {
+      "datasetId": "observations",
+      "categoryField": "category",
+      "categoryTarget": "routes",
+      "measures": {
+        "x": "metric-1",
+        "y": "metric-2"
+      }
+    },
     "operation": {
       "op": "put_component",
       "id": "chart-r01",

@@ -2,7 +2,7 @@ import { describe, it, expect } from "bun:test";
 import { init } from "echarts";
 import definitions from "../fixtures/charts.json";
 import { locateChartPoint, pickChartPoint } from "./chart-annotation";
-import { chartOption, chartData } from "./chart";
+import { applyChartSelection, chartOption, chartData, palette } from "./chart";
 
 describe("图表组件", () => {
   // @wu-test type=behavior | scope=chartOption | protects=预设返回空配置导致图表空白
@@ -68,5 +68,90 @@ describe("图表组件", () => {
       chart.dispose();
       host.remove();
     }
+  });
+
+  // @wu-test type=behavior | scope=applyChartSelection | protects=散点、折线、饼图、漏斗、树图、热力图和关系图在联动选中时缺少高亮和置灰，或破坏散点提示格式化
+  it("applies highlight and dimming across scatter, bar, line, pie, funnel, treemap, heatmap and graph series", () => {
+    const r02Opt = chartOption(definitions.r02);
+    const r02Selected = applyChartSelection(r02Opt, "白金卡高端商旅");
+    const r02Data = r02Selected.series[0].data;
+    expect(r02Data[0].name).toBe("白金卡高端商旅");
+    expect(r02Data[0].itemStyle.borderColor).toBe(palette.primaryStrong);
+    expect(r02Data[0].z).toBe(10);
+    expect(r02Data[1].itemStyle.color).toBe(palette.rule);
+    expect(r02Data[1].itemStyle.opacity).toBeLessThan(0.5);
+    expect(r02Selected.series[0].label.formatter({ data: r02Data[0], value: r02Data[0].value })).toBe("白金卡高端商旅");
+    expect(r02Selected.tooltip.formatter({ data: r02Data[0], value: r02Data[0].value })).toContain("白金卡高端商旅");
+
+    const r01Opt = chartOption(definitions.r01);
+    const r01Selected = applyChartSelection(r01Opt, r01Opt.series[0].data[0][2]);
+    expect(r01Selected.series[0].data[0].itemStyle.borderColor).toBe(palette.primaryStrong);
+    expect(r01Selected.series[0].data[1].itemStyle.color).toBe(palette.rule);
+    expect(r01Selected.tooltip.formatter({ data: r01Selected.series[0].data[0], value: r01Selected.series[0].data[0].value }))
+      .toContain(r01Opt.series[0].data[0][2]);
+
+    const multiScatter = applyChartSelection({
+      xAxis: { type: "value" },
+      yAxis: { type: "value" },
+      series: [
+        { type: "scatter", name: "A", data: [{ value: [1, 2, 10, "华东"], record: { category: "华东" } }] },
+        { type: "scatter", name: "B", data: [{ value: [3, 4, 10, "华南"], record: { category: "华南" } }] },
+      ],
+    }, "华东");
+    expect(multiScatter.series[0].data[0].itemStyle.borderColor).toBe(palette.primaryStrong);
+    expect(multiScatter.series[1].data[0].itemStyle.color).toBe(palette.rule);
+
+    const c05Selected = applyChartSelection(chartOption(definitions.c05), definitions.c05.data.categories[0]);
+    expect(c05Selected.series[0].data[0].itemStyle.borderColor).toBe(palette.primaryStrong);
+    expect(c05Selected.series[0].data[1].itemStyle.color).toBe(palette.rule);
+    expect(c05Selected.series[1].data[0].itemStyle.borderColor).toBe(palette.primaryStrong);
+    expect(c05Selected.series[1].data[1].itemStyle.color).toBe(palette.rule);
+
+    const t06Selected = applyChartSelection(chartOption(definitions.t06), definitions.t06.data.month.categories[0]);
+    expect(t06Selected.series[0].data[1].itemStyle.color).toBe(palette.rule);
+    expect(t06Selected.series[1].lineStyle.opacity).toBeLessThan(0.6);
+    expect(t06Selected.series[1].data[0].symbolSize).toBe(10);
+    expect(t06Selected.series[1].data[1].itemStyle.color).toBe(palette.rule);
+
+    for (const code of ["k01", "k05", "f01", "k03"] as const) {
+      const opt = chartOption(definitions[code]);
+      const firstName = opt.series[0].data[0].name;
+      const styled = applyChartSelection(opt, firstName);
+      expect(styled.series[0].data[0].itemStyle.opacity, code).toBe(1);
+      expect(styled.series[0].data[1].itemStyle.color, code).toBe(palette.rule);
+    }
+
+    const heatmap = applyChartSelection({
+      xAxis: { type: "category", data: ["S1", "S2"] },
+      yAxis: { type: "category", data: ["华东", "华南"] },
+      series: [{
+        type: "heatmap",
+        data: [
+          { value: [0, 0, 0.8], record: { category: "华东" } },
+          { value: [0, 1, 0.2], record: { category: "华南" } },
+        ],
+      }],
+    }, "华东");
+    expect(heatmap.series[0].data[0].itemStyle.borderColor).toBe(palette.primaryStrong);
+    expect(heatmap.series[0].data[1].itemStyle.opacity).toBeLessThan(0.5);
+
+    const graph = applyChartSelection({
+      series: [{
+        type: "graph",
+        data: [{ name: "A" }, { name: "B" }, { name: "C" }],
+        links: [{ source: "A", target: "B" }, { source: "B", target: "C" }],
+      }],
+    }, "A");
+    expect(graph.series[0].data[0].itemStyle.borderColor).toBe(palette.primaryStrong);
+    expect(graph.series[0].data[1].itemStyle.opacity).toBeLessThan(0.5);
+    expect(graph.series[0].links[0].lineStyle).toBeUndefined();
+    expect(graph.series[0].links[1].lineStyle.opacity).toBeLessThan(0.5);
+
+    const waterfall = applyChartSelection({
+      xAxis: { type: "category", data: ["期初", "增长"] },
+      yAxis: { type: "value" },
+      series: [{ type: "bar", itemStyle: { color: "transparent" }, data: [0, 10] }],
+    }, "期初");
+    expect(waterfall.series[0].data[1].itemStyle).toBeUndefined();
   });
 });

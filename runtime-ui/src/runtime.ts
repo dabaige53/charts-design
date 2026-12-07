@@ -15,7 +15,62 @@ type View = {
   tables: Record<string, TableState>;
   grains: Record<string, string>;
   linkageSource?: string;
+  linkageValue?: string | number | boolean;
 };
+
+const isScalar = (value: unknown): value is string | number | boolean =>
+  typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+
+export function extractSelectedCategory(component: Config, point: Config): string | number | boolean | undefined {
+  if (!point || (point.componentType && point.componentType !== "series") || point.dataType === "edge")
+    return undefined;
+  const recordCategory = point.data?.record?.category;
+  if (isScalar(recordCategory) && recordCategory !== "") return recordCategory;
+  const code = component.config?.code;
+  if (code === "r02" && Array.isArray(point.value) && isScalar(point.value[3]) && point.value[3] !== "")
+    return point.value[3];
+  if (code === "r01" && Array.isArray(point.value) && isScalar(point.value[2]) && point.value[2] !== "")
+    return point.value[2];
+  if (isScalar(point.name) && point.name !== "") return point.name;
+  if (
+    Array.isArray(point.value) &&
+    point.value.length >= 3 &&
+    typeof point.value[point.value.length - 1] === "string" &&
+    point.value[point.value.length - 1] !== ""
+  ) {
+    return point.value[point.value.length - 1];
+  }
+  return undefined;
+}
+
+function timeGrainDateRange(raw: unknown): [string, string] | undefined {
+  if (typeof raw !== "string") return undefined;
+  const monthMatch = raw.match(/^(\d{4})-(\d{2})$/);
+  if (monthMatch) {
+    const year = Number(monthMatch[1]);
+    const month = Number(monthMatch[2]);
+    if (month >= 1 && month <= 12) {
+      const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+      return [
+        `${monthMatch[1]}-${monthMatch[2]}-01`,
+        `${monthMatch[1]}-${monthMatch[2]}-${String(lastDay).padStart(2, "0")}`,
+      ];
+    }
+  }
+  const quarterMatch = raw.match(/^(\d{4})\s*Q([1-4])$/);
+  if (quarterMatch) {
+    const year = Number(quarterMatch[1]);
+    const quarter = Number(quarterMatch[2]);
+    const startMonth = (quarter - 1) * 3 + 1;
+    const endMonth = startMonth + 2;
+    const lastDay = new Date(Date.UTC(year, endMonth, 0)).getUTCDate();
+    return [
+      `${quarterMatch[1]}-${String(startMonth).padStart(2, "0")}-01`,
+      `${quarterMatch[1]}-${String(endMonth).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`,
+    ];
+  }
+  return undefined;
+}
 
 export function linkageConsumers(document: Document, sourceId: string, field: string) {
   const { components, datasets } = document.manifest;
@@ -269,6 +324,7 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
           if (componentIds.length) {
             next.filters = [...next.filters, { ...link, componentIds }];
             next.linkageSource = previous.linkageSource;
+            next.linkageValue = previous.linkageValue;
           }
         }
       }
@@ -312,8 +368,10 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
       return { ...filter, values };
     });
     if (!changed) return;
+    const clearedLinkage = updates.has("runtime-linkage") && (updates.get("runtime-linkage")?.length ?? 0) === 0;
     invalidate({
       ...reader.current,
+      ...(clearedLinkage ? { linkageSource: undefined, linkageValue: undefined } : {}),
       filters,
       tables: Object.fromEntries(
         Object.entries(reader.current.tables).map(([key, state]) => [
@@ -352,17 +410,20 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
   const clear = () =>
     invalidate({
       ...reader.current,
+      linkageSource: undefined,
+      linkageValue: undefined,
       filters: reader.current.filters
         .filter((f) => f.id !== "runtime-linkage")
         .map((f) => ({ ...f, values: [] })),
       tables: {},
     });
-  const link = (filter: Filter, sourceId: string) => {
+  const link = (filter: Filter, sourceId: string, selectedValue?: string | number | boolean) => {
     const previous = reader.current.filters.find((item) => item.id === "runtime-linkage");
     const targets = [...new Set([...(previous?.componentIds ?? []), ...filter.componentIds])];
     invalidate({
       ...reader.current,
       linkageSource: filter.values.length ? sourceId : undefined,
+      linkageValue: filter.values.length ? (selectedValue ?? filter.values[0]) : undefined,
       filters: [
         ...reader.current.filters.filter((f) => f.id !== "runtime-linkage"),
         filter,
@@ -375,23 +436,39 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
     const c = doc.manifest.components[id],
       binding = c.binding;
     if (!binding?.categoryField || !binding.datasetId) return;
-    const raw =
-      c.config?.code === "r02" ? (point.value?.[3] ?? point.name) : point.name;
+    const raw = extractSelectedCategory(c, point);
     if (raw == null) return;
     const type = doc.manifest.datasets[binding.datasetId]?.fields[binding.categoryField]?.type;
-    const value = type === "number" ? Number(raw) : type === "boolean" ? String(raw) === "true" : raw;
-    if (type === "number" && !Number.isFinite(value)) return;
-    const old = reader.current.filters.find((f) => f.id === "runtime-linkage");
     const consumers = linkageConsumers(doc, id, binding.categoryField);
     if (!consumers.length) return;
+    const old = reader.current.filters.find((f) => f.id === "runtime-linkage");
+    const range = binding.timeGrain && type === "date" ? timeGrainDateRange(raw) : undefined;
+    if (range) {
+      const same = reader.current.linkageSource === id &&
+        (String(reader.current.linkageValue) === String(raw) ||
+          (old?.op === "range" && old.values[0] === range[0] && old.values[1] === range[1]));
+      link({
+        id: "runtime-linkage",
+        label: c.title,
+        field: binding.categoryField,
+        op: "range",
+        values: same ? [] : range,
+        componentIds: consumers,
+      }, id, String(raw));
+      return;
+    }
+    const value = type === "number" ? Number(raw) : type === "boolean" ? String(raw) === "true" : raw;
+    if (type === "number" && !Number.isFinite(value)) return;
+    const same = reader.current.linkageSource === id &&
+      (reader.current.linkageValue === value || (old?.op === "in" && old.values[0] === value));
     link({
       id: "runtime-linkage",
       label: c.title,
       field: binding.categoryField,
       op: "in",
-      values: reader.current.linkageSource === id && old?.values[0] === value ? [] : [value],
+      values: same ? [] : [value],
       componentIds: consumers,
-    }, id);
+    }, id, value);
   };
   const reload = async () => {
     const doc = current.current;

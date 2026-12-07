@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, mock } from "bun:test";
-import { useDashboardRuntime } from "./runtime";
+import { extractSelectedCategory, useDashboardRuntime } from "./runtime";
 import type { Config, Document } from "./types";
 
 afterEach(cleanup);
@@ -301,4 +301,39 @@ it.each(["REVISION_CONFLICT", "INVALID_OPERATION"])("preserves the normal editor
   expect(result.current.document).toBe(initial);
   expect(result.current.saveRecoveryEpoch).toBe(0);
   expect(result.current.error).toBe("Error: Explicit rejection");
+});
+
+// @wu-test type=integration | scope=useDashboardRuntime.selectPoint | protects=散点、热力、流程图和时间粒度图表点击联动提取错误或清除后残留高亮状态
+it("extracts linkage values across chart shapes, converts time-grain clicks to date ranges and clears linkage state", async () => {
+  expect(extractSelectedCategory({ config: { code: "r01" } }, { componentType: "series", value: [12, 34, "京沪线"], name: "" })).toBe("京沪线");
+  expect(extractSelectedCategory({ config: { code: "r02" } }, { componentType: "series", value: [1, 2, 3, "金卡"], name: "" })).toBe("金卡");
+  expect(extractSelectedCategory({ config: { code: "r03" } }, { componentType: "series", value: [0, 1, 0.5], data: { record: { category: "华东" } } })).toBe("华东");
+  expect(extractSelectedCategory({ config: { code: "f02" } }, { componentType: "series", dataType: "edge", name: "A > B" })).toBeUndefined();
+
+  const call = mock(async (_name: string, args: Config = {}) => patch(args.componentIds));
+  const initial = document();
+  initial.manifest.datasets.sales = { fields: { region: { type: "string" }, date: { type: "date" } } };
+  initial.manifest.components.source = {
+    kind: "legacy", family: "chart", title: "月度趋势",
+    config: { code: "t06" },
+    binding: { datasetId: "sales", categoryField: "date", timeGrain: true },
+  };
+  const { result } = renderHook(() => useDashboardRuntime(initial, call));
+  act(() => { result.current.activate("source"); result.current.activate("total"); result.current.activate("details"); });
+  await waitFor(() => expect(result.current.loading).toEqual([]));
+  call.mockClear();
+
+  act(() => result.current.selectPoint("source", { componentType: "series", name: "2026-02" }));
+  await waitFor(() => expect(result.current.loading).toEqual([]));
+  expect(result.current.view.linkageSource).toBe("source");
+  expect(result.current.view.linkageValue).toBe("2026-02");
+  expect(result.current.view.filters.at(-1)).toMatchObject({
+    id: "runtime-linkage", op: "range", field: "date", values: ["2026-02-01", "2026-02-28"],
+  });
+
+  // Clearing the linkage chip clears linkageSource and linkageValue
+  act(() => result.current.setFilter("runtime-linkage", []));
+  await waitFor(() => expect(result.current.loading).toEqual([]));
+  expect(result.current.view.linkageSource).toBeUndefined();
+  expect(result.current.view.linkageValue).toBeUndefined();
 });

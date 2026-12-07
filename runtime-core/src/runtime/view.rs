@@ -724,7 +724,25 @@ impl LocalView {
                         Ok(Value::Null)
                     }
                 };
-                if code == "r02" {
+                if code == "r01" {
+                    let mut points = Vec::new();
+                    for row in &grouped {
+                        let mut values = ["x", "y"]
+                            .iter()
+                            .map(|target| {
+                                displayed(row, target, mids[*target].as_str().unwrap_or(""))
+                            })
+                            .collect::<Result<Vec<_>>>()?;
+                        if !row[category].is_null()
+                            && row[category] != ""
+                            && values.iter().all(|v| !v.is_null())
+                        {
+                            values.push(row[category].clone());
+                            points.push(Value::Array(values));
+                        }
+                    }
+                    data["routes"] = json!(points);
+                } else if code == "r02" {
                     let mut points = Vec::new();
                     for row in &grouped {
                         let mut values = ["x", "y", "size"]
@@ -743,6 +761,65 @@ impl LocalView {
                         }
                     }
                     data["clusters"] = json!(points);
+                } else if matches!(code.as_str(), "k01" | "k03" | "k05" | "f01") {
+                    let target = b["categoryTarget"].as_str().unwrap_or("");
+                    let mid = mids["value"].as_str().unwrap_or("");
+                    let mut items = Vec::new();
+                    for row in &grouped {
+                        let value = displayed(row, "value", mid)?;
+                        if !row[category].is_null() && row[category] != "" && !value.is_null() {
+                            items.push(json!({
+                                "name": string_or_json(&row[category]),
+                                "value": value,
+                            }));
+                        }
+                    }
+                    data[target] = json!(items);
+                } else if code == "k04" {
+                    if b.get("orderBy").is_none() {
+                        let mid = mids["counts"].as_str().unwrap_or("");
+                        grouped.sort_by(|a, z| {
+                            a[mid]
+                                .is_null()
+                                .cmp(&z[mid].is_null())
+                                .then_with(|| {
+                                    (-a[mid].as_f64().unwrap_or(0.0))
+                                        .total_cmp(&(-z[mid].as_f64().unwrap_or(0.0)))
+                                })
+                                .then_with(|| {
+                                    string_or_json(&a[category]).cmp(&string_or_json(&z[category]))
+                                })
+                        });
+                    }
+                    let mid = mids["counts"].as_str().unwrap_or("");
+                    let valid: Vec<&Value> =
+                        grouped.iter().filter(|r| !r[category].is_null()).collect();
+                    let causes: Vec<Value> = valid.iter().map(|r| r[category].clone()).collect();
+                    let counts: Vec<Value> = valid
+                        .iter()
+                        .map(|r| displayed(r, "counts", mid))
+                        .collect::<Result<Vec<_>>>()?;
+                    let total: f64 = counts
+                        .iter()
+                        .filter_map(Value::as_f64)
+                        .filter(|v| *v > 0.0)
+                        .sum();
+                    let mut running = 0.0;
+                    let mut cum_percent = Vec::with_capacity(counts.len());
+                    for value in &counts {
+                        if let Some(n) = value.as_f64().filter(|v| *v > 0.0) {
+                            running += n;
+                        }
+                        let pct = if total > 0.0 {
+                            rounded((running / total) * 100.0, 1)?
+                        } else {
+                            json!(0.0)
+                        };
+                        cum_percent.push(pct);
+                    }
+                    data["causes"] = json!(causes);
+                    data["counts"] = json!(counts);
+                    data["cumPercent"] = json!(cum_percent);
                 } else {
                     let target = b["categoryTarget"].as_str().unwrap_or("");
                     data[target] = json!(grouped

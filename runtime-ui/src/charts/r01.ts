@@ -17,8 +17,10 @@ const definition: ChartDefinition = {
       ...tokens.commonOption,
       tooltip: {
         ...presetTooltipStyle(tokens.palette.rule),
-        formatter: (params: any) =>
-          `<div class="font-bold text-primary-strong mb-1">${params.data[2]}</div><div class="space-y-0.5"><div class="flex justify-between gap-4"><span class="text-ink-muted">${tooltipLabels[0]}:</span><span class="font-mono font-bold text-positive">${params.data[0]}${units[0] ? ` ${units[0]}` : ""}</span></div><div class="flex justify-between gap-4"><span class="text-ink-muted">${tooltipLabels[1]}:</span><span class="font-mono font-bold text-primary">${params.data[1]}${units[1] ? ` ${units[1]}` : ""}</span></div></div>`,
+        formatter: (params: any) => {
+          const row = Array.isArray(params.data) ? params.data : params.value;
+          return `<div class="font-bold text-primary-strong mb-1">${row[2]}</div><div class="space-y-0.5"><div class="flex justify-between gap-4"><span class="text-ink-muted">${tooltipLabels[0]}:</span><span class="font-mono font-bold text-positive">${row[0]}${units[0] ? ` ${units[0]}` : ""}</span></div><div class="flex justify-between gap-4"><span class="text-ink-muted">${tooltipLabels[1]}:</span><span class="font-mono font-bold text-primary">${row[1]}${units[1] ? ` ${units[1]}` : ""}</span></div></div>`;
+        },
       },
       xAxis: {
         type: "value",
@@ -51,7 +53,8 @@ const definition: ChartDefinition = {
           label: {
             show: true,
             position: "top",
-            formatter: (params: any) => params.data[2],
+            formatter: (params: any) =>
+              (Array.isArray(params.data) ? params.data : params.value)[2],
             color: tokens.palette.ink,
             fontSize: 10,
             fontWeight: 600,

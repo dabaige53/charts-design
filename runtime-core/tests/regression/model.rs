@@ -777,3 +777,121 @@ fn discovery_rejects_ambiguous_selections_and_retains_original_catalog() {
     let c = json!({"kind":"legacy","family":"chart","title":"Unsafe binding","config":{"renderer":"echarts","code":"custom","echarts":{"series":[]}},"binding":{"datasetId":"data","measures":{"value":"total"}}});
     assert!(validation::validate_original(&c).is_err());
 }
+
+// @wu-test type=integration | scope=extended chart preset bindings | protects=四象限散点、环形/饼/树图/漏斗、帕累托与棒棒糖等新增联动图型的 Rust 校验或筛选重算不一致
+#[test]
+fn extended_preset_bindings_validate_and_recompute_under_filters() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::new(root.path(), None).unwrap();
+    let mut doc = base();
+    let cases = [
+        (
+            "quad",
+            "r01",
+            json!({"datasetId":"data","categoryField":"region","categoryTarget":"routes","measures":{"x":"total","y":"baseline"}}),
+        ),
+        (
+            "donut",
+            "k01",
+            json!({"datasetId":"data","categoryField":"region","categoryTarget":"demographics","measures":{"value":"total"}}),
+        ),
+        (
+            "treemap",
+            "k03",
+            json!({"datasetId":"data","categoryField":"region","categoryTarget":"assets","measures":{"value":"total"}}),
+        ),
+        (
+            "pareto",
+            "k04",
+            json!({"datasetId":"data","categoryField":"region","categoryTarget":"causes","measures":{"counts":"total"}}),
+        ),
+        (
+            "pie",
+            "k05",
+            json!({"datasetId":"data","categoryField":"region","categoryTarget":"shares","measures":{"value":"total"}}),
+        ),
+        (
+            "funnel",
+            "f01",
+            json!({"datasetId":"data","categoryField":"region","categoryTarget":"stages","measures":{"value":"total"}}),
+        ),
+        (
+            "lollipop",
+            "c05",
+            json!({"datasetId":"data","categoryField":"region","categoryTarget":"categories","measures":{"scores":"total"}}),
+        ),
+        (
+            "bullet",
+            "m01",
+            json!({"datasetId":"data","categoryField":"region","categoryTarget":"metrics","measures":{"actual":"total"}}),
+        ),
+    ];
+    for (id, code, binding) in cases {
+        let mut config = original(code);
+        if code == "m01" {
+            config["data"]["target"] = json!(100);
+        }
+        doc = add(
+            &doc,
+            id,
+            json!({
+                "kind": "legacy",
+                "family": "chart",
+                "title": id,
+                "datasetId": "data",
+                "config": config,
+                "binding": binding,
+            }),
+        );
+    }
+    model::validate(&doc).unwrap();
+    let compact = store.compact(&doc).unwrap();
+    let view = LocalView::new(store.data.clone())
+        .prepare(&compact, None, None, None)
+        .unwrap();
+    let components = &view["computed"]["components"];
+    assert_eq!(
+        components["quad"]["data"]["routes"],
+        json!([[30.0, 25.0, "East"], [20.0, 0.0, "West"]])
+    );
+    assert_eq!(
+        components["donut"]["data"]["demographics"],
+        json!([{"name":"East","value":30.0},{"name":"West","value":20.0}])
+    );
+    assert_eq!(
+        components["treemap"]["data"]["assets"],
+        json!([{"name":"East","value":30.0},{"name":"West","value":20.0}])
+    );
+    assert_eq!(
+        components["pie"]["data"]["shares"],
+        json!([{"name":"East","value":30.0},{"name":"West","value":20.0}])
+    );
+    assert_eq!(
+        components["funnel"]["data"]["stages"],
+        json!([{"name":"East","value":30.0},{"name":"West","value":20.0}])
+    );
+    assert_eq!(
+        components["pareto"]["data"],
+        json!({"causes":["East","West"],"counts":[30.0,20.0],"cumPercent":[60.0,100.0]})
+    );
+    assert_eq!(
+        components["lollipop"]["data"],
+        json!({"categories":["East","West"],"scores":[30.0,20.0]})
+    );
+    assert_eq!(
+        components["bullet"]["data"],
+        json!({"metrics":["East","West"],"actual":[30.0,20.0],"target":100})
+    );
+    let filtered = json!([{"id":"region","field":"region","op":"in","values":["West"],"componentIds":["quad","pareto"]}]);
+    let narrowed = LocalView::new(store.data.clone())
+        .prepare(&compact, Some(&filtered), None, None)
+        .unwrap();
+    assert_eq!(
+        narrowed["computed"]["components"]["quad"]["data"]["routes"],
+        json!([[20.0, 0.0, "West"]])
+    );
+    assert_eq!(
+        narrowed["computed"]["components"]["pareto"]["data"],
+        json!({"causes":["West"],"counts":[20.0],"cumPercent":[100.0]})
+    );
+}

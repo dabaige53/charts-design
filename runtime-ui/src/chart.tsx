@@ -137,6 +137,578 @@ export function chartData(
   if (!definition?.tableDataExtractor) throw Error("当前图表没有数据表定义");
   return definition.tableDataExtractor(config.data, grain, config);
 }
+const toArray = (value: any): Config[] =>
+  value == null ? [] : Array.isArray(value) ? value : [value];
+const axisCategoryLabel = (entry: any) =>
+  entry !== null && typeof entry === "object" ? entry.value : entry;
+const asDatumObject = (datum: any): Config =>
+  datum !== null && typeof datum === "object" && !Array.isArray(datum)
+    ? datum
+    : { value: datum };
+const tupleCategoryLabel = (value: any): string | undefined =>
+  Array.isArray(value) &&
+  value.length >= 3 &&
+  typeof value[value.length - 1] === "string" &&
+  value[value.length - 1] !== ""
+    ? value[value.length - 1]
+    : undefined;
+const isTransparentItem = (series: Config, item: Config) =>
+  series.itemStyle?.color === "transparent" ||
+  item.itemStyle?.color === "transparent";
+
+function styleTreeSelection(
+  nodes: any[],
+  series: Config,
+  target: string,
+  ancestorMatched = false,
+): { nodes: Config[]; matched: boolean } {
+  let anyMatched = false;
+  const styled = nodes.map((raw) => {
+    const node = asDatumObject(raw);
+    const name = node.record?.category ?? node.name;
+    const selfMatched = name != null && String(name) === target;
+    const directMatch = ancestorMatched || selfMatched;
+    let childMatch = false;
+    let children = node.children;
+    if (Array.isArray(node.children)) {
+      const sub = styleTreeSelection(node.children, series, target, directMatch);
+      children = sub.nodes;
+      childMatch = sub.matched;
+    }
+    const matched = directMatch || childMatch;
+    if (matched) anyMatched = true;
+    return {
+      ...node,
+      ...(children !== undefined ? { children } : {}),
+      ...(directMatch
+        ? {
+            itemStyle: {
+              ...series.itemStyle,
+              ...node.itemStyle,
+              opacity: 1,
+              borderColor: palette.primaryStrong,
+              borderWidth: 2,
+            },
+            label: { ...series.label, ...node.label, opacity: 1, fontWeight: 700 },
+          }
+        : !matched
+          ? {
+              itemStyle: {
+                ...series.itemStyle,
+                ...node.itemStyle,
+                color: palette.rule,
+                opacity: 0.42,
+              },
+              emphasis: {
+                ...node.emphasis,
+                itemStyle: {
+                  ...node.emphasis?.itemStyle,
+                  color: palette.rule,
+                  opacity: 0.7,
+                },
+              },
+              label: {
+                ...series.label,
+                ...node.label,
+                color: palette.inkMuted,
+                opacity: 0.65,
+              },
+            }
+          : {}),
+    };
+  });
+  return { nodes: styled, matched: anyMatched };
+}
+
+export function applyChartSelection(
+  option: Config,
+  selectedName?: string | number | boolean,
+): Config {
+  const hasSelection = selectedName != null && selectedName !== "";
+  const target = hasSelection ? String(selectedName) : undefined;
+  const xAxes = toArray(option.xAxis);
+  const yAxes = toArray(option.yAxis);
+  return {
+    ...option,
+    series: toArray(option.series).map((series) => {
+      const xAxis = xAxes[series.xAxisIndex ?? 0];
+      const yAxis = yAxes[series.yAxisIndex ?? 0];
+      const xCategories = xAxis?.type === "category" ? xAxis.data : undefined;
+      const yCategories = yAxis?.type === "category" ? yAxis.data : undefined;
+      const categories = xCategories ?? yCategories;
+      const data = Array.isArray(series.data) ? series.data : undefined;
+
+      if (series.type === "bar" && data && categories) {
+        return {
+          ...series,
+          data: data.map((datum: any, at: number) => {
+            const item = asDatumObject(datum);
+            const name =
+              item.record?.category ??
+              item.name ??
+              axisCategoryLabel(categories[at]);
+            if (isTransparentItem(series, item)) {
+              return { ...item, name: String(name ?? at) };
+            }
+            const matched =
+              hasSelection && name != null && String(name) === target;
+            const muted = hasSelection && !matched;
+            const hasLabel = !!(series.label?.show || item.label?.show);
+            return {
+              ...item,
+              name: String(name ?? at),
+              ...(muted
+                ? {
+                    itemStyle: {
+                      ...series.itemStyle,
+                      ...item.itemStyle,
+                      color: palette.rule,
+                      opacity: 0.45,
+                    },
+                    emphasis: {
+                      ...item.emphasis,
+                      itemStyle: {
+                        ...item.emphasis?.itemStyle,
+                        color: palette.rule,
+                        opacity: 0.7,
+                      },
+                    },
+                    ...(hasLabel
+                      ? { label: { ...series.label, ...item.label, opacity: 0.5 } }
+                      : {}),
+                  }
+                : matched
+                  ? {
+                      itemStyle: {
+                        ...series.itemStyle,
+                        ...item.itemStyle,
+                        opacity: 1,
+                        borderColor: palette.primaryStrong,
+                        borderWidth: 1.5,
+                      },
+                      ...(hasLabel
+                        ? {
+                            label: {
+                              ...series.label,
+                              ...item.label,
+                              opacity: 1,
+                              fontWeight: 700,
+                            },
+                          }
+                        : {}),
+                    }
+                  : {}),
+            };
+          }),
+        };
+      }
+
+      if (!hasSelection) return series;
+
+      if (
+        (series.type === "scatter" || series.type === "effectScatter") &&
+        data
+      ) {
+        return {
+          ...series,
+          data: data.map((datum: any, at: number) => {
+            const item = asDatumObject(datum);
+            const explicitName =
+              item.name !== undefined && item.name !== "" ? item.name : undefined;
+            const name =
+              item.record?.category ??
+              explicitName ??
+              tupleCategoryLabel(item.value) ??
+              axisCategoryLabel(categories?.[at]);
+            const matched = name != null && String(name) === target;
+            return {
+              ...item,
+              ...(name != null ? { name: String(name) } : {}),
+              ...(matched
+                ? {
+                    z: 10,
+                    itemStyle: {
+                      ...series.itemStyle,
+                      ...item.itemStyle,
+                      opacity: 1,
+                      borderColor: palette.primaryStrong,
+                      borderWidth: 2.5,
+                    },
+                    label: {
+                      ...series.label,
+                      ...item.label,
+                      color: palette.primaryStrong,
+                      opacity: 1,
+                      fontWeight: 700,
+                    },
+                  }
+                : {
+                    itemStyle: {
+                      ...series.itemStyle,
+                      ...item.itemStyle,
+                      color: palette.rule,
+                      borderColor: palette.canvas,
+                      opacity: 0.35,
+                    },
+                    emphasis: {
+                      ...item.emphasis,
+                      itemStyle: {
+                        ...item.emphasis?.itemStyle,
+                        color: palette.rule,
+                        opacity: 0.65,
+                      },
+                    },
+                    label: {
+                      ...series.label,
+                      ...item.label,
+                      color: palette.inkMuted,
+                      opacity: 0.45,
+                    },
+                  }),
+            };
+          }),
+        };
+      }
+
+      if (series.type === "line" && data) {
+        return {
+          ...series,
+          showSymbol: true,
+          lineStyle: { ...series.lineStyle, opacity: 0.45 },
+          ...(series.areaStyle
+            ? {
+                areaStyle: {
+                  ...series.areaStyle,
+                  opacity: Math.min(series.areaStyle.opacity ?? 0.25, 0.12),
+                },
+              }
+            : {}),
+          data: data.map((datum: any, at: number) => {
+            const item = asDatumObject(datum);
+            const explicitName =
+              item.name !== undefined && item.name !== "" ? item.name : undefined;
+            const name =
+              item.record?.category ??
+              explicitName ??
+              axisCategoryLabel(categories?.[at]);
+            const matched = name != null && String(name) === target;
+            return {
+              ...item,
+              ...(name != null ? { name: String(name) } : {}),
+              ...(matched
+                ? {
+                    symbol: "circle",
+                    symbolSize: 10,
+                    itemStyle: {
+                      ...series.itemStyle,
+                      ...item.itemStyle,
+                      borderColor: palette.canvas,
+                      borderWidth: 2,
+                      opacity: 1,
+                    },
+                    label: {
+                      ...series.label,
+                      ...item.label,
+                      opacity: 1,
+                      fontWeight: 700,
+                    },
+                  }
+                : {
+                    symbolSize: 4,
+                    itemStyle: {
+                      ...series.itemStyle,
+                      ...item.itemStyle,
+                      color: palette.rule,
+                      borderColor: palette.canvas,
+                      opacity: 0.4,
+                    },
+                    label: {
+                      ...series.label,
+                      ...item.label,
+                      opacity: 0.4,
+                    },
+                  }),
+            };
+          }),
+        };
+      }
+
+      if (series.type === "pie" && data) {
+        return {
+          ...series,
+          data: data.map((datum: any) => {
+            const item = asDatumObject(datum);
+            const name = item.record?.category ?? item.name;
+            const matched = name != null && String(name) === target;
+            return {
+              ...item,
+              ...(matched
+                ? {
+                    itemStyle: {
+                      ...series.itemStyle,
+                      ...item.itemStyle,
+                      opacity: 1,
+                      borderColor: palette.canvas,
+                      borderWidth: 2,
+                    },
+                    label: {
+                      ...series.label,
+                      ...item.label,
+                      opacity: 1,
+                      fontWeight: 700,
+                    },
+                  }
+                : {
+                    itemStyle: {
+                      ...series.itemStyle,
+                      ...item.itemStyle,
+                      color: palette.rule,
+                      opacity: 0.4,
+                    },
+                    emphasis: {
+                      ...item.emphasis,
+                      itemStyle: {
+                        ...item.emphasis?.itemStyle,
+                        color: palette.rule,
+                        opacity: 0.65,
+                      },
+                    },
+                    label: { ...series.label, ...item.label, opacity: 0.45 },
+                    labelLine: {
+                      ...series.labelLine,
+                      ...item.labelLine,
+                      lineStyle: {
+                        ...series.labelLine?.lineStyle,
+                        ...item.labelLine?.lineStyle,
+                        opacity: 0.35,
+                      },
+                    },
+                  }),
+            };
+          }),
+        };
+      }
+
+      if (series.type === "funnel" && data) {
+        return {
+          ...series,
+          data: data.map((datum: any) => {
+            const item = asDatumObject(datum);
+            const name = item.record?.category ?? item.name;
+            const matched = name != null && String(name) === target;
+            return {
+              ...item,
+              ...(matched
+                ? {
+                    itemStyle: {
+                      ...series.itemStyle,
+                      ...item.itemStyle,
+                      opacity: 1,
+                      borderColor: palette.primaryStrong,
+                      borderWidth: 2,
+                    },
+                    label: {
+                      ...series.label,
+                      ...item.label,
+                      opacity: 1,
+                      fontWeight: 700,
+                    },
+                  }
+                : {
+                    itemStyle: {
+                      ...series.itemStyle,
+                      ...item.itemStyle,
+                      color: palette.rule,
+                      opacity: 0.42,
+                    },
+                    emphasis: {
+                      ...item.emphasis,
+                      itemStyle: {
+                        ...item.emphasis?.itemStyle,
+                        color: palette.rule,
+                        opacity: 0.68,
+                      },
+                    },
+                    label: {
+                      ...series.label,
+                      ...item.label,
+                      color: palette.inkMuted,
+                      opacity: 0.7,
+                    },
+                  }),
+            };
+          }),
+        };
+      }
+
+      if ((series.type === "treemap" || series.type === "sunburst") && data) {
+        return {
+          ...series,
+          data: styleTreeSelection(data, series, target!).nodes,
+        };
+      }
+
+      if (series.type === "heatmap" && data) {
+        return {
+          ...series,
+          data: data.map((datum: any) => {
+            const item = asDatumObject(datum);
+            const explicitName =
+              item.name !== undefined && item.name !== "" ? item.name : undefined;
+            const name =
+              item.record?.category ??
+              explicitName ??
+              (Array.isArray(item.value)
+                ? axisCategoryLabel(yCategories?.[item.value[1]]) ??
+                  axisCategoryLabel(xCategories?.[item.value[0]])
+                : undefined);
+            const matched = name != null && String(name) === target;
+            return {
+              ...item,
+              ...(name != null ? { name: String(name) } : {}),
+              ...(matched
+                ? {
+                    itemStyle: {
+                      ...series.itemStyle,
+                      ...item.itemStyle,
+                      opacity: 1,
+                      borderColor: palette.primaryStrong,
+                      borderWidth: 2,
+                    },
+                    label: {
+                      ...series.label,
+                      ...item.label,
+                      opacity: 1,
+                      fontWeight: 700,
+                    },
+                  }
+                : {
+                    itemStyle: {
+                      ...series.itemStyle,
+                      ...item.itemStyle,
+                      opacity: 0.25,
+                    },
+                    label: {
+                      ...series.label,
+                      ...item.label,
+                      opacity: 0.4,
+                    },
+                  }),
+            };
+          }),
+        };
+      }
+
+      if ((series.type === "graph" || series.type === "sankey") && data) {
+        return {
+          ...series,
+          data: data.map((datum: any) => {
+            const item = asDatumObject(datum);
+            const name = item.record?.category ?? item.name;
+            const matched = name != null && String(name) === target;
+            return {
+              ...item,
+              ...(matched
+                ? {
+                    itemStyle: {
+                      ...series.itemStyle,
+                      ...item.itemStyle,
+                      opacity: 1,
+                      borderColor: palette.primaryStrong,
+                      borderWidth: 2.5,
+                    },
+                    label: {
+                      ...series.label,
+                      ...item.label,
+                      color: palette.primaryStrong,
+                      opacity: 1,
+                      fontWeight: 700,
+                    },
+                  }
+                : {
+                    itemStyle: {
+                      ...series.itemStyle,
+                      ...item.itemStyle,
+                      color:
+                        series.type === "graph"
+                          ? palette.surfaceGround
+                          : palette.rule,
+                      borderColor: palette.rule,
+                      opacity: 0.45,
+                    },
+                    label: {
+                      ...series.label,
+                      ...item.label,
+                      color: palette.inkMuted,
+                      opacity: 0.55,
+                    },
+                  }),
+            };
+          }),
+          ...(Array.isArray(series.links)
+            ? {
+                links: series.links.map((link: any) => {
+                  const connected =
+                    String(link.source) === target ||
+                    String(link.target) === target;
+                  return connected
+                    ? link
+                    : {
+                        ...link,
+                        lineStyle: {
+                          ...series.lineStyle,
+                          ...link.lineStyle,
+                          opacity: 0.25,
+                        },
+                      };
+                }),
+              }
+            : {}),
+        };
+      }
+
+      if (series.type === "boxplot" && data && categories) {
+        return {
+          ...series,
+          data: data.map((datum: any, at: number) => {
+            const item = asDatumObject(datum);
+            const name =
+              item.record?.category ??
+              item.name ??
+              axisCategoryLabel(categories[at]);
+            const matched = name != null && String(name) === target;
+            return {
+              ...item,
+              name: String(name ?? at),
+              ...(matched
+                ? {
+                    itemStyle: {
+                      ...series.itemStyle,
+                      ...item.itemStyle,
+                      opacity: 1,
+                      borderColor: palette.primaryStrong,
+                      borderWidth: 2,
+                    },
+                  }
+                : {
+                    itemStyle: {
+                      ...series.itemStyle,
+                      ...item.itemStyle,
+                      color: palette.surfaceGround,
+                      borderColor: palette.rule,
+                      opacity: 0.4,
+                    },
+                  }),
+            };
+          }),
+        };
+      }
+
+      return series;
+    }),
+  };
+}
+
 export function EChartSurface({
   option,
   label,
@@ -152,7 +724,7 @@ export function EChartSurface({
   className?: string;
   onReady?: (chart: echarts.ECharts | undefined) => void;
   onSelect?: (point: Config) => void;
-  selectedName?: string;
+  selectedName?: string | number | boolean;
   adaptive?: boolean;
   compact?: boolean;
 }) {
@@ -176,7 +748,7 @@ export function EChartSurface({
     chart.on("finished", () => host.dispatchEvent(new Event(chartAnnotationRendered, { bubbles: true })));
     let frame = 0, width = 0, height = 0;
     let renderedOption: Config | undefined;
-    let renderedSelection: string | undefined;
+    let renderedSelection: string | number | boolean | undefined;
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let renderedReducedMotion = motion.matches;
     const draw = () => {
@@ -191,48 +763,28 @@ export function EChartSurface({
       try {
         if (resized) chart.resize({ width: nextWidth, height: nextHeight, silent: true });
         const raw = applyEChartsOptions(currentOption.current, {});
-        const next = adaptive ? adaptOption(raw, nextWidth, nextHeight, compact) : raw;
-        const list = (value: any): Config[] => value == null ? [] : Array.isArray(value) ? value : [value];
+        const adapted = adaptive ? adaptOption(raw, nextWidth, nextHeight, compact) : raw;
         if (adaptive) {
-          next.animation = !motion.matches;
-          next.animationDuration = 0;
-          next.animationDurationUpdate = resized || motion.matches ? 0 : 260;
-          next.animationEasingUpdate = "cubicOut";
-        } else if (motion.matches) next.animation = false;
-        next.series = list(next.series).map((series, index) => {
-          const axes = series.type === "bar"
-            ? [...list(next.xAxis).slice(series.xAxisIndex ?? 0, (series.xAxisIndex ?? 0) + 1),
-               ...list(next.yAxis).slice(series.yAxisIndex ?? 0, (series.yAxisIndex ?? 0) + 1)]
-            : [];
-          const categories = axes.find((axis) => axis.type === "category")?.data;
-          return {
-            ...series,
-            id: series.id ?? `runtime:${index}:${series.type}:${series.name ?? ""}`,
-            ...(adaptive ? {
-              animation: !motion.matches,
-              animationDuration: 0,
-              animationDurationUpdate: next.animationDurationUpdate,
-              animationEasingUpdate: "cubicOut",
-            } : motion.matches ? { animation: false } : {}),
-            ...(Array.isArray(series.data) && categories ? {
-              data: series.data.map((datum: any, at: number) => {
-                const item = datum !== null && typeof datum === "object" && !Array.isArray(datum)
-                  ? datum : { value: datum };
-                const category = categories[at];
-                const name = item.name ?? (category && typeof category === "object" ? category.value : category);
-                const muted = selection.current != null && String(name) !== String(selection.current);
-                return {
-                  ...item,
-                  name: String(name ?? at),
-                  ...(muted ? {
-                    itemStyle: { ...series.itemStyle, ...item.itemStyle, color: palette.rule, opacity: 0.55 },
-                    emphasis: { ...item.emphasis, itemStyle: { ...item.emphasis?.itemStyle, color: palette.rule, opacity: 0.75 } },
-                  } : {}),
-                };
-              }),
-            } : {}),
-          };
-        });
+          adapted.animation = !motion.matches;
+          adapted.animationDuration = 0;
+          adapted.animationDurationUpdate = resized || motion.matches ? 0 : 260;
+          adapted.animationEasingUpdate = "cubicOut";
+        } else if (motion.matches) adapted.animation = false;
+        const next = applyChartSelection(adapted, selection.current);
+        next.series = toArray(next.series).map((series, index) => ({
+          ...series,
+          id: series.id ?? `runtime:${index}:${series.type}:${series.name ?? ""}`,
+          ...(adaptive
+            ? {
+                animation: !motion.matches,
+                animationDuration: 0,
+                animationDurationUpdate: next.animationDurationUpdate,
+                animationEasingUpdate: "cubicOut",
+              }
+            : motion.matches
+              ? { animation: false }
+              : {}),
+        }));
         chart.setOption(next, {
           notMerge: false,
           replaceMerge: ["series", "xAxis", "yAxis", "grid", "dataset", "legend", "dataZoom", "visualMap", "graphic"],

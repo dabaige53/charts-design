@@ -59,7 +59,7 @@ export function PreviewPage({
         tableState={tableState} onTableChange={bound ? next => runtime.setTable(id, next) : undefined}
         onSelect={linked ? point => runtime.selectPoint(id, point) : undefined}
         selectedName={runtime.view.linkageSource === id
-          ? filters.find(filter => filter.id === "runtime-linkage")?.values[0] : undefined}
+          ? (runtime.view.linkageValue ?? filters.find(filter => filter.id === "runtime-linkage")?.values[0]) : undefined}
         onReadData={bound ? state => read("component_data", {
           dashboardId: doc.id, componentId: id, expectedRevision: doc.revision,
           ...(doc.dataVersion ? { dataVersion: doc.dataVersion } : {}),

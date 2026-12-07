@@ -24,7 +24,7 @@ import {
   IconAction,
   PageFullscreenAction,
 } from "./controls";
-import { useDashboardRuntime, layoutOperations } from "./runtime";
+import { linkageConsumers, useDashboardRuntime, layoutOperations } from "./runtime";
 import { FilterBar } from "./dashboard-filters";
 import { VisibleComponent } from "./visible-component";
 import { browserDownload, deliverExport, type Download } from "./host";
@@ -289,9 +289,14 @@ export function DashboardApp({
           if (await runtime.save([{ op: "set_original_chart", id, code }]))
             toast.success("图表类型已保存");
         }}
-        onSelect={(point) => runtime.selectPoint(id, point)}
+        onSelect={
+          doc.manifest.components[id].binding?.categoryField &&
+          linkageConsumers(doc, id, doc.manifest.components[id].binding.categoryField).length
+            ? (point) => runtime.selectPoint(id, point)
+            : undefined
+        }
         selectedName={runtime.view.linkageSource === id
-          ? runtime.view.filters.find((filter) => filter.id === "runtime-linkage")?.values[0]
+          ? (runtime.view.linkageValue ?? runtime.view.filters.find((filter) => filter.id === "runtime-linkage")?.values[0])
           : undefined}
         download={download}
         loading={runtime.loading.includes(id)}

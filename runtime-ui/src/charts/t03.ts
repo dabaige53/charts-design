@@ -53,8 +53,8 @@ const definition: ChartDefinition = {
     const table = {
       headers: ["定级航段阶梯", "会员等级", "单航段积分兑换率"],
       rows: d.segments.map((s: any, i: any) => [
-        s.split(" ")[0],
-        s.split(" ")[1].replace(/[()]/g, ""),
+        String(s).split(" ")[0],
+        (String(s).split(" ")[1] || "").replace(/[()]/g, ""),
         `¥${d.rates[i]} / 段`,
       ]),
     };

@@ -10,8 +10,9 @@
 ### 操作约定
 
 - **数据与指标**：少量行用 `put_dataset`，已有版本用 `put_dataset_ref`。声明来源、行粒度、字段类型、聚合、单位和精度。比例先合计分子、分母。
-- **选型**：新增图表或 KPI 时，按业务问题调用 `chart_recommend`；需联动时传 `requiresFilterBinding: true`。对候选调用 `chart_declarations`，核对字段、基期及可绑定项，再提交选定的 code。迁移已有图形时直接查原型对应声明，保留原图语义。
-- **制作**：图、卡、表通过 `put_component`，筛选通过 `set_filters`，各屏布局通过 `set_layout`。修改组件时读全原声明再整体替换，保留稳定 ID、绑定、交互和详情。
+- **选型**：新增图表或 KPI 时，按业务问题调用 `chart_recommend`；需筛选重算或点击联动时传 `requiresFilterBinding: true`。对候选调用 `chart_declarations`，核对字段、基期及可绑定项，再提交选定的 code。迁移已有图形时直接查原型对应声明，保留原图语义。
+- **制作**：图、卡、表通过 `put_component`，筛选通过 `set_filters`，各屏布局通过 `set_layout`。修改组件时读全原声明再整体替换，保留稳定 ID、绑定、交互和详情。组件跨数据集联动时，在相关组件设置相同 `linkGroup` 并保持联动字段同名同类型。
+- **联动与高亮**：凡声明了 `binding.categoryField` 且存在可联动消费者的预设/动态编码图表（含 `r01`/`r02` 散点气泡、`c01`–`c08` 柱条/棒棒糖/哑铃、`t01`–`t04`/`t06` 折线、`k01`–`k05` 饼环/树图/帕累托、`f01`/`f02` 漏斗/流程、`m01`–`m03` 目标/告警、`fn02`–`fn04`、`d01`/`d03`、`r03` 热力），运行时原生处理点击联动及选中高亮/置灰，无需手写 `echarts` 选中样式或退回自定义渲染器。
 - **筛选**：`set_filters` 整体替换。保留每个条件的字段和全部消费者；`in` 的空 `values` 清除该条件。
 - **保存**：成功回执已含检查与保存。按[交付规则](mcp-delivery.md#edit-check-and-display)核对同一修订。
 

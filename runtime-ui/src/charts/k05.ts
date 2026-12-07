@@ -13,6 +13,7 @@ const definition: ChartDefinition = {
   optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {
     const settings = readPresetOptionPresentation(cfg);
     const option: Config = {
+      color: tokens.commonOption.color,
       tooltip: {
         trigger: "item",
         ...presetTooltipStyle(tokens.palette.rule),

@@ -447,16 +447,30 @@ pub fn validate_binding(doc: &Value, c: &Value) -> Result<()> {
             "c01" | "c02" => ("categories", &["values"]),
             "c03" => ("clusters", &["budget", "actual"]),
             "c04" => ("fleets", &["deviations"]),
+            "c05" => ("categories", &["scores"]),
             "c06" => ("hubs", &["offSeason", "peakSeason"]),
             "c07" => ("clusters", &["base2024", "curr2025"]),
             "c08" => ("categories", &["domestic", "intl"]),
             "d01" => ("brackets", &["counts"]),
+            "d03" => ("plfRange", &["density"]),
+            "f01" => ("stages", &["value"]),
             "t01" => ("months", &["rpk"]),
             "t02" => ("quarters", &["actual", "forecast"]),
+            "t03" => ("segments", &["rates"]),
             "t04" => ("quarters", &["premium", "economy", "cargo", "ancillary"]),
             "fn02" => ("quarters", &["revenue", "cost"]),
             "fn03" => ("variables", &["negative", "positive"]),
+            "fn04" => ("nodes", &["east", "south", "north", "west"]),
+            "k01" => ("demographics", &["value"]),
+            "k02" => ("hubs", &["appDirect", "corpDirect", "ota"]),
+            "k03" => ("assets", &["value"]),
+            "k04" => ("causes", &["counts"]),
+            "k05" => ("shares", &["value"]),
+            "m01" => ("metrics", &["actual"]),
+            "m02" => ("quarters", &["baseline", "optimistic", "pessimistic"]),
+            "m03" => ("airports", &["overage"]),
             "t06" => ("categories", &["revenue", "yieldGrowth"]),
+            "r01" => ("routes", &["x", "y"]),
             "r02" => ("clusters", &["x", "y", "size"]),
             _ => {
                 return Err(Error::new(
@@ -475,14 +489,14 @@ pub fn validate_binding(doc: &Value, c: &Value) -> Result<()> {
         )?;
         model::field(&m["datasets"][ds], &b["categoryField"], false)?;
         let category = b["categoryField"].as_str().unwrap_or("");
-        if code == "r02" {
+        if matches!(code, "r01" | "r02") {
             need(
                 m["datasets"][ds]["fields"][category]["type"] == "string",
-                "Bubble grouping field must be a string identifier",
+                "Scatter/bubble grouping field must be a string identifier",
             )?;
             need(
                 !truth(&b["timeGrain"]),
-                "Bubble grouping does not support time granularity",
+                "Scatter/bubble grouping does not support time granularity",
             )?;
         }
         if truth(&b["orderBy"]) {

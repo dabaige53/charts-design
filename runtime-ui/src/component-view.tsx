@@ -73,7 +73,7 @@ function ChartBody({
   table: boolean;
   onReady: (chart: ECharts | undefined) => void;
   onSelect?: (point: Config) => void;
-  selectedName?: string;
+  selectedName?: string | number | boolean;
   context: { document: Document; id: string };
   compact: boolean;
 }) {
@@ -165,7 +165,7 @@ export function ComponentView({
   onReadData?: (state: TableState) => Promise<Config>;
   onExport?: () => Promise<void>;
   onSelect?: (point: Config) => void;
-  selectedName?: string;
+  selectedName?: string | number | boolean;
   download?: Download;
   loading?: boolean;
   error?: string;

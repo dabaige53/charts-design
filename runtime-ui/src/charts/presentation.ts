@@ -91,7 +91,7 @@ export function applyPresetPresentation(
   const optionSeries = Array.isArray(option.series) ? option.series : [];
   optionSeries.forEach((series: any, index: any) => {
     if (seriesLabels[index]) series.name = seriesLabels[index];
-    if (series.label && units[index])
+    if (series.label && units[index] && cfg.code !== "r02")
       series.label.formatter = (params: any) =>
         `${params.value}${units[index]}`;
     if (series.type === "pie" && Array.isArray(series.data))

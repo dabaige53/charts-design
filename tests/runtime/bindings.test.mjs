@@ -69,3 +69,20 @@ test('KPI measures stay numeric while headlines stay formatted',()=>{
  const compare=resolveOriginal(d,'compare');assert.equal(compare.currentValue,120);assert.equal(compare.priorValue,120);
  const bars=resolveOriginal(d,'bars');assert.deepEqual(bars.sparkMonths,['2026-01-01','2026-02-01']);assert.deepEqual(bars.sparkData,[100,20]);
 });
+// @wu-test type=integration | scope=extended preset bindings | protects=新增可联动预设（四象限、饼环、树图、漏斗、帕累托、棒棒糖、目标子弹）筛选重算结果错误
+test('extended preset chart bindings recompute quadrant, share, pareto and lollipop shapes',()=>{
+ const d=structuredClone(source);
+ d.manifest.components.quad={kind:'legacy',family:'chart',datasetId:'ds',config:{code:'r01',data:{routes:[[1,1,'old']]}},binding:{datasetId:'ds',categoryField:'region',categoryTarget:'routes',measures:{x:'ratio',y:'revenue'},scale:{x:100}}};
+ d.manifest.components.pie={kind:'legacy',family:'chart',datasetId:'ds',config:{code:'k05',data:{shares:[]}},binding:{datasetId:'ds',categoryField:'region',categoryTarget:'shares',measures:{value:'revenue'}}};
+ d.manifest.components.funnel={kind:'legacy',family:'chart',datasetId:'ds',config:{code:'f01',data:{stages:[]}},binding:{datasetId:'ds',categoryField:'region',categoryTarget:'stages',measures:{value:'revenue'}}};
+ d.manifest.components.pareto={kind:'legacy',family:'chart',datasetId:'ds',config:{code:'k04',data:{causes:[],counts:[],cumPercent:[]}},binding:{datasetId:'ds',categoryField:'region',categoryTarget:'causes',measures:{counts:'revenue'}}};
+ d.manifest.components.lollipop={kind:'legacy',family:'chart',datasetId:'ds',config:{code:'c05',data:{categories:[],scores:[]}},binding:{datasetId:'ds',categoryField:'region',categoryTarget:'categories',measures:{scores:'revenue'}}};
+ d.manifest.components.bullet={kind:'legacy',family:'chart',datasetId:'ds',config:{code:'m01',data:{metrics:[],actual:[],target:100}},binding:{datasetId:'ds',categoryField:'region',categoryTarget:'metrics',measures:{actual:'revenue'}}};
+ d.manifest.filters=[{componentIds:['quad','pie','funnel','pareto','lollipop','bullet'],field:'date',op:'in',values:['2026-02-01']}];
+ assert.deepEqual(resolveOriginal(d,'quad').data.routes,[[10,20,'East'],[70,35,'West']]);
+ assert.deepEqual(resolveOriginal(d,'pie').data.shares,[{name:'East',value:20},{name:'West',value:35}]);
+ assert.deepEqual(resolveOriginal(d,'funnel').data.stages,[{name:'East',value:20},{name:'West',value:35}]);
+ assert.deepEqual(resolveOriginal(d,'pareto').data,{causes:['West','East'],counts:[35,20],cumPercent:[63.6,100]});
+ assert.deepEqual(resolveOriginal(d,'lollipop').data,{categories:['East','West'],scores:[20,35]});
+ assert.deepEqual(resolveOriginal(d,'bullet').data,{metrics:['East','West'],actual:[20,35],target:100});
+});
