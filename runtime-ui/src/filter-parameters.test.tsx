@@ -61,7 +61,7 @@ it("restores a reader's browser query after remount without a shared service", a
   await search();
   fireEvent.click(screen.getByRole("button", { name: "重命名「华东」" }));
   fireEvent.change(screen.getByLabelText("新查询名称"), { target: { value: "复用条件" } });
-  fireEvent.click(screen.getByRole("button", { name: "保存", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
   fireEvent.click(await screen.findByRole("button", { name: "用当前筛选覆盖「复用条件」" }));
   fireEvent.click(screen.getByRole("button", { name: "覆盖" }));
   fireEvent.click(await screen.findByRole("button", { name: "复用条件 仅本机" }));
