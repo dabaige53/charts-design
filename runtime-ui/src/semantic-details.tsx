@@ -2,9 +2,10 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { Config, Document, Filter, TableState } from "./types";
 import { filterScope } from "./view-scope";
 import { ArrowRight, ChevronDown } from "lucide-react";
-import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from "./components/ui/table";
 import { RecoveryAlert } from "./recovery-alert";
 import { SemanticStructure } from "./semantic-structure";
+import { DataTable } from "./table";
+import { browserDownload, csvBlob, type Download } from "./host";
 
 const aggregations: Record<string, string> = {
   sum: "求和", avg: "平均值", min: "最小值", max: "最大值",
@@ -131,7 +132,7 @@ function MetricDefinition({ metric, fields, scope, period }: {
 }
 
 export function SemanticDetails({
-  value, component, document, componentId, filters, onReadData, grain,
+  value, component, document, componentId, filters, onReadData, download = browserDownload, grain,
 }: {
   value: Config | null;
   component: Config;
@@ -139,6 +140,7 @@ export function SemanticDetails({
   componentId: string;
   filters: Filter[];
   onReadData?: (state: TableState) => Promise<Config>;
+  download?: Download;
   grain?: string;
 }) {
   const prefix = useId();
@@ -248,6 +250,8 @@ export function SemanticDetails({
           key={JSON.stringify([document.id, document.revision, document.dataVersion, componentId, filters])}
           fields={fields}
           onReadData={onReadData}
+          download={download}
+          filename={`${componentId}-details.csv`}
         />
       )}
       {!overview && !shownMetrics.length && !Object.keys(fields).length && !presentation.structureDiagram && (
@@ -258,22 +262,28 @@ export function SemanticDetails({
   );
 }
 
-function DetailData({ fields, onReadData, sectionId }: {
+function DetailData({ fields, onReadData, sectionId, download, filename }: {
   sectionId: string;
   fields: Config;
   onReadData: (state: TableState) => Promise<Config>;
+  download: Download;
+  filename: string;
 }) {
+  const [state, setState] = useState<TableState>({ page: 1, pageSize: 10 });
   const [result, setResult] = useState<Config | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [exportError, setExportError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const { page, pageSize, sortCol, sortDir, keyword } = state;
   const reader = useRef(onReadData);
   reader.current = onReadData;
   useEffect(() => {
     let live = true;
     setLoading(true);
     setError("");
-    void reader.current({ page: 1, pageSize: 10 }).then((data) => {
+    void reader.current({ page, pageSize, sortCol, sortDir, keyword }).then((data) => {
       if (live) setResult(data);
     }).catch((cause) => {
       if (live) setError(cause instanceof Error ? cause.message : String(cause));
@@ -281,32 +291,48 @@ function DetailData({ fields, onReadData, sectionId }: {
       if (live) setLoading(false);
     });
     return () => { live = false; };
-  }, [attempt]);
-  const keys = Object.keys(fields).length ? Object.keys(fields) : Object.keys(result?.rows?.[0] || {});
+  }, [attempt, page, pageSize, sortCol, sortDir, keyword]);
+  const known = Object.keys(fields).length ? fields : result?.fields || {};
+  const keys = Object.keys(known).length ? Object.keys(known) : Object.keys(result?.rows?.[0] || {});
+  const columns = keys.map(key => ({ key, title: known[key]?.label || key }));
+  const exportRows = async () => {
+    setExporting(true);
+    setExportError("");
+    const read = reader.current;
+    const selected = [...new Set([...(state.columns ?? []), ...keys])]
+      .filter(key => keys.includes(key) && (!state.visible || state.visible.includes(key)));
+    const rows: unknown[][] = [];
+    let total: number | undefined;
+    const limit = 1000;
+    try {
+      for (let index = 1; total === undefined || rows.length < total; index++) {
+        const batch = await read({ ...state, page: index, pageSize: limit });
+        if (!Number.isSafeInteger(batch.totalRows) || batch.totalRows < 0 ||
+          (total !== undefined && total !== batch.totalRows) ||
+          !Array.isArray(batch.rows) || batch.rows.length !== Math.min(limit, batch.totalRows - rows.length)) {
+          throw Error("未能读取完整的明细数据，请重试。");
+        }
+        total = batch.totalRows;
+        for (const row of batch.rows) rows.push(selected.map(key => row[key]));
+      }
+      const blob = csvBlob(selected.map(key => known[key]?.label || key), rows);
+      await download({ name: filename, mimeType: "text/csv", blob });
+    } catch (failure) {
+      setExportError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setExporting(false);
+    }
+  };
   return (
     <section id={sectionId} className="semantic-section" aria-label="明细数据" aria-busy={loading}>
       <h3>明细数据</h3>
       {error ? (
         <RecoveryAlert title="明细数据未能加载" message={error} onRetry={() => setAttempt((count) => count + 1)} busy={loading} />
       ) : (
-        <div className="min-w-0">
-          <Table aria-label="当前筛选范围的明细数据">
-            <TableHeader>
-              <TableRow>
-                {keys.map((key) => <TableHead key={key} className="whitespace-nowrap text-center text-xs">{fields[key]?.label || key}</TableHead>)}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {result?.rows?.length ? result.rows.map((row: Config, index: number) => (
-                <TableRow key={index}>
-                  {keys.map((key) => <TableCell key={key} className="whitespace-nowrap text-center text-xs tabular-nums">
-                    {row[key] == null ? "—" : typeof row[key] === "object" ? JSON.stringify(row[key]) : String(row[key])}
-                  </TableCell>)}
-                </TableRow>
-              )) : <TableRow><TableCell colSpan={Math.max(1, keys.length)} className="py-6 text-center text-xs text-muted-foreground">{loading ? "正在读取明细数据…" : "当前筛选范围暂无数据"}</TableCell></TableRow>}
-            </TableBody>
-          </Table>
-        </div>
+        <DataTable config={{ columns, rows: result?.rows ?? [] }}
+          state={{ ...state, totalRows: result?.totalRows }}
+          loading={loading || exporting} error={exportError}
+          onChange={setState} onExport={result && !exporting ? () => void exportRows() : undefined} />
       )}
     </section>
   );

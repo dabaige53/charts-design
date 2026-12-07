@@ -48,7 +48,7 @@ async function search() {
   await waitFor(() => expect(screen.queryByText("正在读取…")).toBeNull());
 }
 
-// @wu-test type=behavior | scope=FilterParameters 读者查询历史 | protects=没有共享查询服务时读者无法保存并恢复个人筛选
+// @wu-test type=behavior | scope=FilterParameters 读者查询历史 | protects=个人筛选无法持久化、恢复、重命名、覆盖或删除
 it("restores a reader's browser query after remount without a shared service", async () => {
   const onApply = mock();
   const view = render(<FilterParameters document={doc} filters={filters} onApply={onApply} />);
@@ -56,8 +56,20 @@ it("restores a reader's browser query after remount without a shared service", a
   view.unmount();
   render(<FilterParameters document={doc} filters={filters.map(filter => ({ ...filter, values: [] }))} onApply={onApply} />);
   await search();
-  fireEvent.click(screen.getByRole("button", { name: /华东/ }));
+  fireEvent.click(screen.getByRole("button", { name: "华东 仅本机" }));
   expect(onApply).toHaveBeenCalledWith(new Map(filters.map(filter => [filter.id, filter.values])));
+  await search();
+  fireEvent.click(screen.getByRole("button", { name: "重命名「华东」" }));
+  fireEvent.change(screen.getByLabelText("新查询名称"), { target: { value: "复用条件" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存", exact: true }));
+  fireEvent.click(await screen.findByRole("button", { name: "用当前筛选覆盖「复用条件」" }));
+  fireEvent.click(screen.getByRole("button", { name: "覆盖" }));
+  fireEvent.click(await screen.findByRole("button", { name: "复用条件 仅本机" }));
+  expect(onApply).toHaveBeenLastCalledWith(new Map(filters.map(filter => [filter.id, []])));
+  await search();
+  fireEvent.click(screen.getByRole("button", { name: "删除「复用条件」" }));
+  fireEvent.click(screen.getByRole("button", { name: "删除" }));
+  expect(await screen.findByText("还没有保存的查询")).toBeTruthy();
 });
 
 // @wu-test type=behavior | scope=FilterParameters 保存与搜索 | protects=重新打开后找不到命名查询，或恢复时残留旧条件

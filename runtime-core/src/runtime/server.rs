@@ -754,7 +754,7 @@ impl RemoteServer {
         let board = string(args, "dashboardId")?;
         service.store.revision(board)?;
         let access = args["access"].as_str().unwrap_or("view");
-        let mode = args["annotationMode"].as_str().unwrap_or("view");
+        let mode = args["annotationMode"].as_str().unwrap_or("annotate");
         require(
             ["view", "edit"].contains(&access) && ["view", "annotate"].contains(&mode),
             "Invalid share access",
@@ -813,7 +813,7 @@ impl RemoteServer {
         result["projectRoot"] = json!(project);
         if browser && name == "dashboard_preview" && result["document"].is_object() {
             let board = &result["document"]["id"];
-            let links = json!({"editUrl":self.share(project,&json!({"dashboardId":board,"access":"edit"}))?["url"],"viewUrl":self.share(project,&json!({"dashboardId":board,"annotationMode":"annotate"}))?["url"]});
+            let links = json!({"editUrl":self.share(project,&json!({"dashboardId":board,"access":"edit"}))?["url"],"viewUrl":self.share(project,&json!({"dashboardId":board}))?["url"]});
             result["browserLinks"] = links.clone();
             result["document"]["browserLinks"] = links;
         }

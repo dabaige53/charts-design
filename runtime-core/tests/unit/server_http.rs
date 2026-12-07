@@ -777,7 +777,7 @@ async fn signed_downloads_allow_only_existing_project_exports() {
     }
 }
 
-// @wu-test type=integration | scope=workspace HTTP routing and access boundary | protects=only versioned UI resources become public, reader collection stays within page scope, and malformed paths are rejected
+// @wu-test type=integration | scope=workspace HTTP routing and access boundary | protects=reader annotation defaults require opt-in or ignore an explicit view-only link, resources escape their scope, or reader collection crosses pages
 #[test]
 fn workspace_routes_and_publication_identity_validate_explicit_scope() {
     let (_root, server) = remote();
@@ -798,7 +798,17 @@ fn workspace_routes_and_publication_identity_validate_explicit_scope() {
         .unwrap()
         .iter()
         .any(|v| v["name"] == "project"));
-    let share = json_output(server.handle(&input(Method::POST, "/api/v1/share", AUTHOR, json!({"project":"project","dashboardId":"main","access":"view","annotationMode":"annotate"}))).unwrap());
+    let share = json_output(
+        server
+            .handle(&input(
+                Method::POST,
+                "/api/v1/share",
+                AUTHOR,
+                json!({"project":"project","dashboardId":"main","access":"view"}),
+            ))
+            .unwrap(),
+    );
+    assert_eq!(share["annotationMode"], "annotate");
     let reader = share["url"]
         .as_str()
         .unwrap()
@@ -819,6 +829,19 @@ fn workspace_routes_and_publication_identity_validate_explicit_scope() {
     assert_eq!(annotations["independentSave"], true);
     assert_eq!(annotations["canAnnotate"], true);
     assert_eq!(annotations["canManageAnnotations"], false);
+    let view_only = json_output(server.handle(&input(Method::POST, "/api/v1/share", AUTHOR, json!({"project":"project","dashboardId":"main","access":"view","annotationMode":"view"}))).unwrap());
+    let view_token = view_only["url"]
+        .as_str()
+        .unwrap()
+        .split_once("#token=")
+        .unwrap()
+        .1;
+    assert!(
+        !server
+            .principal(view_token, "project")
+            .unwrap()
+            .can_annotate
+    );
     let check_collection = |tool: &str, board: &str| {
         let mut request = input(
             Method::POST,

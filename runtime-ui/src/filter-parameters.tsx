@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { isValid, parseISO } from "date-fns";
-import { Save, Search } from "lucide-react";
+import { Pencil, Save, Search, Trash2 } from "lucide-react";
 import { Button } from "./ui";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./components/ui/dialog";
 import { Field, FieldLabel } from "./components/ui/field";
@@ -70,6 +70,8 @@ export function FilterParameters({
   const [mode, setMode] = useState<"save" | "search" | null>(null);
   const [text, setText] = useState("");
   const [queries, setQueries] = useState<SavedQuery[]>([]);
+  const [management, setManagement] = useState<{ action: "rename" | "delete" | "overwrite"; query: SavedQuery }>();
+  const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
   const request = useRef(0);
   const scope = { dashboardId: doc.id, ...(tableId ? { tableId } : {}) };
@@ -89,6 +91,7 @@ export function FilterParameters({
     opener.current = button;
     setMode(mode);
     setText("");
+    setManagement(undefined);
     setStatus("");
     setError("");
     setBusy(mode === "search");
@@ -148,6 +151,42 @@ export function FilterParameters({
     }
   }
 
+  async function manage() {
+    if (!management || busy) return;
+    const current = ++request.current;
+    const { action, query } = management;
+    const name = newName.trim();
+    const conditions = Object.fromEntries(filters.filter(f => f.values.length).map(f => [f.id, f.values]));
+    setError("");
+    setBusy(true);
+    try {
+      if (!query.local && call) {
+        const result = await call(action, { ...scope, name: query.name,
+          ...(action === "rename" ? { newName: name } : action === "overwrite" ? { conditions } : {}) });
+        if (result.saved !== true) throw Error("未能确认查询更新。");
+      } else {
+        const previous = prefix + query.name;
+        const stored = window.localStorage.getItem(previous);
+        if (stored === null) throw Error("查询已不存在，请刷新历史。");
+        if (action === "rename" && name !== query.name) {
+          if (window.localStorage.getItem(prefix + name) !== null) throw Error("已有同名查询，请换一个名称。");
+          window.localStorage.setItem(prefix + name, stored);
+          window.localStorage.removeItem(previous);
+        }
+        if (action === "overwrite") window.localStorage.setItem(previous, JSON.stringify(conditions));
+        if (action === "delete") window.localStorage.removeItem(previous);
+      }
+      if (current !== request.current) return;
+      setQueries(items => action === "delete" ? items.filter(item => item !== query) : items.map(item =>
+        item !== query ? item : action === "rename" ? { ...item, name } : { ...item, conditions, stale: false }));
+      setManagement(undefined);
+    } catch (failure) {
+      if (current === request.current) setError((failure as Error).message);
+    } finally {
+      if (current === request.current) setBusy(false);
+    }
+  }
+
   function apply({ name, conditions, stale }: SavedQuery) {
     if (stale) {
       setError(`「${name}」的筛选字段或规则已变更。请使用当前筛选栏重新保存查询。`);
@@ -192,11 +231,37 @@ export function FilterParameters({
               </Field>
               <DialogFooter><Button type="submit" disabled={busy || !text.trim()}>保存</Button></DialogFooter>
             </form>
+          ) : management ? (
+            <form className="grid gap-4" onSubmit={event => { event.preventDefault(); void manage(); }}>
+              {management.action === "rename" ? <Field>
+                <FieldLabel htmlFor={id}>新查询名称</FieldLabel>
+                <Input id={id} maxLength={160} value={newName} onChange={event => setNewName(event.target.value)} />
+              </Field> : <p>{management.action === "delete"
+                ? `删除「${management.query.name}」？`
+                : `用当前筛选覆盖「${management.query.name}」？`}</p>}
+              <DialogFooter>
+                <Button type="button" variant="outline" disabled={busy} onClick={() => { setManagement(undefined); setError(""); }}>取消</Button>
+                <Button type="submit" disabled={busy || (management.action === "rename" && !newName.trim())}>
+                  {management.action === "delete" ? "删除" : management.action === "overwrite" ? "覆盖" : "保存"}
+                </Button>
+              </DialogFooter>
+            </form>
           ) : (
             <>
               <Input aria-label="搜索查询名称" placeholder="搜索查询名称" value={text} onChange={event => setText(event.target.value)} />
               <div className="grid max-h-64 gap-1 overflow-auto">
-                {matches.map(query => <Button key={query.name} variant="ghost" className="justify-start" onClick={() => apply(query)}><span className="truncate">{query.name}</span>{query.local && <small>仅本机</small>}</Button>)}
+                {matches.map(query => <div key={query.name} className="flex items-center gap-1">
+                  <Button variant="ghost" className="min-w-0 flex-1 justify-start" onClick={() => apply(query)}>
+                    <span className="truncate">{query.name}</span>{query.local && <small>仅本机</small>}
+                  </Button>
+                  {(query.local || doc.savedQueriesEndpoint) && ([
+                    ["rename", "重命名", Pencil], ["overwrite", "用当前筛选覆盖", Save], ["delete", "删除", Trash2],
+                  ] as const).map(([action, label, Icon]) =>
+                    <Button key={action} size="icon-sm" variant="ghost" title={label} aria-label={`${label}「${query.name}」`}
+                      disabled={busy} onClick={() => { setError(""); setNewName(query.name); setManagement({ action, query }); }}>
+                      <Icon />
+                    </Button>)}
+                </div>)}
                 {busy && <p role="status" className="text-sm text-muted-foreground">正在读取…</p>}
                 {!busy && !matches.length && !error && <p className="text-sm text-muted-foreground">{queries.length ? "没有匹配的查询" : "还没有保存的查询"}</p>}
               </div>

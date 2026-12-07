@@ -48,6 +48,8 @@ export type ComponentSpec = {
 export type Document = {
   annotationAccess?: AnnotationAccess;
   savedQueriesEndpoint?: string;
+  readerTableSettingsEndpoint?: string;
+  readerTableSettings?: Record<string, Pick<TableState, "columns" | "visible">>;
   publishedPeers?: { id: string; title: string; viewUrl: string }[];
   publicationAvailable?: boolean;
   publication?: { shareId: string; revision: number };

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { PreviewPage } from "./preview-page";
 import { ChoiceSelect } from "./controls";
 import { TooltipProvider } from "./components/ui/tooltip";
+import { Toaster } from "sonner";
 import type { Document, ToolCall } from "./types";
 
 async function readDocument(): Promise<Document> {
@@ -25,17 +26,20 @@ function PublishedPage({ initial }: { initial: Document }) {
     return update ? result : { ...result, targetWorkspace: location.host };
   };
   const endpoint = doc.savedQueriesEndpoint;
-  const queryCall: ToolCall | undefined = endpoint ? async (name, args) => {
-    const action = name === "dashboard_save_query" ? "save" : "list";
-    const response = await fetch(new URL(`${endpoint}/${action}`, location.href), {
+  const post: ToolCall = async (path, args) => {
+    const response = await fetch(new URL(path, location.href), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(args),
       cache: "no-store",
     });
     const result = await response.json();
-    if (!response.ok) throw Error(result.error?.message ?? "无法读取或保存查询");
+    if (!response.ok) throw Error(result.error?.message ?? "操作未能完成");
     return result;
+  };
+  const queryCall: ToolCall | undefined = endpoint ? (action, args) => {
+    const path = action === "dashboard_saved_queries" ? "list" : action === "dashboard_save_query" ? "save" : action;
+    return post(`${endpoint}/${path}`, args);
   } : undefined;
   const peers = doc.publishedPeers ?? [];
   const navigation = peers.length > 0 && <ChoiceSelect
@@ -47,7 +51,8 @@ function PublishedPage({ initial }: { initial: Document }) {
       const peer = peers.find(peer => peer.id === id);
       if (peer) location.assign(peer.viewUrl);
     }} />;
-  return <PreviewPage document={doc} published collectionCall={collectionCall} queryCall={queryCall} navigation={navigation} />;
+  return <><PreviewPage document={doc} published collectionCall={collectionCall} queryCall={queryCall}
+    tableSettingsCall={doc.readerTableSettingsEndpoint ? post : undefined} navigation={navigation} /><Toaster /></>;
 }
 
 const root = createRoot(document.getElementById("root")!);

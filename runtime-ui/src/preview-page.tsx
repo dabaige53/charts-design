@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { MessageSquareText } from "lucide-react";
+import { toast } from "sonner";
 import { ComponentView } from "./component-view";
 import { createVersionReader } from "./cos-client";
 import { FilterBar } from "./dashboard-filters";
@@ -24,6 +25,7 @@ type PreviewPageProps = {
   initiallyOpen?: boolean; dataCall?: ToolCall; error?: string; primaryFilterIds?: string[]; navigation?: ReactNode;
   onFullscreen?: () => void; pageFullscreen?: boolean; published?: boolean; collectionCall?: ToolCall; queryCall?: ToolCall;
   download?: Download;
+  tableSettingsCall?: ToolCall;
 };
 
 export function PreviewPage(props: PreviewPageProps) {
@@ -49,7 +51,7 @@ export function PreviewPage(props: PreviewPageProps) {
 
 function PreviewContent({
   document: initial, access = initial.annotationAccess, call, headers, initiallyOpen = false, dataCall, error, primaryFilterIds, navigation,
-  onFullscreen, pageFullscreen, published = false, collectionCall, queryCall, download = browserDownload, read,
+  onFullscreen, pageFullscreen, published = false, collectionCall, queryCall, tableSettingsCall, download = browserDownload, read,
 }: PreviewPageProps & { read: ToolCall }) {
   const runtime = useDashboardRuntime(initial, read, !dataCall);
   const doc = runtime.document;
@@ -59,12 +61,14 @@ function PreviewContent({
   const root = useRef<HTMLDivElement>(null);
   const [notesOpen, setNotesOpen] = useState(initiallyOpen);
   const [canAnnotate, setCanAnnotate] = useState(access?.canAnnotate ?? false);
+  const [canManage, setCanManage] = useState(access?.canManageAnnotations ?? false);
   const permissions = useCallback((value: Partial<AnnotationAccess>) => {
     if (typeof value.canAnnotate === "boolean") setCanAnnotate(value.canAnnotate);
+    if (typeof value.canManageAnnotations === "boolean") setCanManage(value.canManageAnnotations);
   }, []);
   const client = useMemo(() => access?.endpoint
-    ? createAnnotationClient({ ...access, canAnnotate }, () => doc.revision, headers)
-    : call, [access, call, doc.revision, headers, canAnnotate]);
+    ? createAnnotationClient({ ...access, canAnnotate, canManageAnnotations: canManage }, () => doc.revision, headers)
+    : call, [access, call, doc.revision, headers, canAnnotate, canManage]);
   const report = ["report", "filtered-report"].includes(doc.manifest.viewMode ?? "");
   const showHeading = !report || !/^\s*#\s+/m.test(doc.manifest.report?.markdown ?? "");
   const filters = runtime.view.filters;
@@ -75,7 +79,7 @@ function PreviewContent({
   const exportTable = async (id: string, state: TableState | undefined) => {
     const component = doc.manifest.components[id];
     const config = doc.computed?.components[id] ?? component.config ?? component.presentation ?? {};
-    const settings = { ...config.tableState, ...state };
+    const settings = { ...config.tableState, ...doc.readerTableSettings?.[id], ...state };
     const pageSize = 9999;
     let totalRows: number | undefined;
     let columns: Config[] = [];
@@ -100,10 +104,11 @@ function PreviewContent({
       if (page === 1) {
         totalRows = table.totalRows;
         const specs: Config[] = data.columns;
-        columns = (settings.columns ?? specs.map(column => column.key))
+        const keys = [...new Set([...(settings.columns ?? []), ...specs.map(column => column.key)])];
+        columns = keys
           .filter((key: string) => !settings.visible || settings.visible.includes(key))
           .map((key: string) => specs.find(column => column.key === key))
-          .filter(Boolean);
+          .filter(column => column !== undefined);
       }
       for (const row of data.rows) rows.push(columns.map(column => row[column.key]));
     }
@@ -113,7 +118,13 @@ function PreviewContent({
   const render = (id: string) => {
     const { binding, datasetId, family, kind } = doc.manifest.components[id];
     const bound = Boolean(binding?.datasetId || datasetId || doc.staticComponentDatasets?.[id]);
-    const tableState = runtime.view.tables[id];
+    const saved = doc.readerTableSettings?.[id];
+    const currentTable = runtime.view.tables[id];
+    const tableState = saved ? {
+      ...(currentTable ?? doc.computed?.tables?.[id] ?? { page: 1, pageSize: 10 }),
+      columns: currentTable?.columns ?? saved.columns,
+      visible: currentTable?.visible ?? saved.visible,
+    } : currentTable;
     const linked = binding?.categoryField && linkageConsumers(doc, id, binding.categoryField).length;
     return <VisibleComponent key={id} id={id} onVisible={runtime.activate}>
       <ComponentView document={doc} id={id} reading={report} preview
@@ -123,6 +134,10 @@ function PreviewContent({
         selectedName={runtime.view.linkageSource === id
           ? (runtime.view.linkageValue ?? filters.find(filter => filter.id === "runtime-linkage")?.values[0]) : undefined}
         download={download}
+        onSaveTable={bound && tableSettingsCall && doc.readerTableSettingsEndpoint ? async settings => {
+          await tableSettingsCall(doc.readerTableSettingsEndpoint!, { componentId: id, ...settings });
+          toast.success("发布页的列配置已保存");
+        } : undefined}
         onExport={bound && (family || kind) === "table" ? () => exportTable(id, tableState) : undefined}
         onReadData={bound ? state => read("component_data", {
           dashboardId: doc.id, componentId: id, expectedRevision: doc.revision,
@@ -164,7 +179,7 @@ function PreviewContent({
       </div>}
     </main>
     {access?.canRead && client && <PositionComments document={doc} root={root} active={notesOpen} onActiveChange={setNotesOpen}
-      onActivityChange={ignore} call={client} readOnly={!canAnnotate} canManage={false} author={access.author}
+      onActivityChange={ignore} call={client} readOnly={!canAnnotate} canManage={canManage} author={access.author}
       scope={access.scope} filters={filters} initiallyListOpen={initiallyOpen} onNotesChange={ignore}
       onCapabilitiesChange={permissions} />}
   </div>;

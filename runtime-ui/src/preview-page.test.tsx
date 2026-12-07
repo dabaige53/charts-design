@@ -20,10 +20,10 @@ class ResizeObserverStub {
   disconnect() {}
 }
 
-// @wu-test type=integration | scope=PreviewPage 发布预览 | protects=读者导出丢失后续页或表格设置、沿用上一次筛选，或显示作者操作
+// @wu-test type=integration | scope=PreviewPage 发布预览 | protects=表格及明细导出丢失后续页、遗留旧筛选，或读者无法保存发布页列配置
 it("downloads chart data and all matching table pages using the latest filters", async () => {
   const doc: Document = {
-    id: "sales", revision: 1,
+    id: "sales", revision: 1, readerTableSettingsEndpoint: "table-settings/generation",
     manifest: {
       title: "门店看板",
       metrics: {}, layout: {},
@@ -63,9 +63,10 @@ it("downloads chart data and all matching table pages using the latest filters",
   const request = mock(async () => { throw Error("预览应使用包内数据"); });
   const downloads: { name: string; text: string }[] = [];
   const download: Download = async ({ name, blob }) => { downloads.push({ name, text: await blob.text() }); };
+  const tableSettingsCall = mock(async (_path: string, _settings?: Config) => ({ saved: true }));
   globalThis.fetch = request as unknown as typeof fetch;
   try {
-    render(<TooltipProvider><PreviewPage document={doc} published download={download} /></TooltipProvider>);
+    render(<TooltipProvider><PreviewPage document={doc} published download={download} tableSettingsCall={tableSettingsCall} /></TooltipProvider>);
     expect(screen.getByRole("button", { name: "页面全屏" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "采集配置" })).toBeNull();
     expect(screen.getByRole("button", { name: "业务口径" })).toBeTruthy();
@@ -96,6 +97,27 @@ it("downloads chart data and all matching table pages using the latest filters",
     expect(screen.queryByRole("button", { name: "编辑布局" })).toBeNull();
     expect(screen.queryByRole("button", { name: "保存列配置" })).toBeNull();
     expect(screen.queryByRole("button", { name: "导出 HTML" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "自定义列配置" }));
+    const settings = within(await screen.findByRole("dialog", { name: "自定义列配置" }));
+    fireEvent.click(settings.getByRole("checkbox", { name: "地区" }));
+    fireEvent.click(settings.getByRole("button", { name: "保存列配置" }));
+    expect(tableSettingsCall).toHaveBeenCalledWith("table-settings/generation", {
+      componentId: "orders", columns: ["order", "region", "internal"], visible: ["order"],
+    });
+    fireEvent.keyDown(settings.getByRole("button", { name: "保存列配置" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "自定义列配置" })).toBeNull());
+    fireEvent.change(screen.getByRole("textbox", { name: "地区" }), { target: { value: "华东" } });
+    fireEvent.click(screen.getByRole("button", { name: "订单 指标定义与语义" }));
+    const details = within(await screen.findByRole("dialog", { name: "订单" }));
+    await details.findByRole("cell", { name: "0" });
+    fireEvent.click(details.getByRole("button", { name: "下一页" }));
+    expect(await details.findByRole("cell", { name: "10" })).toBeTruthy();
+    fireEvent.click(details.getByRole("button", { name: "导出 CSV" }));
+    await waitFor(() => expect(downloads[3]?.name).toBe("orders-details.csv"));
+    const detailLines = downloads[3].text.split("\r\n");
+    expect(detailLines).toHaveLength(10002);
+    expect(detailLines.at(-1)).toContain('"10000"');
+    expect(downloads[3].text).not.toContain("华南");
     expect(request).not.toHaveBeenCalled();
   } finally {
     cleanup();

@@ -266,7 +266,7 @@ test('publish, replace and collect through two independent publication services'
   }
 },120000);
 
-// @wu-test type=integration | scope=正式看板分组与查询历史 | protects=分组泄露其他读者的链接、查询串到其他看板或表格、重新发布丢失或误用旧筛选条件
+// @wu-test type=integration | scope=工作区读者协作与分组 | protects=批注并发覆盖、查询或列设置写入其他看板、重新发布丢失配置或误用旧筛选条件
 test('signed publication links switch within their audience and retain scoped queries', async () => {
   const folder = mkdtempSync(path.join(tmpdir(), 'charts-reader-'));
   const project = path.join(folder, 'author');
@@ -337,6 +337,38 @@ test('signed publication links switch within their audience and retain scoped qu
     const unauthorized = {viewUrl:outside.receipt.viewUrl.replace(/[^/]+\/$/, sales.receipt.viewUrl.split('/').at(-2) + '/')};
     expect((await fetch(unauthorized.viewUrl + 'document.json')).status).toBe(404);
     expect((await query(unauthorized, page, 'list', {})).status).toBe(404);
+    const write = (receipt, endpoint, body, origin = new URL(receipt.viewUrl).origin) =>
+      fetch(new URL(endpoint, receipt.viewUrl), {
+        method:'POST', headers:{Origin:origin, 'Content-Type':'application/json'}, body:JSON.stringify(body),
+      });
+    const notesUrl = new URL(page.annotationAccess.endpoint, sales.receipt.viewUrl);
+    const notes = async () => (await fetch(notesUrl)).json();
+    const anchor = {scope:'component',kind:'element',quote:'Sales',rect:{x:0,y:0,width:1,height:1}};
+    expect((await notes()).canManageAnnotations).toBe(true);
+    const appended = await (await write(sales.receipt, page.annotationAccess.endpoint, {append:{
+      id:'note', componentId:'table', text:'检查数据', createdAt:'2026-12-07T00:00:00Z', anchor,
+    }})).json();
+    const original = appended.annotation;
+    const updated = {...original, text:'已核对', anchor:{...anchor, quote:'Actual'}, status:'resolved',
+      replies:[{id:'reply',text:'数字正确',createdAt:'2026-12-07T00:00:00Z'}]};
+    const replace = (before, next) => write(sales.receipt, page.annotationAccess.endpoint, {
+      expectedAnnotations:before, annotations:next,
+    });
+    expect((await (await replace([original], [updated])).json()).annotations).toEqual([updated]);
+    expect((await replace([original], [])).status).toBe(409);
+    expect((await notes()).annotations).toEqual([updated]);
+    const reopened = {...updated, status:'open'};
+    expect((await replace([updated], [reopened])).status).toBe(200);
+    expect((await replace([reopened], [])).status).toBe(200);
+    expect((await notes()).annotations).toEqual([]);
+
+    const columns = {componentId:'table', columns:['region','area'], visible:['region']};
+    expect((await write(unauthorized, page.readerTableSettingsEndpoint, columns)).status).toBe(404);
+    expect((await write(sales.receipt, page.readerTableSettingsEndpoint, columns, 'https://elsewhere.example')).status).toBe(403);
+    expect((await write(sales.receipt, page.readerTableSettingsEndpoint, {...columns, visible:['invalid']})).ok).toBe(false);
+    expect(await (await write(sales.receipt, page.readerTableSettingsEndpoint, columns)).json()).toEqual({saved:true});
+    expect((await read(sales.receipt)).readerTableSettings).toEqual({table:{columns:columns.columns,visible:columns.visible}});
+    expect((await read(costs.receipt)).readerTableSettings).toEqual({});
 
     const saved = {name:'East regions', conditions:{region:['East']}};
     expect((await query(sales.receipt, page, 'save', saved, 'https://elsewhere.example')).status).toBe(403);
@@ -351,6 +383,17 @@ test('signed publication links switch within their audience and retain scoped qu
     });
     expect(await list(sales.receipt, page, {tableId:'cost'})).toEqual({queries:[]});
     expect(await list(costs.receipt, await read(costs.receipt))).toEqual({queries:[]});
+    const scope = {tableId:'table',name:saved.name};
+    expect(await (await query(sales.receipt, page, 'rename', {...scope, newName:'West regions'})).json()).toEqual({saved:true});
+    expect(await (await query(sales.receipt, page, 'overwrite', {
+      ...scope, name:'West regions', conditions:{tableRegion:['West']},
+    })).json()).toEqual({saved:true});
+    expect(await list(sales.receipt, page, {tableId:'table'})).toEqual({
+      queries:[{name:'West regions',conditions:{tableRegion:['West']},stale:false}],
+    });
+    expect(await (await query(sales.receipt, page, 'delete', {...scope, name:'West regions'})).json()).toEqual({saved:true});
+    expect(await list(sales.receipt, page, {tableId:'table'})).toEqual({queries:[]});
+    expect(await (await query(sales.receipt, page, 'save', {...scope, conditions:{tableRegion:['East']}})).json()).toEqual({saved:true});
 
     const change = (expectedRevision, operations) => call('dashboard_submit', {
       dashboardId:'sales', expectedRevision, operations,
@@ -360,6 +403,7 @@ test('signed publication links switch within their audience and retain scoped qu
     expect(sameGroup.viewUrl).toBe(sales.receipt.viewUrl);
     expect((await (await query(sameGroup, page, 'list', {})).json()).error.code).toBe('PUBLICATION_CHANGED');
     expect(await list(sameGroup, await read(sameGroup))).toEqual({queries:[{...saved, stale:false}]});
+    expect((await read(sameGroup)).readerTableSettings.table.visible).toEqual(['region']);
 
     const changed = change(retitled, [{op:'set_filters', value:[{...reportFilter, field:'area'}, ...filters.slice(1)]}]);
     const changedRules = publish('sales', changed);

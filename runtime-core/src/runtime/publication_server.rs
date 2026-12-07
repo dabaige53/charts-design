@@ -202,7 +202,10 @@ impl Workspace {
         publication_db.execute_batch(
             "CREATE TABLE IF NOT EXISTS board_navigation(
                 board TEXT PRIMARY KEY, origin TEXT NOT NULL, audience TEXT NOT NULL);
-             CREATE INDEX IF NOT EXISTS board_navigation_audience ON board_navigation(origin,audience);",
+             CREATE INDEX IF NOT EXISTS board_navigation_audience ON board_navigation(origin,audience);
+             CREATE TABLE IF NOT EXISTS reader_table_settings(
+                board TEXT NOT NULL, component TEXT NOT NULL, settings TEXT NOT NULL,
+                PRIMARY KEY(board,component));",
         )?;
         if !publication_db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('refresh_schedules') WHERE name='rule')",
@@ -418,7 +421,7 @@ impl Workspace {
         )?;
         let generation = Uuid::new_v4().simple().to_string();
         page["annotationAccess"] = json!({"endpoint":format!("annotations/{generation}"),"scope":id,
-            "canRead":true,"canAnnotate":true,"canManageAnnotations":false,"author":{"name":"访客","verified":false}});
+            "canRead":true,"canAnnotate":true,"canManageAnnotations":true,"author":{"name":"访客","verified":false}});
         Ok(PreparedPublication {
             preview: serde_json::to_string(&preview)?,
             updated,
@@ -504,13 +507,101 @@ impl Workspace {
             Ok(json!({"id":peer,"title":r.get::<_, String>(1)?,"viewUrl":self.view_url(&peer,&key)}))
         })?.collect::<std::result::Result<Vec<_>, _>>()?;
         drop(stmt);
+        let mut settings =
+            tx.prepare("SELECT component, settings FROM reader_table_settings WHERE board=?")?;
+        let mut entries = settings.query([id])?;
+        let mut tables = serde_json::Map::new();
+        while let Some(entry) = entries.next()? {
+            tables.insert(
+                entry.get(0)?,
+                serde_json::from_str(&entry.get::<_, String>(1)?)?,
+            );
+        }
+        drop(entries);
+        drop(settings);
         tx.commit()?;
         let mut page: Value = serde_json::from_slice(&page)?;
+        page["annotationAccess"]["canManageAnnotations"] = json!(true);
         page["savedQueriesEndpoint"] = json!(format!("queries/{generation}"));
+        page["readerTableSettings"] = tables.into();
+        page["readerTableSettingsEndpoint"] = json!(format!("table-settings/{generation}"));
         if !peers.is_empty() {
             page["publishedPeers"] = json!(peers);
         }
         Ok(page)
+    }
+    fn save_table_settings(
+        &self,
+        db: &mut Connection,
+        id: &str,
+        key: &str,
+        generation: &str,
+        args: &Value,
+    ) -> Result<Value> {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let page: Vec<u8> = tx
+            .query_row(
+                "SELECT page FROM current_boards WHERE id=? AND access_key=? AND generation=?",
+                params![id, key, generation],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(not_found)?;
+        let page: Value = serde_json::from_slice(&page)?;
+        let component_id = string(args, "componentId")?;
+        let component = &page["manifest"]["components"][component_id];
+        require(
+            component["kind"] == "table"
+                || (component["kind"] == "legacy" && component["family"] == "table"),
+            "找不到此表格",
+            "INVALID_ARGUMENT",
+        )?;
+        let configured = [
+            &page["computed"]["components"][component_id]["columns"],
+            &component["config"]["columns"],
+            &component["presentation"]["columns"],
+        ];
+        let available: HashSet<&str> =
+            if let Some(columns) = configured.iter().find_map(|value| value.as_array()) {
+                columns
+                    .iter()
+                    .filter_map(|column| column["key"].as_str())
+                    .collect()
+            } else {
+                let dataset = component["datasetId"]
+                    .as_str()
+                    .or(component["binding"]["datasetId"].as_str())
+                    .unwrap_or("");
+                page["manifest"]["datasets"][dataset]["fields"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(key, _)| key.as_str())
+                    .collect()
+            };
+        for field in ["columns", "visible"] {
+            let values = args[field]
+                .as_array()
+                .ok_or_else(|| invalid("列配置必须是数组"))?;
+            let mut unique = HashSet::new();
+            require(
+                values.iter().all(|value| {
+                    value
+                        .as_str()
+                        .is_some_and(|name| available.contains(name) && unique.insert(name))
+                }),
+                "列配置包含未知或重复的列，请重新打开页面",
+                "INVALID_ARGUMENT",
+            )?;
+        }
+        let settings = json!({"columns":args["columns"],"visible":args["visible"]});
+        tx.execute(
+            "INSERT INTO reader_table_settings VALUES (?1,?2,?3)
+                    ON CONFLICT(board,component) DO UPDATE SET settings=excluded.settings",
+            params![id, component_id, settings.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(json!({"saved":true}))
     }
     fn saved_queries(
         &self,
@@ -519,17 +610,27 @@ impl Workspace {
         key: &str,
         generation: &str,
         args: &Value,
-        save: bool,
+        action: &str,
     ) -> Result<Value> {
+        let save = matches!(action, "save" | "overwrite");
+        let manage = matches!(action, "rename" | "delete");
+        let mut validated = args.clone();
+        if manage {
+            validated
+                .as_object_mut()
+                .ok_or_else(|| invalid("查询参数无效"))?
+                .remove("newName");
+            validated["conditions"] = json!({});
+        }
         contract::validate_args(
-            if save {
+            if save || manage {
                 "dashboard_save_query"
             } else {
                 "dashboard_saved_queries"
             },
-            args,
+            &validated,
         )?;
-        let tx = db.transaction_with_behavior(if save {
+        let tx = db.transaction_with_behavior(if save || manage {
             TransactionBehavior::Immediate
         } else {
             TransactionBehavior::Deferred
@@ -572,6 +673,38 @@ impl Workspace {
             "此筛选栏已不可用。",
             "INVALID_ARGUMENT",
         )?;
+        if manage {
+            let name = string(args, "name")?.trim();
+            let scope = table.unwrap_or("");
+            let changed = if action == "rename" {
+                let target = string(args, "newName")?.trim();
+                require(
+                    !target.is_empty() && target.chars().count() <= 160,
+                    "查询名称须为 1 到 160 字",
+                    "INVALID_ARGUMENT",
+                )?;
+                if target == name {
+                    return Ok(json!({"saved":true}));
+                }
+                let exists: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM saved_queries WHERE board=? AND scope=? AND name=?)",
+                    params![id, scope, target], |row| row.get(0),
+                )?;
+                require(!exists, "已有同名查询，请换一个名称。", "ALREADY_EXISTS")?;
+                tx.execute(
+                    "UPDATE saved_queries SET name=?4 WHERE board=?1 AND scope=?2 AND name=?3",
+                    params![id, scope, name, target],
+                )?
+            } else {
+                tx.execute(
+                    "DELETE FROM saved_queries WHERE board=?1 AND scope=?2 AND name=?3",
+                    params![id, scope, name],
+                )?
+            };
+            require(changed == 1, "查询已不存在，请刷新历史。", "NOT_FOUND")?;
+            tx.commit()?;
+            return Ok(json!({"saved":true}));
+        }
         let rules: BTreeMap<_, _> = filters
             .iter()
             .map(|(id, filter)| {
@@ -638,7 +771,14 @@ impl Workspace {
             )?;
             let mut stored = args.clone();
             stored["conditions"] = json!({"values":values,"signature":signature});
-            let result = sqlite_saved_queries(&tx, id, &stored, true)?;
+            let result = if action == "overwrite" {
+                let changed = tx.execute("UPDATE saved_queries SET conditions=?4 WHERE board=?1 AND scope=?2 AND name=?3",
+                    params![id, table.unwrap_or(""), string(args, "name")?.trim(), stored["conditions"].to_string()])?;
+                require(changed == 1, "查询已不存在，请刷新历史。", "NOT_FOUND")?;
+                json!({"saved":true})
+            } else {
+                sqlite_saved_queries(&tx, id, &stored, true)?
+            };
             tx.commit()?;
             return Ok(result);
         }
@@ -756,8 +896,13 @@ impl Workspace {
             "页面已更新，请重新打开后批注",
             "PUBLICATION_CHANGED",
         )?;
-        if let Some(body) = body {
-            let input: Value = serde_json::from_slice(body)?;
+        let input: Option<Value> = body.map(serde_json::from_slice).transpose()?;
+        if let Some(input) = input.as_ref().filter(|input| input.get("append").is_some()) {
+            require(
+                input.get("annotations").is_none() && input.get("expectedAnnotations").is_none(),
+                "请单独提交新增批注",
+                "INVALID_ARGUMENT",
+            )?;
             let source = &input["append"];
             let mut note = json!({});
             for field in ["id", "componentId", "anchor", "text", "createdAt", "view"] {
@@ -818,8 +963,88 @@ impl Workspace {
         for row in stmt.query_map([id], |r| r.get::<_, String>(0))? {
             notes.push(serde_json::from_str(&row?)?);
         }
+        drop(stmt);
+        if let Some(input) = input {
+            require(
+                input["expectedAnnotations"].is_array(),
+                "缺少原批注列表",
+                "INVALID_ARGUMENT",
+            )?;
+            require(
+                input["expectedAnnotations"] == json!(notes),
+                "批注已更新，请重新打开批注",
+                "ANNOTATION_CONFLICT",
+            )
+            .map_err(|error| error.with_status(409))?;
+            let mut replacements = input["annotations"].clone();
+            super::model::validate_annotations(&replacements, None)?;
+            let replacement_list = replacements.as_array_mut().unwrap();
+            let originals: BTreeMap<_, _> = notes
+                .iter()
+                .map(|note| (note["id"].as_str().unwrap(), note))
+                .collect();
+            for note in replacement_list.iter_mut() {
+                let note_id = string(note, "id")?.to_owned();
+                let original = originals
+                    .get(note_id.as_str())
+                    .ok_or_else(|| invalid("新增批注需要单独提交"))?;
+                require(
+                    note["anchor"].is_object(),
+                    "批注缺少位置",
+                    "INVALID_ARGUMENT",
+                )?;
+                require(
+                    note.get("status")
+                        .is_none_or(|status| status == "open" || status == "resolved"),
+                    "批注状态无效",
+                    "INVALID_ARGUMENT",
+                )?;
+                if let Some(replies) = note.get("replies") {
+                    let replies = replies
+                        .as_array()
+                        .ok_or_else(|| invalid("回复必须是数组"))?;
+                    let mut ids = HashSet::new();
+                    for reply in replies {
+                        let id = super::model::identifier(&reply["id"], "reply id")?;
+                        let message = string(reply, "text")?;
+                        let created_at = string(reply, "createdAt")?;
+                        require(
+                            ids.insert(id)
+                                && !message.trim().is_empty()
+                                && message.chars().count() <= 4000
+                                && !created_at.is_empty()
+                                && created_at.chars().count() <= 100,
+                            "批注回复无效",
+                            "INVALID_ARGUMENT",
+                        )?;
+                    }
+                }
+                for field in ["author", "createdAt", "view"] {
+                    let fields = note.as_object_mut().unwrap();
+                    if let Some(value) = original.get(field) {
+                        fields.insert(field.to_owned(), value.clone());
+                    } else {
+                        fields.remove(field);
+                    }
+                }
+                tx.execute(
+                    "UPDATE board_notes SET note=?3 WHERE board=?1 AND id=?2",
+                    params![id, note_id, note.to_string()],
+                )?;
+            }
+            for note in &notes {
+                if !replacement_list.iter().any(|next| next["id"] == note["id"]) {
+                    tx.execute(
+                        "DELETE FROM board_notes WHERE board=?1 AND id=?2",
+                        params![id, string(note, "id")?],
+                    )?;
+                }
+            }
+            tx.commit()?;
+            return Ok(json!({"revision":1,"annotations":replacements,"independentSave":true}));
+        }
         Ok(
-            json!({"revision":1,"annotations":notes,"independentSave":true,"canAnnotate":true,"canManageAnnotations":false}),
+            json!({"revision":1,"annotations":notes,"independentSave":true,"canAnnotate":true,"canManageAnnotations":true}),
         )
     }
     fn inspect(&self, id: &str) -> Result<Value> {
@@ -1008,7 +1233,9 @@ fn route(
                 (method == Method::POST).then_some(body),
             )?));
         }
-        if let ["queries", generation, action @ ("list" | "save")] = rest {
+        if let ["queries", generation, action @ ("list" | "save" | "overwrite" | "rename" | "delete")] =
+            rest
+        {
             require(method == Method::POST, "需要 POST", "INVALID_REQUEST")?;
             require_view_origin(ws, headers, "查询历史需要同源访问")?;
             return Ok(json_response(ws.saved_queries(
@@ -1017,7 +1244,18 @@ fn route(
                 key,
                 generation,
                 &serde_json::from_slice(body)?,
-                *action == "save",
+                action,
+            )?));
+        }
+        if let ["table-settings", generation] = rest {
+            require(method == Method::POST, "需要 POST", "INVALID_REQUEST")?;
+            require_view_origin(ws, headers, "表格配置需同源保存")?;
+            return Ok(json_response(ws.save_table_settings(
+                &mut db,
+                id,
+                key,
+                generation,
+                &serde_json::from_slice(body)?,
             )?));
         }
         require(method == Method::GET, "需要 GET", "INVALID_REQUEST")?;
@@ -1084,9 +1322,13 @@ async fn handle(State(ws): State<Arc<Workspace>>, req: Request<Body>) -> Respons
     };
     let reader_write = method == Method::POST
         && path.starts_with("/view/")
-        && (path.contains("/annotations/") || path.contains("/queries/"));
+        && (path.contains("/annotations/")
+            || path.contains("/queries/")
+            || path.contains("/table-settings/"));
     let body = if reader_write || method == Method::PUT && role == Some(true) {
-        let limit = if reader_write {
+        let limit = if reader_write && path.contains("/annotations/") {
+            16 * 1024 * 1024
+        } else if reader_write {
             32 * 1024
         } else {
             publication::MAX_BODY

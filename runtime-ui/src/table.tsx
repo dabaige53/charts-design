@@ -68,7 +68,7 @@ export function DataTable({
   state: TableState & { totalRows?: number };
   onChange?: (next: TableState) => void;
   onExport?: () => void;
-  onSaveState?: () => void;
+  onSaveState?: (settings: { columns: string[]; visible: string[] }) => void;
   reading?: boolean;
   loading?: boolean;
   error?: string;
@@ -89,8 +89,8 @@ export function DataTable({
   const total = state.totalRows ?? rows.length,
     pages = Math.max(1, Math.ceil(total / state.pageSize));
   const all = specs.map((c) => String(c.key)),
-    order = state.columns ?? all,
-    visible = state.visible ?? all;
+    order = [...new Set([...(state.columns ?? []).filter(id => all.includes(id)), ...all])],
+    visible = (state.visible ?? all).filter(id => all.includes(id));
   const columns = useMemo<ColumnDef<Config>[]>(
     () =>
       specs.map((c) => ({
@@ -155,7 +155,7 @@ export function DataTable({
       />
       {onSaveState && (
         <div className="p-4">
-          <Button onClick={onSaveState}>保存列配置</Button>
+          <Button onClick={() => onSaveState({ columns: order, visible })}>保存列配置</Button>
         </div>
       )}
     </>

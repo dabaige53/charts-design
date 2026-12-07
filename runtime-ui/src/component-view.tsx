@@ -169,7 +169,7 @@ export function ComponentView({
   download?: Download;
   loading?: boolean;
   error?: string;
-  onSaveTable?: () => void;
+  onSaveTable?: (settings: { columns: string[]; visible: string[] }) => void | Promise<void>;
   onChartType?: (code: string) => Promise<void>;
   onRetry?: () => void;
   filters?: Filter[];
@@ -397,7 +397,7 @@ export function ComponentView({
               }}
               onChange={onTableChange}
               reading={reading && !preview}
-              onSaveState={editing ? onSaveTable : undefined}
+              onSaveState={(editing || preview) && onSaveTable ? settings => run(async () => onSaveTable(settings)) : undefined}
               onExport={onExport ? () => run(onExport) : undefined}
               loading={loading}
               toolbarTarget={tableToolbarTarget}
@@ -442,7 +442,7 @@ export function ComponentView({
               ) : detailLoading ? (
                 <p role="status" className="text-sm text-muted-foreground">正在加载指标说明…</p>
               ) : (
-                <SemanticDetails value={details} component={c} document={doc} componentId={id} filters={filters} onReadData={onReadData} grain={grain} />
+                <SemanticDetails value={details} component={c} document={doc} componentId={id} filters={filters} onReadData={onReadData} download={download} grain={grain} />
               )}
             </div>
           </DialogContent>
