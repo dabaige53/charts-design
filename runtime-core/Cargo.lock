@@ -383,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "charts-design-core"
-version = "1.2.56"
+version = "1.2.57"
 dependencies = [
  "arrow-array",
  "arrow-schema",
