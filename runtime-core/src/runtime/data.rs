@@ -960,6 +960,34 @@ impl LocalData {
         offset: u64,
         limit: usize,
     ) -> Result<Value> {
+        self.cached_option_page(refs, field, search, offset, limit, &Value::Null)
+    }
+    pub(crate) fn filter_option_page(
+        &self,
+        refs: &[Value],
+        filter: &Value,
+        search: &str,
+        offset: u64,
+        limit: usize,
+    ) -> Result<Value> {
+        self.cached_option_page(
+            refs,
+            super::service::string(filter, "field")?,
+            search,
+            offset,
+            limit,
+            filter,
+        )
+    }
+    fn cached_option_page(
+        &self,
+        refs: &[Value],
+        field: &str,
+        search: &str,
+        offset: u64,
+        limit: usize,
+        filter: &Value,
+    ) -> Result<Value> {
         for r in refs {
             self.validate_reference(r)?;
         }
@@ -977,9 +1005,11 @@ impl LocalData {
                     field,
                     search.to_lowercase(),
                     offset,
-                    limit
+                    limit,
+                    filter["hiddenOptions"],
+                    filter["optionOrder"]
                 ]))?,
-                || self.option_page_extra(refs, field, search, offset, limit, None),
+                || self.query_option_page(refs, field, search, offset, limit, None, filter),
             )
             .map(|p| p.0)
     }
@@ -991,6 +1021,19 @@ impl LocalData {
         offset: u64,
         limit: usize,
         extra: Option<(&str, &[Value])>,
+    ) -> Result<Value> {
+        self.query_option_page(refs, field, search, offset, limit, extra, &Value::Null)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn query_option_page(
+        &self,
+        refs: &[Value],
+        field: &str,
+        search: &str,
+        offset: u64,
+        limit: usize,
+        extra: Option<(&str, &[Value])>,
+        filter: &Value,
     ) -> Result<Value> {
         require(
             search.chars().count() <= 1000
@@ -1078,12 +1121,24 @@ impl LocalData {
             } else {
                 format!("SELECT value FROM {source}{where_clause} GROUP BY value")
             };
-            let parameters = if search.is_empty() { Vec::new() } else {
+            let mut parameters = if search.is_empty() { Vec::new() } else {
                 vec![SqlValue::Text(search.into()), SqlValue::Text(kind.clone())]
             };
+            let query = if filter["hiddenOptions"].as_array().is_some_and(|values| !values.is_empty()) {
+                parameters.push(SqlValue::Text(filter["hiddenOptions"].to_string()));
+                format!("SELECT candidate.value FROM ({query}) AS candidate WHERE NOT EXISTS (SELECT 1 FROM json_each(?) AS hidden WHERE hidden.atom IS candidate.value)")
+            } else {
+                query
+            };
             let mut paged = parameters.clone();
+            let order = if filter["optionOrder"].as_array().is_some_and(|values| !values.is_empty()) {
+                paged.push(SqlValue::Text(filter["optionOrder"].to_string()));
+                "COALESCE((SELECT MIN(key) FROM json_each(?) AS preferred WHERE preferred.atom IS candidate.value), 1000), candidate.value"
+            } else {
+                "candidate.value"
+            };
             paged.extend([SqlValue::Integer(limit as i64), SqlValue::Integer(offset as i64)]);
-            let mut statement = db.prepare(&format!("SELECT value,COUNT(*) OVER() FROM ({query}) ORDER BY value LIMIT ? OFFSET ?"))?;
+            let mut statement = db.prepare(&format!("SELECT candidate.value,COUNT(*) OVER() FROM ({query}) AS candidate ORDER BY {order} LIMIT ? OFFSET ?"))?;
             let mut rows = statement.query(params_from_iter(paged.iter()))?;
             let mut values = Vec::new();
             let mut total = 0u64;

@@ -1,0 +1,146 @@
+import type { Config, Document, Filter, ToolCall } from "./types";
+
+const periodMonths = { month: 1, quarter: 3, year: 12 } as const;
+type Period = keyof typeof periodMonths | "week";
+type DateUnit = Period | "day";
+
+function shift(date: Date, count: number, unit: DateUnit) {
+  if (unit === "day" || unit === "week") {
+    date.setUTCDate(date.getUTCDate() + count * (unit === "week" ? 7 : 1));
+    return date;
+  }
+  const day = date.getUTCDate();
+  date.setUTCMonth(date.getUTCMonth() + count * periodMonths[unit], 1);
+  const last = new Date(date);
+  last.setUTCMonth(last.getUTCMonth() + 1, 0);
+  date.setUTCDate(Math.min(day, last.getUTCDate()));
+  return date;
+}
+
+function startOf(date: Date, period: Period) {
+  if (period === "week") {
+    return shift(date, -((date.getUTCDay() + 6) % 7), "day");
+  }
+  const months = periodMonths[period];
+  date.setUTCMonth(Math.floor(date.getUTCMonth() / months) * months, 1);
+  return date;
+}
+
+function evaluate(expression: string, range: boolean, timeZone: string, now: Date) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone, calendar: "iso8601", numberingSystem: "latn",
+    year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(now);
+  const fields = Object.fromEntries(parts.map(part => [part.type, Number(part.value)]));
+  const today = new Date(0);
+  today.setUTCFullYear(fields.year, fields.month - 1, fields.day);
+
+  let input = expression.trim();
+  const consume = (token: string) => {
+    input = input.trimStart();
+    if (!input.startsWith(token)) return false;
+    input = input.slice(token.length);
+    return true;
+  };
+  const expect = (token: string) => {
+    if (!consume(token)) throw Error("无效的日期表达式");
+  };
+  const period = () => {
+    for (const value of ["week", "month", "quarter", "year"] as const) {
+      if (consume(`"${value}"`)) return value;
+    }
+    throw Error("无效的日期周期");
+  };
+  const date = (): Date => {
+    const name = input.trimStart().match(/^[A-Za-z]+/)?.[0];
+    if (!name) throw Error("无效的日期函数");
+    expect(name);
+    expect("(");
+    const result = name === "today" ? new Date(today) : date();
+    if (name === "startOfMonth") {
+      startOf(result, "month");
+    } else if (name === "startOf" || name === "endOf") {
+      expect(",");
+      const unit = period();
+      startOf(result, unit);
+      if (name === "endOf") shift(shift(result, 1, unit), -1, "day");
+    } else if (name === "addDays" || name === "add") {
+      expect(",");
+      const offset = input.trimStart().match(/^[+-]?\d{1,6}/)?.[0];
+      if (offset === undefined) throw Error("无效的日期偏移量");
+      expect(offset);
+      let unit: DateUnit = "day";
+      if (name === "add") {
+        expect(",");
+        unit = consume('"day"') ? "day" : period();
+      }
+      shift(result, Number(offset), unit);
+    } else if (name !== "today") {
+      throw Error("无效的日期函数");
+    }
+    expect(")");
+    return result;
+  };
+  const dates: Date[] = [];
+  if (range) {
+    expect("dateRange");
+    expect("(");
+    dates.push(date());
+    expect(",");
+    dates.push(date());
+    expect(")");
+  } else {
+    dates.push(date());
+  }
+  const values = dates.map(value => value.toISOString().split("T")[0]);
+  if (input.trim() || values.some(value => !/^\d{4}-\d{2}-\d{2}$/.test(value)) ||
+      (range && values[0] > values[1])) return [];
+  return values;
+}
+
+async function dateDefault(doc: Document, filter: Filter, call: ToolCall, now: Date) {
+  try {
+    const values = evaluate(filter.defaultExpression!, filter.op === "range", doc.manifest.meta?.timeZone ?? "UTC", now);
+    if (filter.op === "range" || !values.length) return values;
+    if (filter.hiddenOptions?.includes(values[0])) return [];
+    let offset = 0;
+    while (true) {
+      const page = await call("dashboard_filter_options", {
+        dashboardId: doc.id, expectedRevision: doc.revision,
+        ...(doc.dataVersion ? { dataVersion: doc.dataVersion } : {}),
+        filterId: filter.id, search: values[0], offset, limit: 100,
+      });
+      if (page.values.includes(values[0])) return values;
+      if (!page.hasMore || !page.values.length) return [];
+      offset += page.values.length;
+    }
+  } catch {
+    return [];
+  }
+}
+
+export async function resolveFilterDefaults(doc: Document, call: ToolCall, now = new Date()): Promise<Document> {
+  const changed = new Set<string>();
+  const filters = await Promise.all(doc.manifest.filters.map(async filter => {
+    if (filter.defaultExpression === undefined) return filter;
+    const values = await dateDefault(doc, filter, call, now);
+    if (values.length === filter.values.length && values.every((value, i) => value === filter.values[i])) return filter;
+    filter.componentIds.forEach(id => changed.add(id));
+    return { ...filter, values };
+  }));
+  if (!changed.size) return doc;
+  const unaffected = (values: Config | undefined) =>
+    values && Object.fromEntries(Object.entries(values).filter(([id]) => !changed.has(id)));
+  const computed = doc.computed;
+  return {
+    ...doc,
+    manifest: { ...doc.manifest, filters },
+    computed: computed && {
+      ...computed,
+      components: unaffected(computed.components)!,
+      tables: unaffected(computed.tables)!,
+      grouped: unaffected(computed.grouped),
+      filterUnavailable: unaffected(computed.filterUnavailable),
+    },
+  };
+}

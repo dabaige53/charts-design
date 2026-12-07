@@ -502,7 +502,7 @@ fn static_options(data: &LocalData, manifest: &Value, refs: &Value) -> Result<Va
         if kinds.len() != 1 {
             continue;
         }
-        let page = data.option_page(&sources, field, "", 0, 100)?;
+        let page = data.filter_option_page(&sources, filter, "", 0, 100)?;
         if page["hasMore"] == false && json_bytes(&page["values"])?.len() <= 16 * 1024 {
             output.insert(
                 super::service::string(filter, "id")?.into(),

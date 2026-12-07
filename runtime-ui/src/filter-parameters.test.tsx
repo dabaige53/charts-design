@@ -48,6 +48,18 @@ async function search() {
   await waitFor(() => expect(screen.queryByText("正在读取…")).toBeNull());
 }
 
+// @wu-test type=behavior | scope=FilterParameters 读者查询历史 | protects=没有共享查询服务时读者无法保存并恢复个人筛选
+it("restores a reader's browser query after remount without a shared service", async () => {
+  const onApply = mock();
+  const view = render(<FilterParameters document={doc} filters={filters} onApply={onApply} />);
+  await save("华东");
+  view.unmount();
+  render(<FilterParameters document={doc} filters={filters.map(filter => ({ ...filter, values: [] }))} onApply={onApply} />);
+  await search();
+  fireEvent.click(screen.getByRole("button", { name: /华东/ }));
+  expect(onApply).toHaveBeenCalledWith(new Map(filters.map(filter => [filter.id, filter.values])));
+});
+
 // @wu-test type=behavior | scope=FilterParameters 保存与搜索 | protects=重新打开后找不到命名查询，或恢复时残留旧条件
 it("finds a saved query by partial name after remount and restores its selection", async () => {
   const onApply = mock();

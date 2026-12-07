@@ -142,7 +142,7 @@ export function DashboardApp({
   if (readOnly) return <PreviewPage key={doc.id} document={doc} access={annotationAccess} call={annotationCall || call}
     headers={annotationHeaders} initiallyOpen={annotationsInitiallyOpen}
     onFullscreen={onFullscreen} pageFullscreen={pageFullscreen} collectionCall={readerCollection ? call : undefined}
-    dataCall={call} error={runtime.error} primaryFilterIds={primaryFilterIds} navigation={boards.length > 1 && <ChoiceSelect
+    dataCall={call} download={download} error={runtime.error} primaryFilterIds={primaryFilterIds} navigation={boards.length > 1 && <ChoiceSelect
       label="切换看板" labelHidden value={doc.id} disabled={!!switchingId}
       options={boards.map(board => ({ value: board.id, label: board.title || board.id }))}
       onChange={id => {

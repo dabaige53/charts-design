@@ -85,7 +85,7 @@ export function createStaticQuery(document,read){
     if(!optionSources.has(source))optionSources.set(source,++sourceSequence);
     return optionSources.get(source);
   }
-  function cachedOptions(key,search,compute){
+  function cachedOptions(key,search,order,compute){
     let entry=optionPages.get(key);
     if(entry){optionPages.delete(key);optionBytes-=entry.bytes;}
     else{
@@ -102,7 +102,8 @@ export function createStaticQuery(document,read){
     if(entry.search!==search){
       // Keep one recent search per immutable source; paging never re-sorts it.
       // Filter before sorting to preserve mixed scalar comparison semantics.
-      entry.values=(search?entry.candidates.filter(value=>String(value).toLocaleLowerCase().includes(search)):[...entry.candidates]).sort(compareValue);
+      entry.values=(search?entry.candidates.filter(value=>String(value).toLocaleLowerCase().includes(search)):[...entry.candidates])
+        .sort((a,b)=>(order.get(a)??order.size)-(order.get(b)??order.size)||compareValue(a,b));
       entry.search=search;entry.bytes=entry.sourceBytes+entry.values.length*8+search.length*2;
     }
     if(entry.bytes<=optionBudget){
@@ -127,12 +128,14 @@ export function createStaticQuery(document,read){
       }
       return [{rows:await rowsFor(id,[]),field:filter.field}];
     }));
-    const inputs=groups.flat(),key=JSON.stringify([Array.isArray(prepared),inputs.map(({rows,field,missingAsNull=true})=>[sourceId(rows),field,missingAsNull])]);
-    return cachedOptions(key,search,()=>{
-      if(Array.isArray(prepared))return prepared;
+    const hidden=new Set(filter.hiddenOptions),order=new Map();
+    for(const value of filter.optionOrder??[])if(!order.has(value))order.set(value,order.size);
+    const inputs=groups.flat(),key=JSON.stringify([Array.isArray(prepared),inputs.map(({rows,field,missingAsNull=true})=>[sourceId(rows),field,missingAsNull]),filter.hiddenOptions,filter.optionOrder]);
+    return cachedOptions(key,search,order,()=>{
+      if(Array.isArray(prepared))return prepared.filter(value=>!hidden.has(value));
       const values=new Map();
       for(const {rows,field,missingAsNull=true}of inputs)for(const row of rows){
-        const value=field===null?row:missingAsNull?row[field]??null:row[field];values.set(JSON.stringify(value),value);
+        const value=field===null?row:missingAsNull?row[field]??null:row[field];if(!hidden.has(value))values.set(JSON.stringify(value),value);
       }
       return [...values.values()];
     });

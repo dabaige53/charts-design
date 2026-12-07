@@ -12,6 +12,97 @@ fn service(temp: &TempDir) -> Service {
     .unwrap()
 }
 
+// @wu-test type=integration | scope=dashboard_submit 和 dashboard_filter_options | protects=候选配置绕过保存校验、跨分页顺序错误或隐藏选项改变数据范围
+#[test]
+fn saves_filter_presentation_and_validates_date_expressions() {
+    let temp = TempDir::new().unwrap();
+    let service = service(&temp);
+    let filter = json!({
+        "id":"day","label":"日期","field":"day","op":"in","values":[],
+        "componentIds":["detail"],"hiddenOptions":["2026-12-02"],
+        "optionOrder":["2026-12-04","2026-12-01"],"defaultExpression":"addDays(today(), -1)"
+    });
+    let saved = service.call("dashboard_submit", &json!({
+        "dashboardId":"board", "createTitle":"销售", "operations":[
+            {"op":"put_source","id":"fixture","value":{"kind":"fixture","name":"销售"}},
+            {"op":"put_dataset","id":"sales","meta":{"sourceId":"fixture","fields":{"day":{"type":"date"}}},
+             "rows":[{"day":"2026-12-01"},{"day":"2026-12-02"},{"day":"2026-12-03"},{"day":"2026-12-04"}]},
+            {"op":"put_component","id":"detail","value":{"kind":"table","title":"销售","datasetId":"sales"}},
+            {"op":"set_meta","value":{"timeZone":"Asia/Shanghai"}},
+            {"op":"set_filters","value":[filter,
+                {"id":"rawDay","label":"全部日期","field":"day","op":"in","values":[],"componentIds":["detail"]},
+                {"id":"week","label":"业务周","field":"day","op":"range","values":[],"componentIds":["detail"],
+                 "defaultExpression":"dateRange(startOf(add(today(), -1, \"week\"), \"week\"), endOf(add(today(), -1, \"week\"), \"week\"))"}
+            ]}
+        ]
+    })).unwrap();
+    assert_eq!(saved["ok"], true);
+    let doc = service.store.get("board", false).unwrap();
+    assert_eq!(doc["manifest"]["filters"][0], filter);
+    assert_eq!(doc["manifest"]["meta"]["timeZone"], "Asia/Shanghai");
+    let page = |id: &str, search: &str, offset: u64, limit: u64| {
+        service.call("dashboard_filter_options", &json!({
+            "dashboardId":"board","filterId":id,"search":search,"offset":offset,"limit":limit
+        })).unwrap()
+    };
+    let first = page("day", "2026-12", 0, 2);
+    assert_eq!(first["values"], json!(["2026-12-04", "2026-12-01"]));
+    assert_eq!(first["hasMore"], true);
+    assert_eq!(first["totalValues"], 3);
+    let second = page("day", "2026-12", 2, 2);
+    assert_eq!(second["values"], json!(["2026-12-03"]));
+    assert_eq!(second["hasMore"], false);
+    assert_eq!(page("day", "2026-12", 9, 2)["totalValues"], 3);
+    assert_eq!(
+        page("rawDay", "2026-12", 0, 2)["values"],
+        json!(["2026-12-01", "2026-12-02"])
+    );
+    let view = service
+        .call(
+            "dashboard_view",
+            &json!({
+                "dashboardId":"board","responseMode":"patch","componentIds":["detail"]
+            }),
+        )
+        .unwrap();
+    assert_eq!(view["computed"]["tables"]["detail"]["totalRows"], 4);
+    let preview = service
+        .call(
+            "workspace_preview",
+            &json!({
+                "dashboardId":"board", "expectedRevision":doc["revision"]
+            }),
+        )
+        .unwrap();
+    assert_eq!(preview["document"]["manifest"]["filters"][0], filter);
+    assert_eq!(
+        preview["document"]["manifest"]["meta"]["timeZone"],
+        "Asia/Shanghai"
+    );
+
+    for expression in [
+        "tomorrow()",
+        "addDays(today(), 1.5)",
+        "dateRange(today(), today())",
+        "today() + 1",
+        "add(today(), -1, \"businessDay\")",
+        "endOf(today(), \"day\")",
+    ] {
+        let mut invalid = filter.clone();
+        invalid["defaultExpression"] = json!(expression);
+        let args = json!({
+            "dashboardId":"board","expectedRevision":doc["revision"],
+            "operations":[{"op":"set_filters","value":[invalid]}]
+        });
+        let error = service.call("dashboard_patch", &args).unwrap_err();
+        assert!(error.message.contains("defaultExpression"));
+    }
+    assert_eq!(
+        service.store.get("board", false).unwrap()["revision"],
+        doc["revision"]
+    );
+}
+
 // @wu-test type=boundary | scope=doctor 筛选器标题 | protects=含数字的标题通过检查或数字选项被误报
 #[test]
 fn doctor_rejects_digits_only_in_filter_titles() {

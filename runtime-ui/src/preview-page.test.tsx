@@ -1,11 +1,27 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { expect, it, mock } from "bun:test";
+import { expect, it, mock, setSystemTime } from "bun:test";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { PreviewPage } from "./preview-page";
+import { createVersionReader } from "./cos-client";
+import { resolveFilterDefaults } from "./filter-defaults";
 import type { Config, Document } from "./types";
+import type { Download } from "./host";
 
-// @wu-test type=integration | scope=PreviewPage 发布预览 | protects=全屏或图表操作缺失、出现编辑或导出，或筛选直接调用远端工作区
-it("expands a chart and filters the embedded data on a read-only page", async () => {
+class VisibleObserver {
+  constructor(private notify: IntersectionObserverCallback) {}
+  observe() { this.notify([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver); }
+  unobserve() {}
+  disconnect() {}
+}
+
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+// @wu-test type=integration | scope=PreviewPage 发布预览 | protects=读者导出丢失后续页或表格设置、沿用上一次筛选，或显示作者操作
+it("downloads chart data and all matching table pages using the latest filters", async () => {
   const doc: Document = {
     id: "sales", revision: 1,
     manifest: {
@@ -15,24 +31,25 @@ it("expands a chart and filters the embedded data on a read-only page", async ()
         trend: { kind: "legacy", family: "chart", title: "销售趋势", config: {
           renderer: "html", html: "<p>趋势</p>", table: { headers: ["数值"], rows: [[42]] },
         } },
-        orders: { kind: "table", title: "订单", datasetId: "sales" },
+        orders: { kind: "table", title: "订单", datasetId: "sales",
+          presentation: { tableState: { columns: ["order", "region", "internal"], visible: ["order", "region"] } } },
       },
-      datasets: { sales: { fields: { region: { label: "地区", type: "string" } } } },
+      datasets: { sales: { fields: {
+        region: { label: "地区", type: "string" },
+        order: { label: "订单号", type: "number" },
+        internal: { label: "备注", type: "string" },
+      } } },
       filters: [{ id: "region", label: "地区", field: "region", op: "contains", alwaysVisible: true,
         values: [], componentIds: ["orders"] }],
     },
-    snapshot: { datasets: { sales: [{ region: "华东" }, { region: "华南" }] } },
-    computed: { components: { orders: { columns: [{ key: "region", title: "地区" }],
-      rows: [{ region: "华东" }, { region: "华南" }] } }, tables: {} },
+    snapshot: { datasets: { sales: [
+      ...Array.from({ length: 10001 }, (_, order) => ({ region: "华东", order, internal: "未显示" })),
+      { region: "华南", order: 10001 },
+    ] } },
   };
   const replacements = [
-    [globalThis, "IntersectionObserver", class {
-      constructor(private notify: IntersectionObserverCallback) {}
-      observe() { this.notify([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver); }
-      unobserve() {}
-      disconnect() {}
-    }],
-    [globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }],
+    [globalThis, "IntersectionObserver", VisibleObserver],
+    [globalThis, "ResizeObserver", ResizeObserverStub],
     [globalThis, "NodeFilter", window.NodeFilter],
     [globalThis, "HTMLInputElement", window.HTMLInputElement],
     [window, "matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} })],
@@ -44,9 +61,11 @@ it("expands a chart and filters the embedded data on a read-only page", async ()
   });
   const fetchFromServer = globalThis.fetch;
   const request = mock(async () => { throw Error("预览应使用包内数据"); });
+  const downloads: { name: string; text: string }[] = [];
+  const download: Download = async ({ name, blob }) => { downloads.push({ name, text: await blob.text() }); };
   globalThis.fetch = request as unknown as typeof fetch;
   try {
-    render(<TooltipProvider><PreviewPage document={doc} published /></TooltipProvider>);
+    render(<TooltipProvider><PreviewPage document={doc} published download={download} /></TooltipProvider>);
     expect(screen.getByRole("button", { name: "页面全屏" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "采集配置" })).toBeNull();
     expect(screen.getByRole("button", { name: "业务口径" })).toBeTruthy();
@@ -54,12 +73,28 @@ it("expands a chart and filters the embedded data on a read-only page", async ()
     const dialog = within(await screen.findByRole("dialog", { name: /销售趋势/ }));
     fireEvent.click(dialog.getByRole("button", { name: "显示数据表" }));
     expect(await dialog.findByRole("cell", { name: "42" })).toBeTruthy();
+    fireEvent.keyDown(dialog.getByRole("button", { name: "更多图表操作" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "导出 CSV" }));
+    await waitFor(() => expect(downloads[0]).toEqual({ name: "trend.csv", text: '"数值"\r\n"42"' }));
     fireEvent.click(dialog.getByRole("button", { name: "还原图表" }));
-    expect(await screen.findByText("华南")).toBeTruthy();
+    await screen.findByRole("button", { name: "订单号" });
+    fireEvent.click(screen.getByRole("button", { name: "订单号" }));
+    fireEvent.click(screen.getByRole("button", { name: "订单号" }));
     fireEvent.change(screen.getByRole("textbox", { name: "地区" }), { target: { value: "华东" } });
-    await waitFor(() => expect(Boolean(screen.queryByText("华南"))).toBe(false));
-    expect(screen.getByText("华东")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "导出 CSV" }));
+    await waitFor(() => expect(downloads).toHaveLength(2));
+    const lines = downloads[1].text.split("\r\n");
+    expect(downloads[1].name).toBe("orders.csv");
+    expect(lines).toHaveLength(10002);
+    expect(lines[0]).toBe('"订单号","地区"');
+    expect(lines[1]).toBe('"10000","华东"');
+    expect(lines.at(-1)).toBe('"0","华东"');
+    expect(downloads[1].text).not.toContain("华南");
+    fireEvent.change(screen.getByRole("textbox", { name: "地区" }), { target: { value: "华南" } });
+    fireEvent.click(screen.getByRole("button", { name: "导出 CSV" }));
+    await waitFor(() => expect(downloads[2]?.text).toBe('"订单号","地区"\r\n"10001","华南"'));
     expect(screen.queryByRole("button", { name: "编辑布局" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "保存列配置" })).toBeNull();
     expect(screen.queryByRole("button", { name: "导出 HTML" })).toBeNull();
     expect(request).not.toHaveBeenCalled();
   } finally {
@@ -70,6 +105,89 @@ it("expands a chart and filters the embedded data on a read-only page", async ()
       else Reflect.deleteProperty(target, key);
     }
   }
+});
+
+const dateDashboard: Document = {
+  id: "sales", revision: 1,
+  manifest: {
+    title: "门店看板", metrics: {}, layout: {}, meta: { timeZone: "Asia/Shanghai" },
+    components: { orders: { kind: "table", title: "订单", datasetId: "sales" } },
+    datasets: { sales: { fields: { day: { label: "日期", type: "date" } } } },
+    filters: [
+      { id: "day", label: "业务日期", field: "day", op: "in", selectionMode: "single",
+        values: ["2026-12-06"], componentIds: ["orders"], hiddenOptions: ["2026-12-09"],
+        optionOrder: ["2026-12-08", "2026-12-07"], defaultExpression: "addDays(today(), -1)" },
+    ],
+  },
+  snapshot: { datasets: { sales: ["06", "07", "08", "09"].map(day => ({ day: `2026-12-${day}` })) } },
+};
+
+// @wu-test type=integration | scope=PreviewPage 发布读者筛选 | protects=跨时区重开时沿用旧默认值、隐藏项仍可选择或读者无法手动覆盖默认值
+it("applies yesterday in dashboard time, orders visible choices and allows a reader override", async () => {
+  const observer = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver");
+  const resizeObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+  const matchMedia = Object.getOwnPropertyDescriptor(window, "matchMedia");
+  Object.defineProperty(globalThis, "IntersectionObserver", { configurable: true, value: VisibleObserver });
+  Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: ResizeObserverStub });
+  Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
+  const open = () => render(<TooltipProvider><PreviewPage document={dateDashboard} published /></TooltipProvider>);
+  try {
+    setSystemTime(new Date("2026-12-07T16:30:00Z"));
+    const first = open();
+    expect(await screen.findByRole("cell", { name: "2026-12-07" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("combobox", { name: /业务日期/ }));
+    await screen.findByRole("option", { name: "2026-12-08" });
+    expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["2026-12-08", "2026-12-07", "2026-12-06"]);
+    fireEvent.click(screen.getByRole("option", { name: "2026-12-06" }));
+    expect(await screen.findByRole("cell", { name: "2026-12-06" })).toBeTruthy();
+    expect(screen.queryByRole("cell", { name: "2026-12-07" })).toBeNull();
+    first.unmount();
+
+    setSystemTime(new Date("2026-12-08T16:30:00Z"));
+    const second = open();
+    expect(await screen.findByRole("cell", { name: "2026-12-08" })).toBeTruthy();
+    expect(screen.queryByRole("cell", { name: "2026-12-06" })).toBeNull();
+    second.unmount();
+
+    setSystemTime(new Date("2026-12-09T16:30:00Z"));
+    open();
+    expect((await screen.findByRole("combobox", { name: /业务日期/ })).textContent).toContain("全部");
+    expect(await screen.findByRole("cell", { name: "2026-12-09" })).toBeTruthy();
+  } finally {
+    cleanup();
+    setSystemTime();
+    if (observer) Object.defineProperty(globalThis, "IntersectionObserver", observer);
+    else Reflect.deleteProperty(globalThis, "IntersectionObserver");
+    if (resizeObserver) Object.defineProperty(globalThis, "ResizeObserver", resizeObserver);
+    else Reflect.deleteProperty(globalThis, "ResizeObserver");
+    if (matchMedia) Object.defineProperty(window, "matchMedia", matchMedia);
+    else Reflect.deleteProperty(window, "matchMedia");
+  }
+});
+
+// @wu-test type=boundary | scope=日期默认表达式 | protects=无效结果覆盖页面查询，或跨周、季度和闰年月末的日期边界计算错误
+it("clears invalid date defaults and evaluates a valid date range", async () => {
+  const entry = dateDashboard.manifest.filters[0];
+  const doc = { ...dateDashboard, manifest: { ...dateDashboard.manifest, filters: [
+    { ...entry, defaultExpression: "today()" },
+    { ...entry, id: "invalid", defaultExpression: "unknown()" },
+    { ...entry, id: "range", op: "range" as const, defaultExpression: "dateRange(startOfMonth(today()), today())" },
+    { ...entry, id: "reversed", op: "range" as const, defaultExpression: "dateRange(today(), startOfMonth(today()))" },
+  ] } };
+  const read = createVersionReader(doc, "").call;
+  const result = await resolveFilterDefaults(doc, read, new Date("2026-12-09T16:30:00Z"));
+  expect(result.manifest.filters.map(filter => filter.values)).toEqual([[], [], ["2026-12-01", "2026-12-10"], []]);
+  const periods = { ...doc, manifest: { ...doc.manifest, filters: [
+    { ...entry, id: "week", op: "range" as const, defaultExpression: 'dateRange(startOf(add(today(), -1, "week"), "week"), endOf(add(today(), -1, "week"), "week"))' },
+    { ...entry, id: "quarter", op: "range" as const, defaultExpression: 'dateRange(startOf(today(), "quarter"), endOf(today(), "quarter"))' },
+    { ...entry, id: "year", op: "range" as const, defaultExpression: 'dateRange(startOf(today(), "year"), endOf(today(), "year"))' },
+    { ...entry, id: "month", op: "range" as const, defaultExpression: 'dateRange(add(today(), -1, "month"), today())' },
+  ] } };
+  const resolved = await resolveFilterDefaults(periods, read, new Date("2024-03-31T12:00:00Z"));
+  expect(resolved.manifest.filters.map(filter => filter.values)).toEqual([
+    ["2024-03-18", "2024-03-24"], ["2024-01-01", "2024-03-31"],
+    ["2024-01-01", "2024-12-31"], ["2024-02-29", "2024-03-31"],
+  ]);
 });
 
 // @wu-test type=integration | scope=PreviewPage 发布链接的采集配置 | protects=读者看不到定时规则、可以修改规则或采集后不刷新日志

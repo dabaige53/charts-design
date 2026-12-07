@@ -59,13 +59,14 @@ export function FilterParameters({
   tableId,
   call,
 }: {
-  call: ToolCall;
+  call?: ToolCall;
   tableId?: string;
   document: Document;
   filters: Filter[];
   onApply: (updates: ReadonlyMap<string, FilterValue[]>) => void;
 }) {
-  const prefix = `charts-design:query:${JSON.stringify([doc.id, doc.publication?.shareId, tableId])}:`;
+  const scopeId = doc.publication?.shareId ?? (call ? null : window.location.pathname);
+  const prefix = `charts-design:query:${JSON.stringify([doc.id, scopeId, tableId])}:`;
   const [mode, setMode] = useState<"save" | "search" | null>(null);
   const [text, setText] = useState("");
   const [queries, setQueries] = useState<SavedQuery[]>([]);
@@ -94,11 +95,11 @@ export function FilterParameters({
     if (mode === "search") {
       setQueries([]);
       try {
-        const { queries: shared } = await call("dashboard_saved_queries", scope);
+        const shared = call ? (await call("dashboard_saved_queries", scope)).queries : [];
         if (!Array.isArray(shared)) throw Error("服务端未返回查询历史。");
         if (current !== request.current) return;
         setQueries(shared);
-        if (doc.savedQueriesEndpoint) return;
+        if (call && doc.savedQueriesEndpoint) return;
         // Older versions saved private queries in this browser.
         // Storage restrictions must not prevent reading server results.
         try {
@@ -111,7 +112,7 @@ export function FilterParameters({
           }
           setQueries([...shared, ...legacy]);
         } catch {
-          setError("已读取共享查询，无法读取此浏览器的旧记录。");
+          setError(call ? "已读取共享查询，无法读取此浏览器的旧记录。" : "无法读取此浏览器的查询记录。");
         }
       } catch (error) {
         if (current === request.current) setError((error as Error).message);
@@ -129,8 +130,14 @@ export function FilterParameters({
     setError("");
     const conditions = Object.fromEntries(filters.filter(f => f.values.length).map(f => [f.id, f.values]));
     try {
-      const result = await call("dashboard_save_query", { ...scope, name, conditions });
-      if (result.saved !== true) throw Error("服务端未确认保存，请查看历史后重试。");
+      if (call) {
+        const result = await call("dashboard_save_query", { ...scope, name, conditions });
+        if (result.saved !== true) throw Error("服务端未确认保存，请查看历史后重试。");
+      } else {
+        const key = prefix + name;
+        if (window.localStorage.getItem(key) !== null) throw Error("已有同名查询，请换一个名称。");
+        window.localStorage.setItem(key, JSON.stringify(conditions));
+      }
       if (current !== request.current) return;
       setStatus(`已保存「${name}」。`);
       setMode(null);

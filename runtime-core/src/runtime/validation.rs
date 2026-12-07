@@ -609,15 +609,30 @@ pub fn validate(doc: &Value) -> Result<()> {
         "manifest.meta must be an object",
     )?;
     need(
-        metadata
-            .keys()
-            .all(|k| ["subtitle", "org", "system", "statusText", "iconKey"].contains(&k.as_str())),
+        metadata.keys().all(|k| {
+            [
+                "subtitle",
+                "org",
+                "system",
+                "statusText",
+                "iconKey",
+                "timeZone",
+            ]
+            .contains(&k.as_str())
+        }),
         "Unknown page metadata field",
     )?;
     for (k, v) in metadata {
         need(
             string_len(v, 0, 1000),
             format!("meta.{k} must contain 0-1000 characters"),
+        )?;
+    }
+    if let Some(zone) = metadata.get("timeZone") {
+        need(
+            zone.as_str()
+                .is_some_and(|zone| zone.parse::<chrono_tz::Tz>().is_ok()),
+            "meta.timeZone must be an IANA time zone",
         )?;
     }
     need(
@@ -1158,6 +1173,75 @@ pub fn validate(doc: &Value) -> Result<()> {
 #[path = "../../tests/unit/validation_existing.rs"]
 mod runtime_validation_tests;
 
+fn validate_date_expression(mut expression: &str, range: bool) -> Option<()> {
+    fn consume(input: &mut &str, token: &str) -> Option<()> {
+        *input = input.trim_start().strip_prefix(token)?;
+        Some(())
+    }
+
+    fn date(input: &mut &str) -> Option<()> {
+        let text = input.trim_start();
+        let name_end = text.bytes().take_while(u8::is_ascii_alphabetic).count();
+        let (name, rest) = text.split_at(name_end);
+        *input = rest;
+        consume(input, "(")?;
+        match name {
+            "today" => {}
+            "startOfMonth" => date(input)?,
+            "addDays" | "add" => {
+                date(input)?;
+                consume(input, ",")?;
+                let number = input.trim_start();
+                let digits = number.strip_prefix(['-', '+']).unwrap_or(number);
+                let length = digits.bytes().take_while(u8::is_ascii_digit).count();
+                if !(1..=6).contains(&length) {
+                    return None;
+                }
+                *input = &digits[length..];
+                if name == "add" {
+                    unit(input, true)?;
+                }
+            }
+            "startOf" | "endOf" => {
+                date(input)?;
+                unit(input, false)?;
+            }
+            _ => return None,
+        }
+        consume(input, ")")
+    }
+
+    fn unit(input: &mut &str, allow_day: bool) -> Option<()> {
+        consume(input, ",")?;
+        ["\"week\"", "\"month\"", "\"quarter\"", "\"year\""]
+            .into_iter()
+            .chain(allow_day.then_some("\"day\""))
+            .find_map(|value| consume(input, value))
+    }
+
+    if range {
+        consume(&mut expression, "dateRange")?;
+        consume(&mut expression, "(")?;
+        date(&mut expression)?;
+        consume(&mut expression, ",")?;
+        date(&mut expression)?;
+        consume(&mut expression, ")")?;
+    } else {
+        date(&mut expression)?;
+    }
+    expression.trim().is_empty().then_some(())
+}
+
+fn filter_value_matches(value: &Value, kind: &str) -> bool {
+    value.is_null()
+        || match kind {
+            "number" => is_finite_number(value),
+            "string" | "date" => value.is_string(),
+            "boolean" => value.is_boolean(),
+            _ => false,
+        }
+}
+
 pub(crate) fn validate_filters(m: &Value, filters: &Value) -> Result<()> {
     let components = m["components"].as_object().unwrap();
     let filters = filters
@@ -1177,6 +1261,29 @@ pub(crate) fn validate_filters(m: &Value, filters: &Value) -> Result<()> {
         let values = f["values"]
             .as_array()
             .ok_or_else(|| Error::new("INVALID_DOCUMENT", "Filter values must be an array"))?;
+        let mut option_lists = Vec::new();
+        for key in ["hiddenOptions", "optionOrder"] {
+            if let Some(list) = f.get(key) {
+                let list = list
+                    .as_array()
+                    .filter(|list| list.len() <= 1000)
+                    .ok_or_else(|| {
+                        Error::new(
+                            "INVALID_DOCUMENT",
+                            format!("{key} must contain at most 1000 options"),
+                        )
+                    })?;
+                need(op == "in", format!("{key} requires a selection filter"))?;
+                option_lists.push(list);
+            }
+        }
+        if let Some(expression) = f.get("defaultExpression") {
+            need(
+                matches!(op, "in" | "range") && string_len(expression, 1, 240)
+                    && expression.as_str().is_some_and(|text| validate_date_expression(text, op == "range").is_some()),
+                "Invalid defaultExpression: expected a date for selection or dateRange(from, to) for a range",
+            )?;
+        }
         need(
             choice(f, "selectionMode", "multiple", &["single", "multiple"]),
             "Unknown filter selection mode",
@@ -1252,16 +1359,18 @@ pub(crate) fn validate_filters(m: &Value, filters: &Value) -> Result<()> {
                 need(kind == "string", "Search filter requires a string field")?;
             }
             need(
-                values.iter().all(|v| {
-                    v.is_null()
-                        || match kind {
-                            "number" => is_finite_number(v),
-                            "string" | "date" => v.is_string(),
-                            "boolean" => v.is_boolean(),
-                            _ => false,
-                        }
-                }),
+                values.iter().all(|v| filter_value_matches(v, kind)),
                 "Filter value type differs from its field",
+            )?;
+            need(
+                option_lists
+                    .iter()
+                    .all(|list| list.iter().all(|v| filter_value_matches(v, kind))),
+                "Filter option type differs from its field",
+            )?;
+            need(
+                f.get("defaultExpression").is_none() || kind == "date",
+                "defaultExpression requires a date field",
             )?;
             if op == "range" && !values.is_empty() {
                 let ordered = if kind == "number" {

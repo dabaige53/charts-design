@@ -30,6 +30,9 @@ export type Filter = {
   alwaysVisible?: boolean;
   required?: boolean;
   scope?: "report" | "table";
+  hiddenOptions?: (string | number | boolean | null)[];
+  optionOrder?: (string | number | boolean | null)[];
+  defaultExpression?: string;
   values: any[];
   componentIds: string[];
 };

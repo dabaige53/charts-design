@@ -212,7 +212,7 @@ export function FilterBar({
             </IconAction>
           )}
         </div>
-        {(!readOnly || queryCall) && !!declared.length && <FilterParameters call={queryCall ?? call} tableId={tableId} document={doc} filters={declared} onApply={onApply} />}
+        {!!declared.length && <FilterParameters call={readOnly ? queryCall : call} tableId={tableId} document={doc} filters={declared} onApply={onApply} />}
       </div>
       {!!advanced.length && (
         <div className="filter-advanced-row" data-expanded={expanded} inert={!expanded}>

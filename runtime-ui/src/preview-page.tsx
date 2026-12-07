@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { MessageSquareText } from "lucide-react";
 import { ComponentView } from "./component-view";
 import { createVersionReader } from "./cos-client";
@@ -13,20 +13,44 @@ import { createAnnotationClient } from "./annotation-client";
 import { Button } from "./ui";
 import { PageFullscreenAction } from "./controls";
 import { toggleDocumentFullscreen } from "./fullscreen";
-import type { AnnotationAccess, Document, Filter, ToolCall } from "./types";
+import { browserDownload, csvBlob, type Download } from "./host";
+import { resolveFilterDefaults } from "./filter-defaults";
+import type { AnnotationAccess, Config, Document, Filter, TableState, ToolCall } from "./types";
 
 const ignore = () => {};
 
-export function PreviewPage({
-  document: initial, access = initial.annotationAccess, call, headers, initiallyOpen = false, dataCall, error, primaryFilterIds, navigation,
-  onFullscreen, pageFullscreen, published = false, collectionCall, queryCall,
-}: {
+type PreviewPageProps = {
   document: Document; access?: AnnotationAccess; call?: ToolCall; headers?: () => Record<string, string>;
   initiallyOpen?: boolean; dataCall?: ToolCall; error?: string; primaryFilterIds?: string[]; navigation?: ReactNode;
   onFullscreen?: () => void; pageFullscreen?: boolean; published?: boolean; collectionCall?: ToolCall; queryCall?: ToolCall;
-}) {
+  download?: Download;
+};
+
+export function PreviewPage(props: PreviewPageProps) {
+  const { document: initial, dataCall } = props;
   const read = useMemo(() => dataCall
     ?? createVersionReader({ ...initial, staticFiles: undefined }, "").call, [initial, dataCall]);
+  const hasDefaults = initial.manifest.filters.some(filter => filter.defaultExpression !== undefined);
+  const [resolved, setResolved] = useState<{ document: Document; read: ToolCall }>();
+  useEffect(() => {
+    if (!hasDefaults) return;
+    let current = true;
+    void resolveFilterDefaults(initial, read).then(document => {
+      if (current) setResolved({ document, read });
+    });
+    return () => { current = false; };
+  }, [initial, read, hasDefaults]);
+  if (hasDefaults && resolved?.document.id !== initial.id) {
+    return <p role="status" className="p-6">正在应用默认筛选…</p>;
+  }
+  const page = hasDefaults && resolved ? resolved : { document: initial, read };
+  return <PreviewContent {...props} {...page} />;
+}
+
+function PreviewContent({
+  document: initial, access = initial.annotationAccess, call, headers, initiallyOpen = false, dataCall, error, primaryFilterIds, navigation,
+  onFullscreen, pageFullscreen, published = false, collectionCall, queryCall, download = browserDownload, read,
+}: PreviewPageProps & { read: ToolCall }) {
   const runtime = useDashboardRuntime(initial, read, !dataCall);
   const doc = runtime.document;
   const fullscreen = onFullscreen ?? (published && document.fullscreenEnabled ? () => {
@@ -48,8 +72,46 @@ export function PreviewPage({
     call={read} readOnly queryCall={queryCall} tableId={tableId} primaryFilterIds={tableId ? undefined : primaryFilterIds}
     onChange={runtime.setFilter} onApply={runtime.setFilters}
     onClear={() => runtime.setFilters(new Map(items.map(filter => [filter.id, []])))} />;
+  const exportTable = async (id: string, state: TableState | undefined) => {
+    const component = doc.manifest.components[id];
+    const config = doc.computed?.components[id] ?? component.config ?? component.presentation ?? {};
+    const settings = { ...config.tableState, ...state };
+    const pageSize = 9999;
+    let totalRows: number | undefined;
+    let columns: Config[] = [];
+    const rows: unknown[][] = [];
+    for (let page = 1; totalRows === undefined || rows.length < totalRows; page++) {
+      // Use the same scoped read as the table, with the filter and sort state captured at click time.
+      const result = await read("dashboard_view", {
+        dashboardId: doc.id, expectedRevision: doc.revision,
+        ...(doc.dataVersion ? { dataVersion: doc.dataVersion } : {}),
+        filters, componentIds: [id], responseMode: "patch",
+        tableStates: { [id]: { ...settings, page, pageSize } },
+      });
+      const table = result.computed?.tables?.[id];
+      const data = result.computed?.components?.[id];
+      if (result.id !== doc.id || result.revision !== doc.revision || !table ||
+          table.page !== page || table.pageSize !== pageSize ||
+          !Number.isSafeInteger(table.totalRows) || table.totalRows < 0 ||
+          (totalRows !== undefined && table.totalRows !== totalRows) ||
+          !Array.isArray(data?.rows) || data.rows.length !== Math.min(pageSize, table.totalRows - rows.length)) {
+        throw Error("未能读取完整的表格数据，请重试。");
+      }
+      if (page === 1) {
+        totalRows = table.totalRows;
+        const specs: Config[] = data.columns;
+        columns = (settings.columns ?? specs.map(column => column.key))
+          .filter((key: string) => !settings.visible || settings.visible.includes(key))
+          .map((key: string) => specs.find(column => column.key === key))
+          .filter(Boolean);
+      }
+      for (const row of data.rows) rows.push(columns.map(column => row[column.key]));
+    }
+    const blob = csvBlob(columns.map(column => column.title || column.label || column.key), rows);
+    await download({ name: `${id}.csv`, mimeType: "text/csv", blob });
+  };
   const render = (id: string) => {
-    const { binding, datasetId } = doc.manifest.components[id];
+    const { binding, datasetId, family, kind } = doc.manifest.components[id];
     const bound = Boolean(binding?.datasetId || datasetId || doc.staticComponentDatasets?.[id]);
     const tableState = runtime.view.tables[id];
     const linked = binding?.categoryField && linkageConsumers(doc, id, binding.categoryField).length;
@@ -60,6 +122,8 @@ export function PreviewPage({
         onSelect={linked ? point => runtime.selectPoint(id, point) : undefined}
         selectedName={runtime.view.linkageSource === id
           ? (runtime.view.linkageValue ?? filters.find(filter => filter.id === "runtime-linkage")?.values[0]) : undefined}
+        download={download}
+        onExport={bound && (family || kind) === "table" ? () => exportTable(id, tableState) : undefined}
         onReadData={bound ? state => read("component_data", {
           dashboardId: doc.id, componentId: id, expectedRevision: doc.revision,
           ...(doc.dataVersion ? { dataVersion: doc.dataVersion } : {}),
@@ -80,9 +144,7 @@ export function PreviewPage({
         {access?.canRead && client && <Button size="icon" variant="ghost" aria-label={canAnnotate ? "添加位置批注" : "查看批注"}
           aria-pressed={notesOpen} onClick={() => setNotesOpen(!notesOpen)}><MessageSquareText /></Button>}</div>
     </header>
-    <main className={report ? "analytical-report-page" : "mx-auto max-w-[1800px] p-4"} onClickCapture={event => {
-      if ((event.target as Element).closest("a")) event.preventDefault();
-    }}>
+    <main className={report ? "analytical-report-page" : "mx-auto max-w-[1800px] p-4"}>
       {runtime.error && <Alert variant="destructive"><AlertDescription>{runtime.error}</AlertDescription></Alert>}
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
       {renderFilters(report ? filters.filter(filter => filter.scope !== "table" &&

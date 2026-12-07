@@ -217,6 +217,8 @@ impl Service {
             Sha256::digest(serde_json::to_vec(&json!([
                 assets::backend_build_id(),
                 filter["field"],
+                filter["hiddenOptions"],
+                filter["optionOrder"],
                 versions
             ]))?)
         );

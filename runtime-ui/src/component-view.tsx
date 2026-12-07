@@ -228,6 +228,9 @@ export function ComponentView({
     !!doc.computed?.grouped?.[id] ||
     !!doc.computed?.components?.[id] ||
     (!c.datasetId && !c.binding);
+  const canDownloadChart = ready && (!preview || (!loading && !error && !filterUnavailable));
+  const showEmptyReaderTable = preview && family === "table" && !!onExport &&
+    !missingRequiredFilter && !error && config.rows?.length === 0;
   const run = (action: () => Promise<void>) => {
     setActionError("");
     void action().catch((e) => {
@@ -305,9 +308,9 @@ export function ComponentView({
                   onGrain={!custom && config.hasGranularity ? onGrain : undefined}
                   showTable={table}
                   onToggle={hasChartTable ? () => setTable(!table) : undefined}
-                  onExport={!preview && ready && hasChartTable ? () => run(csv) : undefined}
+                  onExport={canDownloadChart && hasChartTable ? () => run(csv) : undefined}
                   onImage={
-                    !preview && !table && ready && hasChartImage
+                    !table && canDownloadChart && hasChartImage
                       ? () =>
                           run(async () =>
                             download({
@@ -319,9 +322,8 @@ export function ComponentView({
                       : undefined
                   }
                   onCopy={
-                    !preview &&
                     !table &&
-                    ready &&
+                    canDownloadChart &&
                     hasChartImage &&
                     typeof navigator.clipboard?.write === "function" &&
                     typeof ClipboardItem !== "undefined"
@@ -356,7 +358,7 @@ export function ComponentView({
           {error && !missingRequiredFilter && (
             <RecoveryAlert title={`${c.title}数据未能加载`} message={error} onRetry={onRetry} busy={loading} retryLabel="重新加载数据" />
           )}
-          {filterUnavailable || filterQueryFailed ? (
+          {(filterUnavailable && !showEmptyReaderTable) || filterQueryFailed ? (
             <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground" role="status">
               <span className="sr-only">{missingRequiredFilter ? "缺少必选筛选条件" : filterQueryFailed ? "筛选未能完成" : "筛选无结果"}</span>
               <span aria-hidden="true">-</span>
