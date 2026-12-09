@@ -16,20 +16,13 @@ pub fn data() -> &'static Value {
             .expect("packaged examples")
             .values_mut()
         {
-            if example["markdownSource"] == "academic-report.md" {
-                example.as_object_mut().unwrap().remove("markdownSource");
-                example["markdown"] = json!(include_str!("../../resources/academic-report.md"));
-            }
-            for operation in example["operations"]
-                .as_array_mut()
-                .expect("example operations")
+            if let Some(report) = example["operations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|operation| operation["op"] == "set_report_markdown")
             {
-                if operation["op"] == "set_report_markdown"
-                    && operation["source"] == "academic-report.md"
-                {
-                    operation.as_object_mut().unwrap().remove("source");
-                    operation["value"] = json!(include_str!("../../resources/academic-report.md"));
-                }
+                example["markdown"] = report["value"].clone();
             }
         }
         data

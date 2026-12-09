@@ -692,9 +692,12 @@ fn declarations_and_examples_remain_executable() {
         let built =
             model::apply_operations(&doc, example["operations"].as_array().unwrap()).unwrap();
         if id == "academic-report" {
+            use sha2::{Digest, Sha256};
+            let markdown = built["manifest"]["report"]["markdown"].as_str().unwrap();
+            assert_eq!(example["markdown"], markdown);
             assert_eq!(
-                built["manifest"]["report"]["markdown"],
-                include_str!("../resources/academic-report.md")
+                format!("{:x}", Sha256::digest(markdown)),
+                "91f48844d40da608fc4f73e24523af862c3b1debac0e06ac2c3082737175ee8c"
             );
         }
     }
