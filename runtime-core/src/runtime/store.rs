@@ -390,10 +390,11 @@ impl Store {
         doc.as_object_mut()
             .ok_or_else(|| Error::new("INVALID_DOCUMENT", "Document must be an object"))?
             .remove("computed");
-        let embedded = doc["snapshot"]["datasets"]
-            .as_object()
-            .ok_or_else(|| Error::new("INVALID_DOCUMENT", "snapshot.datasets must be an object"))?
-            .clone();
+        let embedded = doc
+            .pointer_mut("/snapshot/datasets")
+            .and_then(Value::as_object_mut)
+            .map(std::mem::take)
+            .ok_or_else(|| Error::new("INVALID_DOCUMENT", "snapshot.datasets must be an object"))?;
         if doc["snapshot"].get("datasetRefs").is_none() {
             doc["snapshot"]["datasetRefs"] = json!({});
         }
@@ -405,7 +406,6 @@ impl Store {
             let reference = self.data.import_rows(rows, fields)?;
             doc["snapshot"]["datasetRefs"][&key] = reference;
         }
-        doc["snapshot"]["datasets"] = json!({});
         if doc["snapshot"].get("componentDataRefs").is_none() {
             doc["snapshot"]["componentDataRefs"] = json!({});
         }
