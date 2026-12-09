@@ -86,8 +86,11 @@ pub fn tool_definitions(remote: bool, include_clients: bool) -> Vec<Value> {
     }).collect()
 }
 pub fn discoverable_contract(remote: bool) -> Value {
+    contract_with_tools(remote, tool_definitions(remote, true))
+}
+
+pub(super) fn contract_with_tools(remote: bool, definitions: Vec<Value>) -> Value {
     let mut contract = data()["contract"].clone();
-    let definitions = tool_definitions(remote, true);
     let mut tools = serde_json::Map::new();
     let mut clients = serde_json::Map::new();
     for mut item in definitions {
@@ -105,6 +108,54 @@ pub fn discoverable_contract(remote: bool) -> Value {
     contract["projectRouting"] = json!({"selector":"projectRoot","scope":"request","description":if remote {"Workspace project name"} else {"Absolute project asset directory"},"omitted":"startup project default or legacy store; never the last selected project","preview":"bind once from result.projectRoot; include it in all subsequent calls, including chunks"});
     contract["statistical"] = super::statistics::statistical_declarations();
     contract
+}
+
+pub(super) fn selected_contract(uri: &str, definitions: Vec<Value>) -> Result<Value> {
+    let uri = url::Url::parse(uri)
+        .map_err(|_| Error::new("INVALID_ARGUMENT", "Invalid contract resource URI"))?;
+    require(
+        uri.fragment().is_none(),
+        "Contract resource does not support fragments",
+        "INVALID_ARGUMENT",
+    )?;
+    let mut tools = serde_json::Map::new();
+    let mut operations = serde_json::Map::new();
+    let mut seen = BTreeSet::new();
+    for (section, names) in uri.query_pairs() {
+        require(
+            seen.insert(section.to_string()),
+            "Select each contract section once",
+            "INVALID_ARGUMENT",
+        )?;
+        let output = match section.as_ref() {
+            "tools" => &mut tools,
+            "operations" => &mut operations,
+            _ => return Err(Error::new("INVALID_ARGUMENT", "Use tools or operations")),
+        };
+        for name in names.split(',') {
+            require(
+                !name.is_empty() && !output.contains_key(name),
+                "Contract selections must be nonempty and unique",
+                "INVALID_ARGUMENT",
+            )?;
+            let schema = if section == "tools" {
+                definitions
+                    .iter()
+                    .find(|tool| tool["name"] == name)
+                    .cloned()
+                    .ok_or_else(|| Error::new("UNKNOWN_TOOL", format!("Unknown tool: {name}")))?
+            } else {
+                operation_schema(name)?.clone()
+            };
+            output.insert(name.to_owned(), schema);
+        }
+    }
+    require(
+        !seen.is_empty(),
+        "Select tools or operations",
+        "INVALID_ARGUMENT",
+    )?;
+    Ok(json!({"tools":tools,"operationSchemas":operations}))
 }
 pub fn write_receipt(name: &str, args: &Value, result: &Value) -> Result<Value> {
     if !DOCUMENT_WRITES.contains(&name) || !result["document"].is_object() || result["ok"] == false

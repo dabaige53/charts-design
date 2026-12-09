@@ -365,39 +365,10 @@ impl Mcp {
         let value = match uri {
             "charts://catalog" => discovery::catalog(),
             "charts://contract" => {
-                let mut contract = contract::discoverable_contract(self.gateway.remote());
-                let definitions = self.gateway.definitions();
-                contract["tools"] = Value::Object(
-                    definitions
-                        .iter()
-                        .filter(|v| v["name"].as_str().is_some_and(contract::author_tool))
-                        .map(|v| {
-                            let mut v = v.clone();
-                            let name = v
-                                .as_object_mut()
-                                .unwrap()
-                                .remove("name")
-                                .unwrap()
-                                .as_str()
-                                .unwrap()
-                                .to_owned();
-                            (name, v)
-                        })
-                        .collect(),
-                );
-                contract["clientTools"] = Value::Object(
-                    definitions
-                        .iter()
-                        .filter(|v| !v["name"].as_str().is_some_and(contract::author_tool))
-                        .map(|v| {
-                            (
-                                v["name"].as_str().unwrap().to_owned(),
-                                v["inputSchema"].clone(),
-                            )
-                        })
-                        .collect(),
-                );
-                contract
+                contract::contract_with_tools(self.gateway.remote(), self.gateway.definitions())
+            }
+            uri if uri.starts_with("charts://contract?") => {
+                contract::selected_contract(uri, self.gateway.definitions())?
             }
             "charts://declarations" => discovery::full_declarations(),
             "charts://layouts" => discovery::layouts(),

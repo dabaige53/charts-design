@@ -148,6 +148,38 @@ fn mcp_writes_validate_arguments_and_preserve_explicit_response_modes() {
     assert!(info["capabilities"]["resources"].is_object());
 }
 
+// @wu-test type=integration | scope=MCP selected contract | protects=focused authoring reads include unrelated declarations or diverge from the complete contract
+#[test]
+fn selected_contract_matches_the_requested_tool_and_operation() {
+    let root = tempfile::tempdir().unwrap();
+    let mcp = Mcp::new(
+        Arc::new(projects(root.path(), true)),
+        Lifetime::new(0.0).unwrap(),
+    )
+    .unwrap();
+    let read = |uri| {
+        let resource = mcp.resource(uri).unwrap();
+        serde_json::from_str::<Value>(resource["text"].as_str().unwrap()).unwrap()
+    };
+    let full = read("charts://contract");
+    let focused = read("charts://contract?tools=dashboard_submit&operations=put_component");
+    let mut submit = full["tools"]["dashboard_submit"].clone();
+    submit["name"] = json!("dashboard_submit");
+    assert_eq!(
+        focused,
+        json!({
+            "tools":{"dashboard_submit":submit},
+            "operationSchemas":{"put_component":contract::operation_schema("put_component").unwrap()},
+        })
+    );
+    assert_eq!(
+        mcp.resource("charts://contract?tools=missing")
+            .unwrap_err()
+            .code,
+        "UNKNOWN_TOOL"
+    );
+}
+
 // @wu-test type=integration | scope=MCP resources and project-bound transport | protects=complete large results are recovered only from valid resource IDs and resource discovery separates client and author tools
 #[test]
 fn resources_validate_routes_and_restore_project_bound_results() {

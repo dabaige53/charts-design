@@ -24,7 +24,7 @@ description: 使用 Charts Design MCP 或 CLI 创建、修改、刷新、迁移�
 
 按[共享交付](references/mcp-delivery.md)选择保存回执、结果核对、临时预览、导出或工作区固定链接。
 
-当前连接的工具用 `tools/list` 查询，提交操作和字段以 `charts://contract` 为准。
+需要查字段时，按本次操作读取声明。例如修改单个组件读取 `charts://contract?tools=dashboard_get,dashboard_submit&operations=put_component`。多项用逗号分隔。全量声明在 `charts://contract`，工具列表用 `tools/list` 查询。
 
 ## 专项命令
 
