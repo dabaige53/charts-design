@@ -108,7 +108,7 @@ pub(super) fn contract_with_tools(remote: bool, definitions: Vec<Value>) -> Valu
     contract
 }
 
-pub(super) fn selected_contract(uri: &str, definitions: Vec<Value>) -> Result<Value> {
+pub(super) fn selected_contract(uri: &str, definitions: &[Value]) -> Result<Value> {
     let uri = url::Url::parse(uri)
         .map_err(|_| Error::new("INVALID_ARGUMENT", "Invalid contract resource URI"))?;
     require(

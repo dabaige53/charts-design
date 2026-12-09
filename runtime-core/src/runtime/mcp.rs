@@ -205,21 +205,24 @@ impl Gateway for LocalProjects {
 pub struct Mcp {
     gateway: Arc<dyn Gateway>,
     lifetime: Lifetime,
+    definitions: Arc<Vec<Value>>,
     tools: Arc<Vec<Tool>>,
     validators: Arc<Vec<ValidatorCell>>,
 }
 type ValidatorCell = OnceLock<std::result::Result<jsonschema::Validator, String>>;
 impl Mcp {
     pub fn new(gateway: Arc<dyn Gateway>, lifetime: Lifetime) -> Result<Self> {
-        let tools = gateway
-            .definitions()
-            .into_iter()
+        let definitions = Arc::new(gateway.definitions());
+        let tools = definitions
+            .iter()
+            .cloned()
             .map(serde_json::from_value)
             .collect::<std::result::Result<Vec<Tool>, _>>()?;
         let validators = Arc::new((0..tools.len()).map(|_| OnceLock::new()).collect());
         Ok(Self {
             gateway,
             lifetime,
+            definitions,
             tools: Arc::new(tools),
             validators,
         })
@@ -365,10 +368,10 @@ impl Mcp {
         let value = match uri {
             "charts://catalog" => discovery::catalog(),
             "charts://contract" => {
-                contract::contract_with_tools(self.gateway.remote(), self.gateway.definitions())
+                contract::contract_with_tools(self.gateway.remote(), self.definitions.to_vec())
             }
             uri if uri.starts_with("charts://contract?") => {
-                contract::selected_contract(uri, self.gateway.definitions())?
+                contract::selected_contract(uri, &self.definitions)?
             }
             "charts://declarations" => discovery::full_declarations(),
             "charts://layouts" => discovery::layouts(),
