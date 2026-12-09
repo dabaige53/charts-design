@@ -1,7 +1,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import {resolveOriginal} from '../../runtime-ui/shared/bindings.mjs';
-import {formatComparison} from '../../runtime-ui/shared/engine.mjs';
+import {aggregate,formatComparison} from '../../runtime-ui/shared/engine.mjs';
 const source={
  manifest:{components:{bar:{kind:'legacy',family:'chart',datasetId:'ds',config:{code:'c01',data:{categories:['old'],values:[999]},presentation:{}},binding:{datasetId:'ds',categoryField:'region',categoryTarget:'categories',measures:{values:'revenue'}}}},metrics:{revenue:{aggregation:'sum',field:'revenue'},ratio:{aggregation:'ratio',numerator:'p',denominator:'s',format:'percent'}},filters:[]},
  snapshot:{datasets:{ds:[{region:'East',date:'2026-01-01',revenue:100,p:90,s:100},{region:'East',date:'2026-02-01',revenue:20,p:1,s:10},{region:'West',date:'2026-02-01',revenue:35,p:7,s:10}]}}};
@@ -15,6 +15,15 @@ test('original KPI ratio recomputes numerator/denominator',()=>{
  const d=structuredClone(source);d.manifest.components.kpi={kind:'legacy',family:'kpi',datasetId:'ds',config:{type:'mc01',value:'old',yoy:'+123%'},binding:{datasetId:'ds',measures:{value:'ratio'}}};
  d.manifest.filters=[{componentIds:['kpi'],field:'region',op:'in',values:['East']}];
  const k=resolveOriginal(d,'kpi');assert.equal(k.value,'82.73%');assert.equal(k.yoy,'\u2014');
+});
+// @wu-test type=behavior | scope=entity ratio | protects=同实体正负记录未抵消或空数据误计
+test('entity ratio nets rows by channel before counting and preserves missing',()=>{
+  const metric={aggregation:'entity_ratio',entityField:'agent',numerator:'ho',denominator:'market'};
+  const rows=[{agent:'A',ho:3,market:10},{agent:'A',ho:-3,market:10},
+    {agent:'B',ho:0,market:5},{agent:'C',ho:2,market:3}];
+  assert.equal(aggregate(rows,metric),1/3);
+  assert.equal(aggregate([],metric),null);
+  assert.equal(aggregate([{agent:'A',ho:null,market:null}],metric),null);
 });
 // @wu-test type=behavior | scope=time-grain binding | protects=季度比例使用月比例平均
 test('quarterly dual-axis ratio is not an average of monthly percentages',()=>{
