@@ -33,7 +33,7 @@ description: 使用 Charts Design MCP 或 CLI 创建、修改、刷新、迁移�
 | 命令 | 进一步查阅 |
 | --- | --- |
 | `executive-charts best` | [布局尺寸、卡型与选图依据](references/best.md) |
-| `executive-charts read` | [数据版本、查询和指标定义](references/mcp-read.md) |
+| `executive-charts read` | [数据版本、查询和指标定义](references/mcp-delivery.md#读取和核对看板) |
 | `executive-charts write` | [组件声明、导入和 CLI 参数](references/mcp-authoring.md) |
 | `executive-charts migrate` | [逐页迁移对照与验收](references/existing-project-checklist.md) |
 | `executive-charts deliver` | [工作区发布、导出与失败处理](references/mcp-delivery.md) |
