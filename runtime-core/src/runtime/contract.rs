@@ -41,28 +41,26 @@ pub fn tool_schema(name: &str) -> Option<&'static Value> {
     data()["tools"].get(name).map(|v| &v["inputSchema"])
 }
 pub fn validate_args(name: &str, args: &Value) -> Result<()> {
-    static VALIDATORS: OnceLock<
-        std::result::Result<BTreeMap<String, jsonschema::Validator>, String>,
-    > = OnceLock::new();
-    let validators = VALIDATORS
-        .get_or_init(|| {
-            data()["tools"]
-                .as_object()
-                .expect("tools object")
-                .iter()
-                .map(|(name, tool)| {
-                    jsonschema::validator_for(&tool["inputSchema"])
-                        .map(|validator| (name.clone(), validator))
-                        .map_err(|e| format!("{name}: {e}"))
-                })
-                .collect()
-        })
-        .as_ref()
-        .map_err(|error| Error::new("INVALID_SCHEMA", error))?;
+    type Validator = OnceLock<std::result::Result<jsonschema::Validator, String>>;
+    static VALIDATORS: OnceLock<BTreeMap<&'static str, Validator>> = OnceLock::new();
+    let validators = VALIDATORS.get_or_init(|| {
+        data()["tools"]
+            .as_object()
+            .expect("tools object")
+            .keys()
+            .map(|name| (name.as_str(), OnceLock::new()))
+            .collect()
+    });
     let validator = validators.get(name).ok_or_else(|| {
         Error::new("UNKNOWN_TOOL", format!("Unsupported tool: {name}")).with_status(404)
     })?;
     validator
+        .get_or_init(|| {
+            jsonschema::validator_for(&data()["tools"][name]["inputSchema"])
+                .map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map_err(|error| Error::new("INVALID_SCHEMA", format!("{name}: {error}")))?
         .validate(args)
         .map_err(|e| Error::new("INVALID_ARGUMENT", e.to_string()))
 }
