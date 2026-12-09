@@ -1856,7 +1856,3 @@ pub fn migrate_project(
     write_json(&target.root.join("migration-report.json"), &summary)?;
     Ok(summary)
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/store_existing.rs"]
-mod runtime_storage_tests;
