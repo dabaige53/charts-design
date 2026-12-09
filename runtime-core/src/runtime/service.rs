@@ -271,10 +271,9 @@ impl Service {
             "NOT_FOUND",
         )
     }
-    fn patch_operations(&self, current: &Value, operations: &[Value]) -> Result<Vec<Value>> {
-        let mut result = operations.to_vec();
-        for op in &mut result {
-            let name = string(op, "op")?.to_owned();
+    fn normalize_operations(current: &Value, operations: &mut [Value]) -> Result<()> {
+        for op in operations {
+            let name = string(op, "op")?;
             require(
                 name != "set_chart",
                 "Use set_original_chart with an original code",
@@ -289,7 +288,7 @@ impl Service {
                 op["value"]["verification"] = json!("supplied");
             }
         }
-        Ok(result)
+        Ok(())
     }
     pub fn execute(&self, tool: &str, args: &Value, pinned: Option<&Value>) -> Result<Value> {
         require(
@@ -545,7 +544,7 @@ impl Service {
                     }
                     if creating {
                         let initial = model::new_document(board, string(args, "createTitle")?)?;
-                        ops = self.patch_operations(&initial, &ops)?;
+                        Self::normalize_operations(&initial, &mut ops)?;
                         let candidate = model::apply_operations(&initial, &ops)?;
                         let prepared = self.store.compact(&candidate)?;
                         for op in &mut ops {
@@ -564,12 +563,12 @@ impl Service {
                         }
                         self.store
                             .create(board, string(args, "createTitle")?, None)?;
+                    } else {
+                        Self::normalize_operations(&self.store.get(board, false)?, &mut ops)?;
                     }
-                    revision = self.call_raw(
-                        "dashboard_patch",
-                        &json!({"dashboardId":board,"expectedRevision":revision,"operations":ops}),
-                        None,
-                    )?["document"]["revision"]
+                    revision = self
+                        .store
+                        .mutate(board, revision, Some(&ops), None, false, None)?["revision"]
                         .as_i64()
                         .ok_or_else(|| Error::new("INVALID_DOCUMENT", "Missing revision"))?;
                 }
@@ -1060,7 +1059,8 @@ impl Service {
                     "INVALID_ARGUMENT",
                 )?;
                 let current = self.store.get(board, false)?;
-                let operations = self.patch_operations(&current, array(args, "operations")?)?;
+                let mut operations = array(args, "operations")?.to_vec();
+                Self::normalize_operations(&current, &mut operations)?;
                 if args.get("expectedAnnotations").is_some() {
                     self.project_required()?;
                     require(
