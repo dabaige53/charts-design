@@ -1,5 +1,6 @@
 import { test } from 'bun:test';import assert from 'node:assert/strict';
 import {createStaticQuery} from '../../runtime-ui/shared/static-query.mjs';
+import {createStaticClient,staticPartitionScope} from '../../runtime-ui/shared/static-client.mjs';
 const make=()=>({revision:4,manifest:{filters:[],datasets:{sales:{fields:{month:{},agent:{},pax:{}}}},metrics:{pax:{aggregation:'sum',field:'pax'}},components:{card:{kind:'legacy',family:'kpi',datasetId:'sales',binding:{measures:{value:'pax'}},config:{type:'mc01'}},table:{kind:'table',datasetId:'sales',config:{},presentation:{columns:[{key:'agent',title:'代理'},{key:'pax',title:'销量'}],groupBy:['agent'],sumFields:['pax']}}}},snapshot:{datasets:{}},staticFiles:{sales:['aug','sep']},staticPartitions:{sales:{field:'month',files:{'2026-08':['aug'],'2026-09':['sep']}}}});
 // @wu-test type=integration | scope=static partition query | protects=跨月份取错数据或重复加载相同分区
 test('month filtering loads only matching static partition and reuses it',async()=>{
@@ -277,4 +278,20 @@ test('option cache follows replaced arrays and accounts for long scalar values',
   await assert.rejects(query.query({filterId:'office',...args}));
  }
  assert.equal(reads,2000);
+});
+
+const month=value=>({id:'period',label:'月份',field:'month',op:'in',required:true,values:[value]});
+const partitionedDocument={manifest:{filters:[month('2026-09')]},staticPartitions:{sales:{field:'month'}},computed:{components:{}}};
+// @wu-test type=boundary | scope=static partition selection | protects=必选分区查询全部或多个分区
+test('required partition cannot query all months or multiple months',()=>{
+ assert.throws(()=>staticPartitionScope(partitionedDocument,[]),/必须选择一项/);assert.throws(()=>staticPartitionScope(partitionedDocument,[{...month('2026-09'),values:[]}]),/必须选择一项/);assert.throws(()=>staticPartitionScope(partitionedDocument,[{...month('2026-09'),values:['2026-08','2026-09']}]),/必须选择一项/);
+});
+// @wu-test type=integration | scope=static worker lifecycle | protects=切换月份后旧数据继续响应或资源不释放 | debt=impl-detail
+test('same-month queries reuse worker; switching month terminates old data owner',async()=>{
+ const instances=[];class FakeWorker{constructor(){instances.push(this);this.messages=[];}postMessage(data){this.messages.push(data);queueMicrotask(()=>{if(!this.dead)this.onmessage({data:{id:data.id,result:{ready:true}}});});}terminate(){this.dead=true;}}
+ const client=createStaticClient(partitionedDocument,'https://site.example/document.json','./assets/worker.js',FakeWorker);
+ await client.query({filters:[month('2026-09')]});await client.query({filters:[month('2026-09')]});assert.equal(instances.length,1);
+ await client.query({filterId:'period',filters:[]});assert.equal(instances.length,1);
+ assert.equal(instances[0].messages.at(-1).args.filterId,'period');
+ await client.query({filters:[month('2026-08')]});assert.equal(instances.length,2);assert.equal(instances[0].dead,true);assert.equal(instances[1].messages[1].args.filters[0].values[0],'2026-08');client.destroy();assert.equal(instances[1].dead,true);
 });
