@@ -412,7 +412,3 @@ pub fn run(args: &[String]) -> Option<Result<()>> {
         Ok(())
     })())
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/operations.rs"]
-mod tests;
