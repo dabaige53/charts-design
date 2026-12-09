@@ -1,19 +1,10 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
-import {
-  applyPresetPresentation,
-  applyPresetTablePresentation,
-  presetTooltipStyle,
-  readPresetOptionPresentation,
-  readPresetTablePresentation,
-} from "./presentation";
-import type { ChartDefinition } from "./types";
-import type { Config } from "../types";
-const definition: ChartDefinition = {
+import { presentedPreset, presetTooltipStyle } from "./presentation";
+export default presentedPreset({
   code: "m03",
-  optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {
-    const settings = readPresetOptionPresentation(cfg);
+  optionBuilder: (d, gran, tokens, settings) => {
     const { presentation } = settings;
-    const option: Config = {
+    return {
       ...tokens.commonOption,
       tooltip: {
         trigger: "axis",
@@ -85,12 +76,10 @@ const definition: ChartDefinition = {
         },
       ],
     };
-    return applyPresetPresentation(option, cfg, settings);
   },
-  tableDataExtractor: (d: any, gran: any, cfg: any = {}) => {
-    const settings = readPresetTablePresentation(cfg);
+  tableDataExtractor: (d, gran, settings) => {
     const { labels, thresholds } = settings;
-    const table = {
+    return {
       headers: ["机场港口", "超支率 (%)", "5% 红线状态"],
       rows: d.airports.map((a: any, i: any) => [
         a,
@@ -100,7 +89,5 @@ const definition: ChartDefinition = {
           : labels[1] || "",
       ]),
     };
-    return applyPresetTablePresentation(table, settings);
   },
-};
-export default definition;
+});

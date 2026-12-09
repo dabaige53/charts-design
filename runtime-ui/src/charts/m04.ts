@@ -1,17 +1,9 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
-import {
-  applyPresetPresentation,
-  applyPresetTablePresentation,
-  readPresetOptionPresentation,
-  readPresetTablePresentation,
-} from "./presentation";
-import type { ChartDefinition } from "./types";
-import type { Config } from "../types";
-const definition: ChartDefinition = {
+import { presentedPreset } from "./presentation";
+export default presentedPreset({
   code: "m04",
-  optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {
-    const settings = readPresetOptionPresentation(cfg);
-    const option: Config = {
+  optionBuilder: (d, gran, tokens) => {
+    return {
       series: [
         {
           type: "gauge",
@@ -49,12 +41,10 @@ const definition: ChartDefinition = {
         },
       ],
     };
-    return applyPresetPresentation(option, cfg, settings);
   },
-  tableDataExtractor: (d: any, gran: any, cfg: any = {}) => {
-    const settings = readPresetTablePresentation(cfg);
+  tableDataExtractor: (d, gran, settings) => {
     const { units, labels, totals } = settings;
-    const table = {
+    return {
       headers: ["考核指标", "当前完成率", "基准目标", "考核判定"],
       rows: [
         [
@@ -65,7 +55,5 @@ const definition: ChartDefinition = {
         ],
       ],
     };
-    return applyPresetTablePresentation(table, settings);
   },
-};
-export default definition;
+});
