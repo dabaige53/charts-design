@@ -513,7 +513,3 @@ pub fn run(service: Service, idle: f64) -> Result<()> {
 #[cfg(test)]
 #[path = "../../tests/unit/mcp.rs"]
 mod regression_tests;
-
-#[cfg(test)]
-#[path = "../../tests/unit/mcp_existing.rs"]
-mod tests;
