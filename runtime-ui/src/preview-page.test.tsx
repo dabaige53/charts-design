@@ -66,7 +66,7 @@ it("downloads chart data and all matching table pages using the latest filters",
   const tableSettingsCall = mock(async (_path: string, _settings?: Config) => ({ saved: true }));
   globalThis.fetch = request as unknown as typeof fetch;
   try {
-    render(<TooltipProvider><PreviewPage document={doc} published download={download} tableSettingsCall={tableSettingsCall} /></TooltipProvider>);
+    render(<TooltipProvider><PreviewPage document={doc} dataCall={createVersionReader(doc, "").call} published download={download} tableSettingsCall={tableSettingsCall} /></TooltipProvider>);
     expect(screen.getByRole("button", { name: "页面全屏" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "采集配置" })).toBeNull();
     expect(screen.getByRole("button", { name: "业务口径" })).toBeTruthy();
@@ -152,7 +152,7 @@ it("applies yesterday in dashboard time, orders visible choices and allows a rea
   Object.defineProperty(globalThis, "IntersectionObserver", { configurable: true, value: VisibleObserver });
   Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: ResizeObserverStub });
   Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
-  const open = () => render(<TooltipProvider><PreviewPage document={dateDashboard} published /></TooltipProvider>);
+  const open = () => render(<TooltipProvider><PreviewPage document={dateDashboard} dataCall={createVersionReader(dateDashboard, "").call} published /></TooltipProvider>);
   try {
     setSystemTime(new Date("2026-12-07T16:30:00Z"));
     const first = open();
@@ -235,7 +235,7 @@ it("shows the published schedule read-only and lets readers collect", async () =
   });
   const fullscreen = mock(() => {});
   try {
-    render(<TooltipProvider><PreviewPage document={doc} published collectionCall={call} onFullscreen={fullscreen} /></TooltipProvider>);
+    render(<TooltipProvider><PreviewPage document={doc} dataCall={createVersionReader(doc, "").call} published collectionCall={call} onFullscreen={fullscreen} /></TooltipProvider>);
     expect(screen.getByText(/^更新时间/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "页面全屏" }));
     expect(fullscreen).toHaveBeenCalledTimes(1);

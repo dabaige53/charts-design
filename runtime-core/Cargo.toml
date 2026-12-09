@@ -5,6 +5,14 @@ edition = "2021"
 rust-version = "1.91.1"
 publish = false
 
+[[example]]
+name = "migrate_query_data"
+path = "../docs/migrations/duckdb/migrate.rs"
+
+[[example]]
+name = "workspace_duckdb_fixture"
+path = "../tests/integration/fixtures/workspace-duckdb.rs"
+
 [features]
 default = ["postgres-storage"]
 postgres-storage = ["dep:postgres", "dep:postgres-native-tls", "dep:native-tls"]
@@ -23,6 +31,7 @@ chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "=0.10.4"
 croner = "=4.0.3"
 csv = "1.4"
+duckdb = { version = "=1.10506.1", features = ["bundled"] }
 flate2 = "1.1"
 hmac = "0.12"
 http-body-util = "0.1"

@@ -1,0 +1,43 @@
+# DuckDB 看板性能实测
+
+同一张看板用 10,000,000 行合成数据。数据覆盖七个月，默认月 5,714,288 行，切换目标月 714,286 行。首屏显示两个汇总指标和明细第一页。
+
+测试使用 Apple M4、24 GB 内存、macOS 27.2.1、Chromium 148 和本地 Rust 调试构建。作者页和固定读者页各测三次，每轮新建浏览器上下文，服务进程与数据库没有在轮次间重启。页面耗时从导航或点击开始，到目标数据可见且经过两帧浏览器渲染。表中数值为中位数，响应大小为解码后字节数。
+
+| 操作 | 作者页可见 / 后端 | 读者页可见 / 后端 | 作者页 / 读者页业务数据 |
+| --- | ---: | ---: | ---: |
+| 首屏含两个汇总 | 325 / 87 ms | 292 / 85 ms | 3,861 / 3,498 B |
+| 切换到二月 | 325 / 124 ms | 308 / 137 ms | 3,128 / 3,024 B |
+| 明细排序 | 249 / 171 ms | 232 / 158 ms | 1,206 / 1,151 B |
+| 明细下一页 | 249 / 163 ms | 233 / 158 ms | 1,198 / 1,159 B |
+
+首屏作者页 6 个请求、读者页 5 个请求，含 HTML、脚本和样式。含静态资源的首屏响应分别约 2.59 MB 和 2.95 MB。切月记录到 2 个请求，排序与翻页各 1 个。作者首次打开 505 ms，首次切月 683 ms。读者首次打开 291 ms，首次切月 631 ms。
+
+两页的默认月和二月汇总分别为 2,860,000,856 和 357,143,144，明细总数与数据生成时的统计一致。读者二月导出完整 714,286 行，15 MB，下载和逐行核对合计约 3.18 秒。把一个发布链接的密钥用在另一看板上返回 404。此次测量的权限边界是看板链接。
+
+同样本的首次 gzip 发布，原逐行 JSON 方式约 230 秒，DuckDB 文件包方式两次为 **6.35 秒**和 **6.36 秒**。计时范围包含作者打包、上传和工作区校验入库。本次发布目标是新建的本地工作区。
+
+同一份约 41 MB 的发布数据改用本地磁盘交接后，首次发布实测 **5.77 秒**，含打包、校验和工作区入库。固定读者页的两个月汇总及二月 714,286 行导出与之前一致。发布完成后暂存目录为空。
+
+用同一份千万行项目从冷启动打开 MCP，完成初始化并取得 `dashboard_preview` 结果用时 **270 ms**。固定读者链接获取配置并查询首屏两个汇总及明细第一页，HTTP 用时 **87 ms**。这两项计时分别覆盖 MCP 和读者 HTTP 请求。
+
+## 复现
+
+在仓库根目录构建页面、Runtime 和测试数据生成程序。使用本机已有的 Playwright 与 Chromium。本地启动和浏览器测量分别在独立终端运行。
+
+```sh
+bun run ui:prepare
+cargo build --locked --manifest-path runtime-core/Cargo.toml --bin charts-design-core --example workspace_duckdb_fixture
+
+run_dir=$(mktemp -d /private/tmp/charts-duckdb-bench.XXXXXX)
+CHARTS_STORAGE_BACKEND=local runtime-core/target/debug/examples/workspace_duckdb_fixture "$run_dir" 10000000 > "$run_dir/fixture.json"
+python3 tests/integration/fixtures/workspace-duckdb-serve.py "$run_dir"
+```
+
+服务输出 `Both page servers ready` 后，在另一个终端使用同一路径运行。
+
+```sh
+NODE_PATH="$(npm root -g)" node tests/integration/fixtures/workspace-duckdb-browser.cjs "$run_dir" "$run_dir/browser-results.json"
+python3 tests/integration/fixtures/workspace-duckdb-verify.py "$run_dir"
+python3 tests/integration/fixtures/workspace-mcp-preview-timing.py "$run_dir"
+```

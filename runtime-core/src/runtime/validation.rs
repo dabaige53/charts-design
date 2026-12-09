@@ -771,7 +771,6 @@ pub fn validate(doc: &Value) -> Result<()> {
             let source = &m["sources"][source_id];
             need(
                 source["kind"] == "query"
-                    && source["verification"] == "runtime-executed"
                     && model::SQL_SOURCE_ENGINES
                         .contains(&source["query"]["engine"].as_str().unwrap_or(""))
                     && source["query"]["connection"].is_string(),

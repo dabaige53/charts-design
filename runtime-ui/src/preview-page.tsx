@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { MessageSquareText } from "lucide-react";
 import { toast } from "sonner";
 import { ComponentView } from "./component-view";
-import { createVersionReader } from "./cos-client";
 import { FilterBar } from "./dashboard-filters";
 import { linkageConsumers, useDashboardRuntime } from "./runtime";
 import { VisibleComponent } from "./visible-component";
@@ -22,16 +21,15 @@ const ignore = () => {};
 
 type PreviewPageProps = {
   document: Document; access?: AnnotationAccess; call?: ToolCall; headers?: () => Record<string, string>;
-  initiallyOpen?: boolean; dataCall?: ToolCall; error?: string; primaryFilterIds?: string[]; navigation?: ReactNode;
+  initiallyOpen?: boolean; dataCall: ToolCall; error?: string; primaryFilterIds?: string[]; navigation?: ReactNode;
   onFullscreen?: () => void; pageFullscreen?: boolean; published?: boolean; collectionCall?: ToolCall; queryCall?: ToolCall;
   download?: Download;
   tableSettingsCall?: ToolCall;
+  exportData?: (args: Config) => Promise<Blob>;
 };
 
 export function PreviewPage(props: PreviewPageProps) {
-  const { document: initial, dataCall } = props;
-  const read = useMemo(() => dataCall
-    ?? createVersionReader({ ...initial, staticFiles: undefined }, "").call, [initial, dataCall]);
+  const { document: initial, dataCall: read } = props;
   const hasDefaults = initial.manifest.filters.some(filter => filter.defaultExpression !== undefined);
   const [resolved, setResolved] = useState<{ document: Document; read: ToolCall }>();
   useEffect(() => {
@@ -50,10 +48,10 @@ export function PreviewPage(props: PreviewPageProps) {
 }
 
 function PreviewContent({
-  document: initial, access = initial.annotationAccess, call, headers, initiallyOpen = false, dataCall, error, primaryFilterIds, navigation,
-  onFullscreen, pageFullscreen, published = false, collectionCall, queryCall, tableSettingsCall, download = browserDownload, read,
+  document: initial, access = initial.annotationAccess, call, headers, initiallyOpen = false, error, primaryFilterIds, navigation,
+  onFullscreen, pageFullscreen, published = false, collectionCall, queryCall, tableSettingsCall, exportData, download = browserDownload, read,
 }: PreviewPageProps & { read: ToolCall }) {
-  const runtime = useDashboardRuntime(initial, read, !dataCall);
+  const runtime = useDashboardRuntime(initial, read);
   const doc = runtime.document;
   const fullscreen = onFullscreen ?? (published && document.fullscreenEnabled ? () => {
     void toggleDocumentFullscreen().catch(error => runtime.setError(String(error)));
@@ -80,6 +78,22 @@ function PreviewContent({
     const component = doc.manifest.components[id];
     const config = doc.computed?.components[id] ?? component.config ?? component.presentation ?? {};
     const settings = { ...config.tableState, ...doc.readerTableSettings?.[id], ...state };
+    if (exportData) {
+      const columns = settings.visible
+        ? (settings.columns ?? settings.visible).filter((key: string) => settings.visible.includes(key))
+        : undefined;
+      const blob = await exportData({
+        componentId: id,
+        expectedRevision: doc.revision,
+        dataVersion: doc.dataVersion,
+        filters,
+        columns,
+        search: settings.keyword || "",
+        ...(settings.sortCol ? { sort: [{ field: settings.sortCol, direction: settings.sortDir || "asc" }] } : {}),
+      });
+      await download({ name: `${id}.csv`, mimeType: "text/csv", blob });
+      return;
+    }
     const pageSize = 9999;
     let totalRows: number | undefined;
     let columns: Config[] = [];

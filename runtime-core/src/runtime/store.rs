@@ -118,6 +118,14 @@ pub struct Store {
 }
 impl Store {
     pub fn new(root: &Path, project: Option<&Path>) -> Result<Self> {
+        Self::new_with_data_root(root, project, None)
+    }
+
+    pub(super) fn new_with_data_root(
+        root: &Path,
+        project: Option<&Path>,
+        data_root: Option<&Path>,
+    ) -> Result<Self> {
         super::publication::check_draft_path(root)?;
         if let Some(project) = project {
             super::publication::check_draft_path(project)?;
@@ -196,11 +204,13 @@ impl Store {
         } else {
             runtime_root.clone()
         };
-        let data_root = project_root
-            .as_ref()
-            .map(|p| p.join("data"))
-            .unwrap_or_else(|| root.clone());
-        let data = LocalData::new(Some(&data_root))?;
+        let data_root = data_root.map(Path::to_path_buf).unwrap_or_else(|| {
+            project_root
+                .as_ref()
+                .map(|p| p.join("data"))
+                .unwrap_or_else(|| root.clone())
+        });
+        let data = LocalData::new_query_store(&data_root)?;
         let store = Self {
             path: root.join("dashboards.sqlite3"),
             root,

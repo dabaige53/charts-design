@@ -27,7 +27,7 @@
 - 发布前确认原项目的固定数据版本。发布后如需定期更新，在原项目维护可选采集脚本，由目标工作区运行。
 - 配置编辑沿用不可变数据引用。数据集自身的 `version` 与看板的 `dataVersion` 分开；预览传回执中的 `expectedRevision`、`dataVersion`。恢复历史配置时使用该版引用。
 - `dashboard_view.tableStates` 按组件设置页码、页长、排序、关键词；`granularities` 设置粒度。完整表格导出传 `componentId`、筛选及列、排序、搜索条件。统计组件最多 5,000 条原始观测。
-- 本地项目的 `data.sqlite3` 保存快照数据，`dashboards.sqlite3` 保存配置与版本引用。显式 `dataMode: "snapshot"` 受大小限制；`LOCAL_DATA_REQUIRED` 时用本地引用或导出 CSV。离线组件快照保留当前结果页。
+- 本地项目的 `data/data.duckdb` 保存查询数据。`dashboards/dashboards.sqlite3` 保存看板配置，SQLite 记录当前数据引用。网页通过后端加载图表结果和明细。
 
 ## 性能排查
 

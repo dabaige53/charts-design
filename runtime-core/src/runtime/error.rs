@@ -55,6 +55,11 @@ impl From<rusqlite::Error> for Error {
         Self::new("DATABASE_ERROR", error.to_string()).with_status(500)
     }
 }
+impl From<duckdb::Error> for Error {
+    fn from(error: duckdb::Error) -> Self {
+        Self::new("DATABASE_ERROR", error.to_string()).with_status(500)
+    }
+}
 impl From<csv::Error> for Error {
     fn from(error: csv::Error) -> Self {
         Self::new("INVALID_ARGUMENT", error.to_string())

@@ -58,6 +58,7 @@ export type Document = {
   id: string;
   revision: number;
   dataVersion?: string;
+  dataQueryEndpoint?: string;
   manifest: {
     title: string;
     meta?: Record<string, string>;

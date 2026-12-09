@@ -1,5 +1,6 @@
 //! Immutable SQLite datasets, bounded result caches and streaming native queries.
 use super::{
+    duck_data::DuckData,
     error::{require, Error, Result},
     serialization::canonical_json,
     validation::is_finite_number,
@@ -336,6 +337,7 @@ pub struct LocalData {
     pub path: Option<PathBuf>,
     pub cache: QueryCache,
     pub cloud: Option<Arc<super::cloud::CloudData>>,
+    query: Option<Arc<DuckData>>,
     memory: Option<Arc<Mutex<Connection>>>,
     mounts: Arc<Mutex<HashMap<String, PathBuf>>>,
     cursors: Arc<Mutex<PageCursorCache>>,
@@ -350,6 +352,7 @@ impl LocalData {
             path: root.map(|p| p.join("data.sqlite3")),
             cache: QueryCache::default(),
             cloud: None,
+            query: None,
             memory: if root.is_none() {
                 Some(Arc::new(Mutex::new(Connection::open_in_memory()?)))
             } else {
@@ -360,6 +363,73 @@ impl LocalData {
         };
         this.with_connection(|db|{db.execute_batch("CREATE TABLE IF NOT EXISTS versions(version TEXT PRIMARY KEY, metadata TEXT NOT NULL)")?;Ok(())})?;
         Ok(this)
+    }
+    pub fn new_query_store(root: &Path) -> Result<Self> {
+        let mut data = Self::new(Some(root))?;
+        data.query = Some(Arc::new(DuckData::open(&root.join("data.duckdb"))?));
+        Ok(data)
+    }
+
+    pub(super) fn publication_database(&self) -> Result<&DuckData> {
+        self.query
+            .as_deref()
+            .ok_or_else(|| Error::new("QUERY_DATA_REQUIRED", "发布需要 DuckDB 查询数据"))
+    }
+
+    pub(super) fn register_publication_data(&self, references: &[Value]) -> Result<()> {
+        self.with_connection(|db| {
+            let tx = db.transaction()?;
+            for reference in references {
+                let version = reference["version"].as_str().unwrap_or_default();
+                super::validation::check_data_version(version)?;
+                tx.execute(
+                    "INSERT INTO versions VALUES (?,?) ON CONFLICT(version) DO NOTHING",
+                    rusqlite::params![version, canonical_json(reference)?],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    pub(super) fn stage_live_rows(
+        &self,
+        rows: impl IntoIterator<Item = Result<Value>>,
+        fields: &Value,
+    ) -> Result<Value> {
+        let query = self.publication_database()?;
+        let fields = fields
+            .as_object()
+            .ok_or_else(|| Error::new("INVALID_LIVE_SOURCE", "实时数据集缺少字段定义"))?;
+        let (table, count) = query.stage(fields, rows)?;
+        let reference = json!({"table":table,"version":format!("{table}{table}"),"fields":fields,"fieldOrder":fields.keys().collect::<Vec<_>>(),"rowCount":count,"bytes":0});
+        if let Err(error) = self.register_publication_data(std::slice::from_ref(&reference)) {
+            query.discard(&table)?;
+            return Err(error);
+        }
+        Ok(reference)
+    }
+
+    pub(super) fn discard_live_rows(&self, reference: &Value) -> Result<()> {
+        let table = super::service::string(reference, "table")?;
+        let version = super::service::string(reference, "version")?;
+        self.publication_database()?.discard(table)?;
+        self.with_connection(|db| {
+            db.execute("DELETE FROM versions WHERE version=?", [version])?;
+            Ok(())
+        })
+    }
+
+    fn query_data(&self, reference: &Value) -> Result<Option<&DuckData>> {
+        match (&self.query, reference["table"].is_string()) {
+            (Some(query), true) => Ok(Some(query)),
+            (None, false) => Ok(None),
+            (Some(_), false) => Err(Error::new("QUERY_DATA_REQUIRED", "数据集必须导入 DuckDB")),
+            (None, true) => Err(Error::new(
+                "DATA_CONFLICT",
+                "DuckDB data reference is outside its query store",
+            )),
+        }
     }
     pub fn with_cloud(root: &Path, project: &str, cos_enabled: bool) -> Result<Self> {
         let mut local = Self::new(Some(root))?;
@@ -437,6 +507,9 @@ impl LocalData {
         fields: &Value,
         expected: Option<&Value>,
     ) -> Result<Value> {
+        if let Some(query) = &self.query {
+            return self.import_query_rows(query, rows, fields, expected);
+        }
         let map = fields.as_object().ok_or_else(|| {
             Error::new(
                 "INVALID_ARGUMENT",
@@ -539,6 +612,82 @@ impl LocalData {
         }
         Ok(reference)
     }
+
+    fn import_query_rows(
+        &self,
+        query: &DuckData,
+        input: impl IntoIterator<Item = Result<Value>>,
+        fields: &Value,
+        expected: Option<&Value>,
+    ) -> Result<Value> {
+        let fields_map = fields.as_object().ok_or_else(|| {
+            Error::new("INVALID_ARGUMENT", "Fields must be a dataset field mapping")
+        })?;
+        let keys: Vec<_> = fields_map.keys().collect();
+        let mut digest = Sha256::new();
+        digest.update(canonical_json(fields)?.as_bytes());
+        if !keys.is_sorted() {
+            digest.update(b"\0fieldOrder:");
+            digest.update(canonical_json(&json!(keys))?);
+        }
+        let mut bytes = 0u64;
+        let mut has_missing = false;
+        let rows = input.into_iter().map(|row| {
+            let row = row?;
+            let object = row.as_object().ok_or_else(|| {
+                Error::new("INVALID_ARGUMENT", "Each row must be a field mapping")
+            })?;
+            let missing: Vec<_> = keys
+                .iter()
+                .filter(|key| !object.contains_key(**key))
+                .collect();
+            let selected: Vec<_> = keys.iter().map(|key| &row[*key]).collect();
+            let raw = canonical_json(&json!(selected))?;
+            digest.update((raw.len() as u64).to_be_bytes());
+            digest.update(raw.as_bytes());
+            if !missing.is_empty() {
+                digest.update(canonical_json(&json!(missing))?.as_bytes());
+                has_missing = true;
+            }
+            digest.update(b"\0");
+            bytes += raw.len() as u64;
+            Ok(row)
+        });
+        let (table, count) = query.stage(fields_map, rows)?;
+        let version = format!("{:x}", digest.finalize());
+        let mut reference = json!({"version":version,"rowCount":count,"fields":fields,"fieldOrder":keys,"bytes":bytes});
+        if has_missing {
+            reference["hasMissingFields"] = json!(true);
+        }
+        let save = self.with_connection(|db| {
+            require(
+                expected.is_none_or(|expected| {
+                    let mut expected = expected.clone();
+                    if let Some(value) = expected.as_object_mut() { value.remove("table"); }
+                    expected == reference
+                }),
+                "Transferred data checksum mismatch",
+                "DATA_CONFLICT",
+            )?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            if let Some(existing) = local_reference(&tx, &version)? {
+                if existing.get("table").is_some() {
+                    return Ok(existing);
+                }
+            }
+            reference["table"] = json!(table);
+            tx.execute(
+                "INSERT INTO versions VALUES (?,?) ON CONFLICT(version) DO UPDATE SET metadata=excluded.metadata",
+                rusqlite::params![version, canonical_json(&reference)?],
+            )?;
+            tx.commit()?;
+            Ok(reference)
+        });
+        if !matches!(&save, Ok(reference) if reference["table"] == table) {
+            query.discard(&table)?;
+        }
+        save
+    }
     pub fn import_sqlite(&self, path: &Path, table: &str, fields: Option<&Value>) -> Result<Value> {
         require(
             !table.is_empty(),
@@ -607,6 +756,7 @@ impl LocalData {
             }
         }
         if let Some(reference) = local_reference(db, version)? {
+            self.query_data(&reference)?;
             return Ok((format!("d_{version}"), reference));
         }
         let mounted = self
@@ -650,6 +800,43 @@ impl LocalData {
         self.with_connection(|db| Ok(self.version(db, &json!({"version":version}))?.1))
     }
     pub fn sqlite_source(&self, reference: &Value) -> Result<(PathBuf, Value)> {
+        if let Some(query) = self.query_data(reference)? {
+            let directory = self
+                .root
+                .as_ref()
+                .ok_or_else(|| Error::new("INVALID_PATH", "Query store has no export directory"))?
+                .join("share-export");
+            let version = reference["version"].as_str().unwrap_or_default();
+            super::validation::check_data_version(version)?;
+            let legacy = Self::new(Some(&directory.join(version)))?;
+            if legacy.find_local_reference(version)?.is_none() {
+                // The share exporter still consumes its original SQLite input.
+                // This file is only materialized when exporting a static share.
+                let (sender, receiver) = std::sync::mpsc::sync_channel(128);
+                std::thread::scope(|scope| {
+                    let stream = scope.spawn(move || {
+                        let result = query.for_each_row(reference, &[], None, &[], "", |row| {
+                            sender.send(Ok(row)).map_err(|_| {
+                                Error::new("EXPORT_FAILED", "Share export stopped reading data")
+                            })
+                        });
+                        if let Err(error) = result {
+                            let _ = sender.send(Err(error));
+                        }
+                    });
+                    let mut source = reference.clone();
+                    source.as_object_mut().unwrap().remove("table");
+                    let result = legacy.import_verified(receiver.into_iter(), &source);
+                    stream
+                        .join()
+                        .map_err(|_| Error::new("EXPORT_FAILED", "Share export reader failed"))?;
+                    result
+                })?;
+            }
+            let mut verified = legacy.describe(version)?;
+            verified["table"] = reference["table"].clone();
+            return Ok((legacy.path.as_ref().unwrap().clone(), verified));
+        }
         self.with_connection(|db| {
             let (table, meta) = self.version(db, reference)?;
             let alias = table.split_once('.').map(|v| v.0).unwrap_or("main");
@@ -664,6 +851,9 @@ impl LocalData {
         })
     }
     pub fn prepare_indexes(&self, reference: &Value, keys: &[String]) -> Result<()> {
+        if self.query_data(reference)?.is_some() {
+            return Ok(());
+        }
         self.with_connection(|db| {
             let (table, m) = self.version(db, reference)?;
             indexes(
@@ -676,6 +866,9 @@ impl LocalData {
         })
     }
     pub(crate) fn has_matching_rows(&self, reference: &Value, filters: &[Value]) -> Result<bool> {
+        if let Some(query) = self.query_data(reference)? {
+            return query.has_matching_rows(reference, filters);
+        }
         let key = canonical_json(&json!([
             "exists",
             reference["version"],
@@ -710,6 +903,9 @@ impl LocalData {
         limit: usize,
         search: &str,
     ) -> Result<Value> {
+        if let Some(query) = self.query_data(reference)? {
+            return query.rows(reference, filters, columns, sort, offset, limit, search);
+        }
         require(
             limit > 0 && limit <= MAX_RESULT_ROWS && offset <= i64::MAX as u64,
             "Invalid row pagination",
@@ -754,6 +950,11 @@ impl LocalData {
                 "Displayed columns must be grouped or summed",
                 "INVALID_ARGUMENT",
             )?;
+        }
+        if let Some(query) = self.query_data(reference)? {
+            return query.grouped_rows(
+                reference, filters, columns, sort, offset, limit, search, groups, sums, calculated,
+            );
         }
         let start = Instant::now();
         self.with_connection(|db|{let(table,fields,where_sql,params)=self.grouped_query(db,reference,filters,groups,sums,search,calculated)?;let(keys,selected,order)=selection(&fields,columns,sort)?;let mut paged=params.clone();paged.extend([SqlValue::Integer(limit as i64),SqlValue::Integer(offset as i64)]);let mut stmt=db.prepare(&format!("SELECT {selected},COUNT(*) OVER() FROM {table}{where_sql}{order} LIMIT ? OFFSET ?"))?;let mut rows=stmt.query(params_from_iter(paged.iter()))?;let mut out=Vec::new();let mut total=0i64;while let Some(r)=rows.next()?{total=r.get(keys.len())?;out.push(decode_row(&keys,r,&fields,None)?);}if out.is_empty()&&offset>0 {total=db.query_row(&format!("SELECT COUNT(*) FROM {table}{where_sql}"),params_from_iter(params.iter()),|r|r.get(0))?;}Ok(json!({"rows":out,"totalRows":total,"durationMs":start.elapsed().as_secs_f64()*1000.0}))})
@@ -824,6 +1025,9 @@ impl LocalData {
         groups: &[String],
         grain: Option<&str>,
     ) -> Result<Vec<Value>> {
+        if let Some(query) = self.query_data(reference)? {
+            return query.aggregate(reference, metrics, filters, groups, grain);
+        }
         if let Some(g) = grain {
             require(
                 ["month", "quarter"].contains(&g) && groups.len() == 1,
@@ -1042,6 +1246,16 @@ impl LocalData {
             "Invalid option search or pagination",
             "INVALID_ARGUMENT",
         )?;
+        if extra.is_none()
+            && !refs.is_empty()
+            && refs
+                .iter()
+                .all(|reference| reference.get("table").is_some())
+        {
+            if let Some(query) = self.query_data(&refs[0])? {
+                return query.option_page(refs, field, search, offset, limit, filter);
+            }
+        }
         self.with_connection(|db| {
             let mut selects = Vec::new();
             let mut versions = HashSet::new();
@@ -1165,6 +1379,9 @@ impl LocalData {
         search: &str,
         mut visit: F,
     ) -> Result<()> {
+        if let Some(query) = self.query_data(reference)? {
+            return query.for_each_row(reference, filters, columns, sort, search, visit);
+        }
         self.with_connection(|db| {
             let (table, m) = self.version(db, reference)?;
             let fields = &m["fields"];
@@ -1215,6 +1432,16 @@ impl LocalData {
                 "CSV output cannot overwrite the data database",
                 "INVALID_PATH",
             )?;
+            if let Some(root) = &self.root {
+                let query_path = root.join("data.duckdb");
+                require(
+                    self.query.is_none()
+                        || (absolute != query_path
+                            && dest.canonicalize().ok() != query_path.canonicalize().ok()),
+                    "CSV output cannot overwrite the query database",
+                    "INVALID_PATH",
+                )?;
+            }
         }
         let mut buffer = Vec::new();
         let writer: Box<dyn Write + '_> = if let Some(path) = output {
@@ -1228,44 +1455,72 @@ impl LocalData {
             .terminator(csv::Terminator::CRLF)
             .from_writer(writer);
         let mut count = 0u64;
-        self.with_connection(|db| {
-            let (mut table, m) = self.version(db, reference)?;
-            let fields = &m["fields"];
-            let (mut w, mut p) = where_clause(fields, filters, search)?;
-            let (keys, selected, order) = selection(fields, columns, sort)?;
-            indexes(db, &table, fields, filters, sort)?;
-            if let Some(groups) = groups.filter(|g| !g.is_empty()) {
-                let (g, _, gw, gp) = self.grouped_query(
-                    db,
-                    reference,
-                    filters,
-                    groups,
-                    sums.unwrap_or(&[]),
-                    search,
-                    calculated,
-                )?;
+        if let Some(query) = self.query_data(reference)? {
+            let keys = columns
+                .map(<[String]>::to_vec)
+                .map_or_else(|| field_keys(&reference["fields"]), Ok)?;
+            csv.write_record(keys.iter().map(|k| safe_csv(&Value::String(k.clone()))))
+                .map_err(csv_error)?;
+            let mut visit = |row: Value| {
+                csv.write_record(keys.iter().map(|key| safe_csv(&row[key])))
+                    .map_err(csv_error)?;
+                count += 1;
+                Ok(())
+            };
+            if let Some(groups) = groups.filter(|group| !group.is_empty()) {
+                let sums = sums.unwrap_or(&[]);
                 require(
                     keys.iter()
-                        .all(|k| groups.contains(k) || sums.unwrap_or(&[]).contains(k)),
+                        .all(|key| groups.contains(key) || sums.contains(key)),
                     "Export columns must be grouped or summed",
                     "INVALID_ARGUMENT",
                 )?;
-                table = g;
-                w = gw;
-                p = gp;
+                query.for_each_grouped_row(
+                    reference, filters, columns, sort, search, groups, sums, calculated, &mut visit,
+                )?;
+            } else {
+                query.for_each_row(reference, filters, columns, sort, search, &mut visit)?;
             }
-            csv.write_record(keys.iter().map(|k| safe_csv(&Value::String(k.clone()))))
-                .map_err(csv_error)?;
-            let mut s = db.prepare(&format!("SELECT {selected} FROM {table}{w}{order}"))?;
-            let mut rows = s.query(params_from_iter(p.iter()))?;
-            while let Some(r) = rows.next()? {
-                let row = decode_row(&keys, r, fields, None)?;
-                csv.write_record(keys.iter().map(|k| safe_csv(&row[k])))
+        } else {
+            self.with_connection(|db| {
+                let (mut table, m) = self.version(db, reference)?;
+                let fields = &m["fields"];
+                let (mut w, mut p) = where_clause(fields, filters, search)?;
+                let (keys, selected, order) = selection(fields, columns, sort)?;
+                indexes(db, &table, fields, filters, sort)?;
+                if let Some(groups) = groups.filter(|g| !g.is_empty()) {
+                    let (g, _, gw, gp) = self.grouped_query(
+                        db,
+                        reference,
+                        filters,
+                        groups,
+                        sums.unwrap_or(&[]),
+                        search,
+                        calculated,
+                    )?;
+                    require(
+                        keys.iter()
+                            .all(|k| groups.contains(k) || sums.unwrap_or(&[]).contains(k)),
+                        "Export columns must be grouped or summed",
+                        "INVALID_ARGUMENT",
+                    )?;
+                    table = g;
+                    w = gw;
+                    p = gp;
+                }
+                csv.write_record(keys.iter().map(|k| safe_csv(&Value::String(k.clone()))))
                     .map_err(csv_error)?;
-                count += 1;
-            }
-            Ok(())
-        })?;
+                let mut s = db.prepare(&format!("SELECT {selected} FROM {table}{w}{order}"))?;
+                let mut rows = s.query(params_from_iter(p.iter()))?;
+                while let Some(r) = rows.next()? {
+                    let row = decode_row(&keys, r, fields, None)?;
+                    csv.write_record(keys.iter().map(|k| safe_csv(&row[k])))
+                        .map_err(csv_error)?;
+                    count += 1;
+                }
+                Ok(())
+            })?;
+        }
         csv.flush()?;
         drop(csv);
         let mut result =

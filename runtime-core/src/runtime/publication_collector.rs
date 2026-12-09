@@ -1,7 +1,7 @@
 //! Run publication collectors in an isolated, disposable container.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
-use std::io::Read;
+use std::io::{BufReader, Read};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -102,8 +102,7 @@ pub fn validate(
     Ok(())
 }
 
-fn read_datasets(output: &Path) -> Result<Value> {
-    let path = output.join("datasets.json");
+fn open_output(path: &Path) -> Result<fs::File> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let file = {
         use std::os::unix::fs::OpenOptionsExt;
@@ -123,29 +122,29 @@ fn read_datasets(output: &Path) -> Result<Value> {
             "collector output reading is unsupported on this platform",
         ));
     };
-    const MAX_OUTPUT_BYTES: u64 = 256 * 1024 * 1024;
     let metadata = file.metadata()?;
     if !metadata.is_file() {
-        return Err(invalid(
-            "collector output must be a regular datasets.json file",
-        ));
+        return Err(invalid("collector output must be a regular file"));
     }
-    if metadata.len() > MAX_OUTPUT_BYTES {
-        return Err(invalid("collector output exceeds 256 MiB"));
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_OUTPUT_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_OUTPUT_BYTES {
-        return Err(invalid("collector output exceeds 256 MiB"));
-    }
-    let datasets: Value = serde_json::from_slice(&bytes)?;
-    let map = datasets
-        .as_object()
-        .ok_or_else(|| invalid("collector output must be a dataset map"))?;
-    if map.values().any(|rows| !rows.is_array()) {
-        return Err(invalid("collector dataset values must be arrays"));
-    }
-    Ok(datasets)
+    Ok(file)
+}
+
+pub(super) fn read_dataset_stream(
+    path: &Path,
+    fields: &Value,
+    data: &super::data::LocalData,
+) -> Result<Value> {
+    let mut input = BufReader::new(open_output(path)?);
+    let mut line = Vec::new();
+    let rows =
+        std::iter::from_fn(
+            move || match super::publication::stream_line(&mut input, &mut line) {
+                Ok(true) => Some(serde_json::from_slice(&line).map_err(Into::into)),
+                Ok(false) => None,
+                Err(error) => Some(Err(error)),
+            },
+        );
+    data.import_iter(rows, fields)
 }
 
 fn docker(args: &[&str]) -> Result<()> {
@@ -181,12 +180,13 @@ fn run_with_timeout(command: &mut Command, timeout_seconds: u64) -> Result<()> {
     }
 }
 
-pub fn collect(
+pub fn collect<T>(
     files: &BTreeMap<String, String>,
     executable_files: &BTreeSet<String>,
     collector: &CollectorSpec,
     runtime: &RunnerConfig,
-) -> Result<Value> {
+    read_output: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
     validate(files, collector, runtime)?;
     #[cfg(not(unix))]
     let _ = executable_files;
@@ -333,12 +333,12 @@ pub fn collect(
                     .with_status(500),
             );
         }
-        read_datasets(&output)
+        Ok(())
     })();
     let cleanup = docker(&["rm", "-f", "-v", &name]);
-    let directory_cleanup = directory.close();
     cleanup?;
-    directory_cleanup?;
+    let result = result.and_then(|()| read_output(&output));
+    directory.close()?;
     result
 }
 

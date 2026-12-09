@@ -42,27 +42,29 @@ fn requires_configured_interpreter_and_existing_entry() {
     assert!(validate(&files, &collector, &runtime).is_err());
 }
 
-// @wu-test type=boundary | scope=publication_collector::read_datasets | protects=invalid collector output replacing current datasets
+// @wu-test type=boundary | scope=publication_collector::read_dataset_stream | protects=malformed output prevents committing a collected dataset
 #[test]
-fn accepts_only_dataset_maps_with_array_values() {
+fn rejects_malformed_collector_rows() {
     let output = tempfile::tempdir().unwrap();
-    let path = output.path().join("datasets.json");
-    fs::write(&path, r#"{"sales":[{"value":3}]}"#).unwrap();
+    let data = super::super::data::LocalData::new_query_store(output.path()).unwrap();
+    let path = output.path().join("dataset-sales.ndjson");
+    let fields = json!({"value":{"type":"number"}});
+    fs::write(&path, "{\"value\":3}\n{\"value\":4}\n").unwrap();
     assert_eq!(
-        read_datasets(output.path()).unwrap(),
-        json!({"sales": [{"value": 3}]})
+        read_dataset_stream(&path, &fields, &data).unwrap()["rowCount"],
+        2
     );
-    fs::write(&path, r#"{"sales":{}}"#).unwrap();
-    assert!(read_datasets(output.path()).is_err());
-    fs::write(&path, "[]").unwrap();
-    assert!(read_datasets(output.path()).is_err());
+    fs::write(&path, "{\"value\":3}\n[]\n").unwrap();
+    assert!(read_dataset_stream(&path, &fields, &data).is_err());
 }
 
-// @wu-test type=boundary | scope=publication_collector::read_datasets | protects=collector output links reading files outside the output directory
+// @wu-test type=boundary | scope=publication_collector::read_dataset_stream | protects=collector output links reading files outside the output directory
 #[cfg(unix)]
 #[test]
 fn rejects_output_symlinks() {
     let output = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink("/etc/passwd", output.path().join("datasets.json")).unwrap();
-    assert!(read_datasets(output.path()).is_err());
+    let data = super::super::data::LocalData::new_query_store(output.path()).unwrap();
+    let path = output.path().join("dataset-sales.ndjson");
+    std::os::unix::fs::symlink("/etc/passwd", &path).unwrap();
+    assert!(read_dataset_stream(&path, &json!({"value":{"type":"number"}}), &data).is_err());
 }

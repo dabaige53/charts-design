@@ -85,7 +85,10 @@ pub struct Service {
 }
 impl Service {
     pub fn new(root: &Path, project: Option<&Path>) -> Result<Self> {
-        let store = Store::new(root, project)?;
+        Self::with_store(Store::new(root, project)?)
+    }
+
+    fn with_store(store: Store) -> Result<Self> {
         let views = LocalView::new(store.data.clone());
         let transport = Transport::new(&store.runtime_root)?;
         Ok(Self {
@@ -101,6 +104,9 @@ impl Service {
             transport,
             doctor_reports: Mutex::new(BTreeMap::new()),
         })
+    }
+    pub(super) fn new_for_publication(root: &Path, data_root: &Path) -> Result<Self> {
+        Self::with_store(Store::new_with_data_root(root, None, Some(data_root))?)
     }
     pub fn call(&self, tool: &str, args: &Value) -> Result<Value> {
         let response_id = match tool {
@@ -294,7 +300,7 @@ impl Service {
         if super::publication::TOOLS.contains(&tool) {
             return super::publication::call(self, tool, args);
         }
-        let mut result = self.call_raw(tool, args, pinned)?;
+        let mut result = self.call_current_query(tool, args, pinned)?;
         if self.store.database.is_some() {
             if let Some(exported) = result.get("export").and_then(Value::as_object) {
                 let project = self
@@ -414,6 +420,36 @@ impl Service {
         }
         if result["computed"].is_object() {
             result["computed"]["totalDurationMs"] = json!(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        Ok(result)
+    }
+
+    fn call_current_query(
+        &self,
+        tool: &str,
+        args: &Value,
+        pinned: Option<&Value>,
+    ) -> Result<Value> {
+        if !matches!(
+            tool,
+            "dashboard_view" | "dashboard_filter_options" | "component_data" | "dataset_export"
+        ) {
+            return self.call_raw(tool, args, pinned);
+        }
+        let board = string(args, "dashboardId")?;
+        let original = self.reading_document(board, args, pinned)?;
+        if !has_live(&original) {
+            return self.call_raw(tool, args, Some(&original));
+        }
+        let mut request = args.clone();
+        request.as_object_mut().unwrap().remove("dataVersion");
+        let mut document = original.clone();
+        let _rows = super::live_data::materialize(&mut document, &self.store.data)?;
+        let mut result = self.call_raw(tool, &request, Some(&document))?;
+        result["transient"] = json!(true);
+        if let Some(document) = result.get_mut("document").filter(|doc| doc.is_object()) {
+            document["snapshot"] = original["snapshot"].clone();
+            document["manifest"]["datasets"] = original["manifest"]["datasets"].clone();
         }
         Ok(result)
     }

@@ -1,0 +1,364 @@
+use charts_design_core::runtime::{
+    data::LocalData,
+    doctor::data_version,
+    error::{Error, Result},
+    model::inferred_fields,
+};
+use rusqlite::{params, types::ValueRef, Connection, OpenFlags};
+use serde_json::{json, Map, Value};
+use std::{
+    collections::HashMap,
+    env, fs,
+    path::{Path, PathBuf},
+};
+
+const USAGE: &str =
+    "Usage: migrate_query_data <author|publication> <source-root> <new-output-root>";
+
+fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let mut args = env::args_os().skip(1);
+    let kind = args.next().ok_or(USAGE)?;
+    let source = PathBuf::from(args.next().ok_or(USAGE)?).canonicalize()?;
+    let target = PathBuf::from(args.next().ok_or(USAGE)?);
+    if args.next().is_some()
+        || target.exists()
+        || !["author", "publication"].iter().any(|v| kind == *v)
+    {
+        return Err(USAGE.into());
+    }
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let staging = tempfile::Builder::new()
+        .prefix(".charts-migration-")
+        .tempdir_in(parent)?;
+    let summary = if kind == "author" {
+        author(&source, staging.path())?
+    } else {
+        publication(&source, staging.path())?
+    };
+    fs::create_dir(&target)?;
+    if let Err(error) = fs::rename(staging.path(), &target) {
+        fs::remove_dir(&target)?;
+        return Err(error.into());
+    }
+    println!("{}", serde_json::to_string(&summary)?);
+    Ok(())
+}
+
+fn read_only(path: &Path) -> Result<Connection> {
+    Ok(Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?)
+}
+
+fn copy_sqlite(source: &Path, target: &Path) -> Result<Connection> {
+    let target_name = target
+        .to_str()
+        .ok_or_else(|| invalid("output path must be valid UTF-8"))?;
+    read_only(source)?.execute("VACUUM INTO ?", [target_name])?;
+    Ok(Connection::open(target)?)
+}
+
+fn ids(db: &Connection, sql: &str) -> Result<Vec<String>> {
+    let mut statement = db.prepare(sql)?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn fields(value: &Value) -> Result<&Map<String, Value>> {
+    value
+        .as_object()
+        .ok_or_else(|| invalid("missing dataset field definitions"))
+}
+
+fn source_table(reference: &Value) -> Result<String> {
+    let version = reference["version"]
+        .as_str()
+        .ok_or_else(|| invalid("missing data version"))?;
+    if version.len() != 64
+        || !version
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(invalid("invalid data version"));
+    }
+    Ok(format!("d_{version}"))
+}
+
+fn author(source: &Path, target: &Path) -> Result<Value> {
+    fs::create_dir(target.join("dashboards"))?;
+    fs::create_dir(target.join("data"))?;
+    if source.join("charts-project.json").is_file() {
+        fs::copy(
+            source.join("charts-project.json"),
+            target.join("charts-project.json"),
+        )?;
+    }
+    let mut metadata = copy_sqlite(
+        &source.join("dashboards/dashboards.sqlite3"),
+        &target.join("dashboards/dashboards.sqlite3"),
+    )?;
+    let data = LocalData::new_query_store(&target.join("data"))?;
+    let legacy_path = source.join("data/data.sqlite3");
+    let mut imported = HashMap::new();
+    let tx = metadata.transaction()?;
+    let boards = ids(&tx, "SELECT id FROM boards ORDER BY id")?;
+    let mut embedded_rows = 0_u64;
+    let mut embedded_datasets = 0_u64;
+    for id in &boards {
+        let raw: String = tx.query_row("SELECT document FROM boards WHERE id=?", [id], |row| {
+            row.get(0)
+        })?;
+        let mut document: Value = serde_json::from_str(&raw)?;
+        let mut query_data = json!({"datasets":{},"components":{}});
+        for (legacy, target) in [
+            ("datasetRefs", "datasets"),
+            ("componentDataRefs", "components"),
+        ] {
+            for (key, reference) in document["snapshot"][legacy]
+                .as_object()
+                .into_iter()
+                .flatten()
+            {
+                let source_table = source_table(reference)?;
+                let current = if let Some(current) = imported.get(&source_table) {
+                    current
+                } else {
+                    let legacy_data = read_only(&legacy_path)?;
+                    let current =
+                        import_sqlite_rows(&data, &legacy_data, &source_table, reference)?;
+                    imported.entry(source_table).or_insert(current)
+                };
+                query_data[target][key] = Value::clone(current);
+            }
+        }
+        let (datasets, rows) = import_embedded(&data, &mut document, &mut query_data)?;
+        embedded_datasets += datasets;
+        embedded_rows += rows;
+        set_query_data(&mut document, query_data)?;
+        tx.execute(
+            "UPDATE boards SET document=? WHERE id=?",
+            params![document.to_string(), id],
+        )?;
+    }
+    tx.execute_batch(
+        "DROP TABLE IF EXISTS revisions; DROP TABLE IF EXISTS checkpoint_meta;
+         DROP TABLE IF EXISTS releases; DROP TABLE IF EXISTS version_heads;
+         DROP TABLE IF EXISTS version_delete_plans; DROP TABLE IF EXISTS batches;",
+    )?;
+    tx.commit()?;
+    metadata.execute_batch("VACUUM")?;
+    let rows: u64 = imported
+        .values()
+        .filter_map(|item| item["rowCount"].as_u64())
+        .sum();
+    Ok(
+        json!({"kind":"author","boards":boards.len(),"datasets":imported.len() as u64+embedded_datasets,"rows":rows+embedded_rows}),
+    )
+}
+
+fn publication(source: &Path, target: &Path) -> Result<Value> {
+    fs::write(target.join(".charts-publication"), b"")?;
+    let mut metadata = copy_sqlite(
+        &source.join("current.sqlite3"),
+        &target.join("current.sqlite3"),
+    )?;
+    let data = LocalData::new_query_store(&target.join("data"))?;
+    let tx = metadata.transaction()?;
+    let boards = ids(&tx, "SELECT id FROM current_boards ORDER BY id")?;
+    let mut row_count = 0_u64;
+    let mut dataset_count = 0_u64;
+    for id in &boards {
+        let (packed, page, generation): (Vec<u8>, Vec<u8>, String) = tx.query_row(
+            "SELECT bundle,page,generation FROM current_boards WHERE id=?",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        let mut bundle: Value = serde_json::from_slice(&packed)?;
+        let mut page: Value = serde_json::from_slice(&page)?;
+        let mut query_data = json!({"datasets":{},"components":{}});
+        let (datasets, rows) = import_embedded(&data, &mut bundle["document"], &mut query_data)?;
+        dataset_count += datasets;
+        row_count += rows;
+        clear_component_rows(&mut page);
+        set_query_data(&mut bundle["document"], query_data)?;
+        page["snapshot"]
+            .as_object_mut()
+            .ok_or_else(|| invalid("invalid reader snapshot"))?
+            .remove("datasets");
+        page.as_object_mut().unwrap().remove("computed");
+        page["progressive"] = json!(true);
+        page["dataVersion"] = json!(data_version(&bundle["document"])?);
+        page["dataQueryEndpoint"] = json!(format!("read/{generation}"));
+        tx.execute(
+            "UPDATE current_boards SET bundle=?, page=? WHERE id=?",
+            params![serde_json::to_vec(&bundle)?, serde_json::to_vec(&page)?, id],
+        )?;
+    }
+    tx.commit()?;
+    metadata.execute_batch("VACUUM")?;
+    Ok(
+        json!({"kind":"publication","boards":boards.len(),"datasets":dataset_count,"rows":row_count}),
+    )
+}
+
+fn set_query_data(document: &mut Value, refs: Value) -> Result<()> {
+    document["snapshot"]["datasets"] = json!({});
+    document["snapshot"]["datasetRefs"] = refs["datasets"].clone();
+    document["snapshot"]["componentDataRefs"] = refs["components"].clone();
+    document
+        .as_object_mut()
+        .ok_or_else(|| invalid("invalid stored document"))?
+        .remove("computed");
+    for (key, reference) in refs["components"].as_object().unwrap() {
+        document["manifest"]["components"][key]["config"]["rowsRef"] = reference["version"].clone();
+        document["manifest"]["components"][key]["config"]["rows"] = json!([]);
+    }
+    Ok(())
+}
+
+fn clear_component_rows(document: &mut Value) {
+    for (_, component) in document["manifest"]["components"]
+        .as_object_mut()
+        .into_iter()
+        .flatten()
+    {
+        if component["kind"] == "legacy" && component["family"] == "table" {
+            if let Some(config) = component["config"].as_object_mut() {
+                config.remove("rows");
+                config.remove("rowsRef");
+            }
+        }
+    }
+}
+
+fn import_embedded(data: &LocalData, document: &mut Value, refs: &mut Value) -> Result<(u64, u64)> {
+    let mut datasets = 0;
+    let mut rows = 0;
+    for (key, source) in document["snapshot"]["datasets"]
+        .as_object()
+        .into_iter()
+        .flatten()
+    {
+        let reference = import_array(
+            data,
+            source,
+            &document["manifest"]["datasets"][key]["fields"],
+        )?;
+        rows += reference["rowCount"].as_u64().unwrap();
+        datasets += 1;
+        refs["datasets"][key] = reference;
+    }
+    for (key, component) in document["manifest"]["components"]
+        .as_object()
+        .into_iter()
+        .flatten()
+    {
+        if component["kind"] != "legacy" || component["family"] != "table" {
+            continue;
+        }
+        if let Some(source) = component["config"]["rows"]
+            .as_array()
+            .filter(|rows| !rows.is_empty())
+        {
+            let definitions = inferred_fields(source)?;
+            let reference = import_array(data, &component["config"]["rows"], &definitions)?;
+            rows += reference["rowCount"].as_u64().unwrap();
+            datasets += 1;
+            refs["components"][key] = reference;
+        }
+    }
+    clear_component_rows(document);
+    Ok((datasets, rows))
+}
+
+fn import_array(data: &LocalData, rows: &Value, definitions: &Value) -> Result<Value> {
+    let rows = rows
+        .as_array()
+        .ok_or_else(|| invalid("invalid stored rows"))?;
+    data.import_rows(rows, definitions)
+}
+
+fn import_sqlite_rows(
+    data: &LocalData,
+    db: &Connection,
+    table: &str,
+    reference: &Value,
+) -> Result<Value> {
+    let definitions = fields(&reference["fields"])?;
+    let base_order = definitions.keys().map(String::as_str);
+    let ordered_keys: Vec<_> = if let Some(order) = reference["fieldOrder"].as_array() {
+        order
+            .iter()
+            .map(|key| key.as_str().ok_or_else(|| invalid("invalid field order")))
+            .collect::<Result<_>>()?
+    } else {
+        base_order.collect()
+    };
+    let ordered_fields: Map<String, Value> = ordered_keys
+        .iter()
+        .map(|key| {
+            let kind = definitions
+                .get(*key)
+                .ok_or_else(|| invalid("unknown field in field order"))?;
+            Ok(((*key).to_owned(), kind.clone()))
+        })
+        .collect::<Result<_>>()?;
+    if ordered_fields.len() != definitions.len() || ordered_keys.len() != definitions.len() {
+        return Err(invalid("field order does not match field definitions"));
+    }
+    let columns = (0..ordered_keys.len())
+        .map(|index| format!("c{index}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut statement = db.prepare(&format!(
+        "SELECT {columns},_missing FROM {table} ORDER BY rowid"
+    ))?;
+    let mut rows = statement.query([])?;
+    let input = std::iter::from_fn(|| {
+        rows.next().transpose().map(|row| {
+            let row = row?;
+            let mask: Option<String> = row.get(ordered_keys.len())?;
+            let missing: Vec<String> = mask
+                .map(|mask| serde_json::from_str(&mask))
+                .transpose()?
+                .unwrap_or_default();
+            let mut value = Map::new();
+            for (index, key) in ordered_keys.iter().enumerate() {
+                if missing.iter().any(|missing| missing == *key) {
+                    continue;
+                }
+                let value_ref = row.get_ref(index)?;
+                let scalar = match value_ref {
+                    ValueRef::Null => Value::Null,
+                    ValueRef::Integer(integer) if definitions[*key]["type"] == "boolean" => {
+                        if !matches!(integer, 0 | 1) {
+                            return Err(invalid("invalid legacy boolean"));
+                        }
+                        json!(integer == 1)
+                    }
+                    ValueRef::Integer(integer) => json!(integer),
+                    ValueRef::Real(float) if float.is_finite() => json!(float),
+                    ValueRef::Text(text) => json!(std::str::from_utf8(text)
+                        .map_err(|_| invalid("invalid UTF-8 in legacy data"))?),
+                    _ => return Err(invalid("unsupported legacy column value")),
+                };
+                value.insert((*key).to_owned(), scalar);
+            }
+            Ok(Value::Object(value))
+        })
+    });
+    let imported = data.import_iter(input, &Value::Object(ordered_fields))?;
+    let count = imported["rowCount"].as_u64().unwrap();
+    if reference["rowCount"].as_u64() != Some(count) {
+        return Err(invalid("legacy row count differs from dataset metadata"));
+    }
+    Ok(imported)
+}
+
+fn invalid(message: &str) -> Error {
+    Error::new("INVALID_LEGACY_DATA", message)
+}

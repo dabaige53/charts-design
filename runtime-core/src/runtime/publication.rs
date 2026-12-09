@@ -7,7 +7,7 @@ use super::{
     service::{has_live, integer, string, Service},
     statistics,
 };
-use flate2::{write::GzEncoder, Compression};
+use flate2::Compression;
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -15,14 +15,27 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::{Component, Path},
     time::Duration,
 };
 use uuid::Uuid;
 
 pub const MARKER: &str = ".charts-publication";
-pub const MAX_BODY: usize = 256 * 1024 * 1024;
+pub(super) const DATABASE_PACKAGE: &str = "application/x-charts-duckdb";
+pub(super) const LOCAL_PACKAGE: &str = "application/x-charts-local-publication";
+
+pub(super) fn local_publication_url(address: &str) -> bool {
+    url::Url::parse(address).is_ok_and(|url| {
+        url.scheme() == "http"
+            && match url.host() {
+                Some(url::Host::Ipv4(address)) => address.is_loopback(),
+                Some(url::Host::Ipv6(address)) => address.is_loopback(),
+                Some(url::Host::Domain(domain)) => domain == "localhost",
+                None => false,
+            }
+    })
+}
 
 #[derive(Clone, Copy)]
 enum PublicationEncoding {
@@ -37,19 +50,6 @@ impl PublicationEncoding {
         } else {
             Self::Json
         }
-    }
-
-    fn check_json(self, len: usize, batch: bool) -> Result<()> {
-        let message = if batch {
-            "整批发布内容超过 256 MiB"
-        } else {
-            "发布包超过 256 MiB"
-        };
-        require(
-            matches!(self, Self::Gzip) || len <= MAX_BODY,
-            message,
-            "PAYLOAD_TOO_LARGE",
-        )
     }
 }
 
@@ -89,6 +89,19 @@ pub struct Bundle {
 }
 
 impl Bundle {
+    pub(super) fn with_document(&self, document: Value) -> Self {
+        Self {
+            origin: self.origin.clone(),
+            project_name: self.project_name.clone(),
+            product: self.product.clone(),
+            navigation_group: self.navigation_group.clone(),
+            document,
+            files: self.files.clone(),
+            executable_files: self.executable_files.clone(),
+            collector: self.collector.clone(),
+        }
+    }
+
     pub fn key(&self) -> Result<String> {
         publication_key(&self.origin, string(&self.document, "id")?)
     }
@@ -99,12 +112,12 @@ impl Bundle {
     fn checklist(&self) -> Result<Value> {
         let id = string(&self.document, "id")?;
         let manifest = &self.document["manifest"];
-        let datasets: Vec<_> = self.document["snapshot"]["datasets"]
+        let datasets: Vec<_> = self.document["snapshot"]["datasetRefs"]
             .as_object()
             .into_iter()
             .flatten()
-            .map(|(id, rows)| {
-                json!({"id":id,"rowCount":rows.as_array().map_or(0, Vec::len),
+            .map(|(id, reference)| {
+                json!({"id":id,"rowCount":reference["rowCount"],
                     "fieldCount":manifest["datasets"][id]["fields"].as_object().map_or(0, |fields| fields.len())})
             })
             .collect();
@@ -211,11 +224,9 @@ fn prepare(service: &Service, args: &Value) -> Result<Bundle> {
         "草稿已变更，请重新预览",
         "REVISION_CONFLICT",
     )?;
-    require(
-        !has_live(&doc),
-        "请先在原项目准备固定数据再发布",
-        "SNAPSHOT_REQUIRED",
-    )?;
+    if has_live(&doc) {
+        super::live_data::check_sources(&doc)?;
+    }
     check_dashboard(service, &doc)?;
     let (folder, config) = draft_config(root, board)?;
     if let Some(group) = &config.navigation_group {
@@ -257,9 +268,7 @@ fn prepare(service: &Service, args: &Value) -> Result<Bundle> {
         [Uuid::new_v4().to_string()],
     )?;
     let origin: String = db.query_row("SELECT id FROM publication_origin", [], |r| r.get(0))?;
-    let mut document = service.store.embed_publication_rows(&doc)?;
-    // An author's revision is used for optimistic editing only. A deployment has no history.
-    document["revision"] = json!(1);
+    let mut document = service.store.compact(&doc)?;
     if let Some(manifest) = document["manifest"].as_object_mut() {
         manifest.remove("annotations");
     }
@@ -286,7 +295,7 @@ pub fn check_dashboard(service: &Service, doc: &Value) -> Result<()> {
     )
 }
 
-/// Use the same self-contained reader input in preview and in the online page.
+/// Use the same reader configuration in preview and on the published page.
 pub fn reader_document(service: &Service, bundle: &Bundle, compact: &Value) -> Result<Value> {
     let doc = &bundle.document;
     let mut manifest = doc["manifest"].clone();
@@ -307,12 +316,24 @@ pub fn reader_document(service: &Service, bundle: &Bundle, compact: &Value) -> R
             value.remove("provenance");
         }
     }
-    let view = service.views.prepare(compact, None, None, None)?;
-    Ok(
-        json!({"schemaVersion":2,"revision":1,"id":doc["id"],"manifest":manifest,
-        "snapshot":{"datasets":doc["snapshot"]["datasets"],"updatedAt":doc["snapshot"]["updatedAt"],"status":doc["snapshot"]["status"]},
-        "computed":view["computed"],"statisticalArtifacts":artifacts}),
-    )
+    let mut page = json!({"schemaVersion":2,"revision":compact["revision"],"id":doc["id"],"manifest":manifest,
+        "snapshot":{"updatedAt":doc["snapshot"]["updatedAt"],"status":doc["snapshot"]["status"]},
+        "statisticalArtifacts":artifacts});
+    page["progressive"] = json!(true);
+    page["dataVersion"] = json!(super::doctor::data_version(compact)?);
+    for (_, component) in page["manifest"]["components"]
+        .as_object_mut()
+        .into_iter()
+        .flatten()
+    {
+        if component["kind"] == "legacy" && component["family"] == "table" {
+            if let Some(config) = component["config"].as_object_mut() {
+                config.remove("rows");
+                config.remove("rowsRef");
+            }
+        }
+    }
+    Ok(page)
 }
 
 #[derive(Default, Deserialize)]
@@ -382,25 +403,107 @@ pub(super) fn validate_workspace_url(address: &str) -> Result<()> {
 
 impl Target {
     fn request(&self, method: reqwest::Method, path: &str, body: Option<Vec<u8>>) -> Result<Value> {
-        self.request_encoded(method, path, body, PublicationEncoding::Json)
+        self.request_encoded(
+            method,
+            path,
+            body.map(Into::into),
+            "application/json",
+            PublicationEncoding::Json,
+        )
     }
 
-    fn publish(&self, path: &str, body: Vec<u8>, encoding: PublicationEncoding) -> Result<Value> {
-        self.request_encoded(reqwest::Method::PUT, path, Some(body), encoding)
+    fn publish(
+        &self,
+        service: &Service,
+        path: &str,
+        bundles: &[Bundle],
+        encoding: PublicationEncoding,
+    ) -> Result<Value> {
+        let local = local_publication_url(&self.url);
+        let inbox = if local {
+            let configuration = self.request(reqwest::Method::GET, "publication-inbox", None)?;
+            std::path::PathBuf::from(string(&configuration, "directory")?)
+        } else {
+            service.store.runtime_root.clone()
+        };
+        let id = Uuid::new_v4().simple().to_string();
+        let directory = tempfile::Builder::new()
+            .prefix(&id)
+            .rand_bytes(0)
+            .tempdir_in(inbox)?;
+        let database = directory.path().join("publication.duckdb");
+        let references = publication_tables(bundles)?;
+        service.store.data.publication_database()?.with_attached(
+            &database,
+            false,
+            |db, alias| {
+                for table in references.keys() {
+                    db.execute_batch(&format!(
+                        "CREATE TABLE {alias}.main.{table} AS SELECT * FROM main.{table}"
+                    ))?;
+                }
+                Ok(())
+            },
+        )?;
+        let mut manifest = serde_json::to_vec(bundles)?;
+        if local {
+            fs::write(directory.path().join("manifest.json"), &manifest)?;
+            let entry = directory
+                .path()
+                .file_name()
+                .and_then(|entry| entry.to_str())
+                .ok_or_else(|| Error::new("INVALID_PATH", "发布暂存目录无效"))?;
+            return self.request_encoded(
+                reqwest::Method::PUT,
+                path,
+                Some(serde_json::to_vec(&json!({"entry":entry}))?.into()),
+                LOCAL_PACKAGE,
+                PublicationEncoding::Json,
+            );
+        }
+        manifest.push(b'\n');
+        let file = fs::File::open(database)?;
+        let length = manifest.len() as u64 + file.metadata()?.len();
+        let package = std::io::Cursor::new(manifest).chain(file);
+        let (body, encoding) = if matches!(encoding, PublicationEncoding::Gzip) {
+            (
+                reqwest::blocking::Body::new(flate2::read::GzEncoder::new(
+                    package,
+                    Compression::fast(),
+                )),
+                encoding,
+            )
+        } else {
+            (reqwest::blocking::Body::sized(package, length), encoding)
+        };
+        self.request_encoded(
+            reqwest::Method::PUT,
+            path,
+            Some(body),
+            DATABASE_PACKAGE,
+            encoding,
+        )
     }
 
     fn request_encoded(
         &self,
         method: reqwest::Method,
         path: &str,
-        body: Option<Vec<u8>>,
+        body: Option<reqwest::blocking::Body>,
+        content_type: &str,
         encoding: PublicationEncoding,
     ) -> Result<Value> {
         let token = env::var(&self.token_env)
             .map_err(|_| Error::new("WORKSPACE_UNAVAILABLE", "工作区凭据未配置"))?;
         let client = Client::builder()
             .timeout(Duration::from_secs(300))
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(reqwest::redirect::Policy::none());
+        let client = if local_publication_url(&self.url) {
+            client.no_proxy()
+        } else {
+            client
+        };
+        let client = client
             .build()
             .map_err(|_| Error::new("WORKSPACE_UNAVAILABLE", "无法初始化工作区客户端"))?;
         let mut request = client
@@ -409,20 +512,12 @@ impl Target {
                 format!("{}/api/{path}", self.url.trim_end_matches('/')),
             )
             .bearer_auth(token);
-        if let Some(mut bundle) = body {
-            if let PublicationEncoding::Gzip = encoding {
-                let mut encoder = GzEncoder::new(Vec::new(), Compression::new(3));
-                encoder.write_all(&bundle)?;
-                bundle = encoder.finish()?;
-                require(
-                    bundle.len() <= MAX_BODY,
-                    "gzip 发布包超过 256 MiB",
-                    "PAYLOAD_TOO_LARGE",
-                )?;
+        if let Some(bundle) = body {
+            if matches!(encoding, PublicationEncoding::Gzip) {
                 request = request.header(reqwest::header::CONTENT_ENCODING, "gzip");
             }
             request = request
-                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .header(reqwest::header::CONTENT_TYPE, content_type)
                 .body(bundle);
         }
         let response = request
@@ -445,6 +540,111 @@ impl Target {
         }
         Ok(data)
     }
+}
+
+fn publication_tables(bundles: &[Bundle]) -> Result<BTreeMap<String, Value>> {
+    let mut tables = BTreeMap::new();
+    for bundle in bundles {
+        for group in ["datasetRefs", "componentDataRefs"] {
+            for (_, reference) in bundle.document["snapshot"][group]
+                .as_object()
+                .into_iter()
+                .flatten()
+            {
+                super::validation::check_data_version(string(reference, "version")?)?;
+                let table = super::duck_data::table_name(string(reference, "table")?)?;
+                if let Some(previous) = tables.insert(table, reference.clone()) {
+                    require(
+                        previous == *reference,
+                        "发布清单中同一数据表的定义不一致",
+                        "DATA_CONFLICT",
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(tables)
+}
+
+pub(super) fn import_database_package(service: &Service, source: impl Read) -> Result<Vec<Bundle>> {
+    let mut input = BufReader::new(source);
+    let mut header = Vec::new();
+    require(
+        stream_line(&mut input, &mut header)?,
+        "发布数据缺少清单",
+        "INVALID_DOCUMENT",
+    )?;
+    let mut database = tempfile::NamedTempFile::new_in(&service.store.runtime_root)?;
+    std::io::copy(&mut input, &mut database)?;
+    database.flush()?;
+    import_database_file(service, &header, database.path())
+}
+
+pub(super) fn import_database_file(
+    service: &Service,
+    manifest: &[u8],
+    database: &Path,
+) -> Result<Vec<Bundle>> {
+    let mut bundles: Vec<Bundle> = serde_json::from_slice(manifest)?;
+    require(!bundles.is_empty(), "发布清单为空", "INVALID_DOCUMENT")?;
+    let references = publication_tables(&bundles)?;
+    let mut registered = Vec::new();
+    service.store.data.publication_database()?.with_attached(database, true, |db, alias| {
+        let tx = db.unchecked_transaction()?;
+        for (table, reference) in &references {
+            let is_table = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM duckdb_tables() WHERE database_name=? AND schema_name='main' AND table_name=?)",
+                [alias, table.as_str()],
+                |row| row.get::<_, bool>(0),
+            )?;
+            require(is_table, "发布数据文件缺少声明的表", "INVALID_DOCUMENT")?;
+            let count = tx.query_row(&format!("SELECT count(*) FROM {alias}.main.{table}"), [], |row| row.get::<_, u64>(0))?;
+            require(reference["rowCount"].as_u64() == Some(count), "发布数据行数与清单不符", "DATA_CONFLICT")?;
+            let version = string(reference, "version")?;
+            if let Some(existing) = service.store.data.find_local_reference(version)? {
+                let mut expected = reference.clone();
+                expected["table"] = existing["table"].clone();
+                require(expected == existing, "工作区数据与发布清单不符", "DATA_CONFLICT")?;
+            } else {
+                let id = Uuid::new_v4().simple().to_string();
+                let destination = super::duck_data::table_name(&id)?;
+                tx.execute_batch(&format!("CREATE TABLE main.{destination} AS SELECT * FROM {alias}.main.{table}"))?;
+                let mut local = reference.clone();
+                local["table"] = json!(id);
+                registered.push(local);
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    })?;
+    service.store.data.register_publication_data(&registered)?;
+    for bundle in &mut bundles {
+        for group in ["datasetRefs", "componentDataRefs"] {
+            for reference in bundle.document["snapshot"][group]
+                .as_object_mut()
+                .into_iter()
+                .flat_map(|map| map.values_mut())
+            {
+                let version = string(reference, "version")?;
+                *reference = service.store.data.describe(version)?;
+            }
+        }
+    }
+    Ok(bundles)
+}
+
+pub(super) fn stream_line(input: &mut impl BufRead, buffer: &mut Vec<u8>) -> Result<bool> {
+    const MAX_LINE: usize = 16 * 1024 * 1024;
+    buffer.clear();
+    let bytes = input
+        .take((MAX_LINE + 1) as u64)
+        .read_until(b'\n', buffer)?;
+    require(
+        bytes <= MAX_LINE,
+        "发布数据中单行超过 16 MiB",
+        "PAYLOAD_TOO_LARGE",
+    )?;
+    Ok(bytes != 0)
 }
 
 fn published_target<'a>(
@@ -603,7 +803,6 @@ fn batch(service: &Service, name: &str, args: &Value, selection: &[Value]) -> Re
     batch_keys(&bundles)?;
     let body = serde_json::to_vec(&bundles)?;
     let encoding = PublicationEncoding::from_args(args);
-    encoding.check_json(body.len(), true)?;
     let mut digest = Sha256::new();
     digest.update(b"workspace-batch-v1");
     digest.update(Sha256::digest(&body));
@@ -632,7 +831,7 @@ fn batch(service: &Service, name: &str, args: &Value, selection: &[Value]) -> Re
     )?;
     let settings = Targets::load(service)?;
     let (target_name, target) = settings.select(args["targetWorkspace"].as_str())?;
-    let mut result = target.publish("boards", body, encoding)?;
+    let mut result = target.publish(service, "boards", &bundles, encoding)?;
     result["targetWorkspace"] = json!(target_name);
     Ok(result)
 }
@@ -667,10 +866,13 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
         )?;
         let settings = Targets::load(service)?;
         let (target_name, target) = settings.select(args["targetWorkspace"].as_str())?;
-        let body = serde_json::to_vec(&bundle)?;
         let encoding = PublicationEncoding::from_args(args);
-        encoding.check_json(body.len(), false)?;
-        let mut result = target.publish(&format!("boards/{}", bundle.key()?), body, encoding)?;
+        let mut result = target.publish(
+            service,
+            &format!("boards/{}", bundle.key()?),
+            &[bundle],
+            encoding,
+        )?;
         result["targetWorkspace"] = json!(target_name);
         return Ok(result);
     }

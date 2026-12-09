@@ -18,21 +18,23 @@ use axum::{
     response::{IntoResponse, Response},
     Json, Router,
 };
+use http_body_util::BodyExt;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
     env,
     fs::{self, File},
-    io::BufReader,
+    io::Seek,
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
+use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 const WORKSPACE_DB_FILE: &str = "current.sqlite3";
@@ -71,7 +73,9 @@ pub struct Workspace {
     manager: String,
     reader: Option<String>,
     runner: Option<RunnerConfig>,
+    inbox: Option<PathBuf>,
     collecting: Mutex<HashSet<String>>,
+    query_service: Service,
     _lock: File,
 }
 fn invalid(msg: &str) -> Error {
@@ -185,6 +189,16 @@ impl Workspace {
                 "INVALID_CONFIG",
             )?;
         }
+        let query_service = Service::new_for_publication(&run_root, &root.join("data"))?;
+        let inbox = if settings.listen.ip().is_loopback()
+            && publication::local_publication_url(&settings.public_url)
+        {
+            let directory = run_root.join("publication-inbox");
+            exports::private_directory(&directory)?;
+            Some(directory.canonicalize()?)
+        } else {
+            None
+        };
         let value = Self {
             root,
             run_root,
@@ -192,7 +206,9 @@ impl Workspace {
             manager,
             reader,
             runner: settings.runner,
+            inbox,
             collecting: Mutex::new(HashSet::new()),
+            query_service,
             _lock: lock,
         };
         let publication_db = value.db()?;
@@ -384,15 +400,7 @@ impl Workspace {
             }
         }
         let doc = &bundle.document;
-        require(
-            !has_live(doc)
-                && doc["snapshot"]["datasets"].is_object()
-                && doc["manifest"]["components"].is_object()
-                && doc["snapshot"].get("datasetRefs").is_none()
-                && doc["snapshot"].get("componentDataRefs").is_none(),
-            "发布内容必须包含完整本地数据",
-            "INVALID_DOCUMENT",
-        )?;
+        require_query_document(doc)?;
         for resource in ["preview.js", "app.css"] {
             require(
                 assets::dist().join(resource).is_file(),
@@ -400,13 +408,15 @@ impl Workspace {
                 "UI_UNAVAILABLE",
             )?;
         }
-        let candidate = tempfile::Builder::new()
-            .prefix("validate-")
-            .tempdir_in(&self.run_root)?;
-        let service = Service::new(candidate.path(), None)?;
-        let compact = service.store.compact(doc)?;
-        publication::check_dashboard(&service, &compact)?;
-        let mut page = publication::reader_document(&service, bundle, &compact)?;
+        let service = &self.query_service;
+        if has_live(doc) {
+            super::live_data::check_sources(doc)?;
+        }
+        let mut compact = service.store.compact(doc)?;
+        // Reader requests are tied to the publication generation in their route.
+        compact["revision"] = json!(1);
+        publication::check_dashboard(service, &compact)?;
+        let mut page = publication::reader_document(service, bundle, &compact)?;
         let preview: Vec<_> = doc["manifest"]["components"]
             .as_object()
             .unwrap()
@@ -414,8 +424,9 @@ impl Workspace {
             .filter_map(|v| v["title"].as_str())
             .collect();
         let updated = utcnow();
-        let packed = serde_json::to_vec(bundle)?;
+        let packed = serde_json::to_vec(&bundle.with_document(compact))?;
         let generation = Uuid::new_v4().simple().to_string();
+        page["dataQueryEndpoint"] = json!(format!("read/{generation}"));
         page["annotationAccess"] = json!({"endpoint":format!("annotations/{generation}"),"scope":id,
             "canRead":true,"canAnnotate":true,"canManageAnnotations":true,"author":{"name":"访客","verified":false}});
         Ok(PreparedPublication {
@@ -425,6 +436,51 @@ impl Workspace {
             packed,
             page: serde_json::to_vec(&page)?,
         })
+    }
+
+    fn read_data(
+        &self,
+        db: &Connection,
+        id: &str,
+        key: &str,
+        generation: &str,
+        tool: &str,
+        body: &[u8],
+    ) -> Result<Value> {
+        let stored: Vec<u8> = db
+            .query_row(
+                "SELECT bundle FROM current_boards WHERE id=? AND access_key=? AND generation=?",
+                params![id, key, generation],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| {
+                Error::new("PUBLICATION_CHANGED", "看板数据已更新，请刷新页面").with_status(409)
+            })?;
+        let bundle: Bundle = serde_json::from_slice(&stored)?;
+        require_query_document(&bundle.document)?;
+        let mut args: Value = serde_json::from_slice(body)?;
+        require(args.is_object(), "查询参数必须是对象", "INVALID_ARGUMENT")?;
+        args["dashboardId"] = bundle.document["id"].clone();
+        if tool == "dashboard_view" {
+            args["responseMode"] = json!("patch");
+            args.as_object_mut().unwrap().remove("includeEvidence");
+        }
+        if tool == "dataset_export" {
+            require_view_component(&bundle.document, &args)?;
+            args.as_object_mut().unwrap().remove("datasetId");
+        }
+        let mut result = self
+            .query_service
+            .execute(tool, &args, Some(&bundle.document))?;
+        if let Some(artifacts) = result["statisticalArtifacts"].as_object_mut() {
+            for group in artifacts.values_mut().filter_map(Value::as_object_mut) {
+                for artifact in group.values_mut().filter_map(Value::as_object_mut) {
+                    artifact.remove("provenance");
+                }
+            }
+        }
+        Ok(result)
     }
     fn write_publication(
         &self,
@@ -517,6 +573,13 @@ impl Workspace {
         drop(settings);
         tx.commit()?;
         let mut page: Value = serde_json::from_slice(&page)?;
+        require(
+            page["dataQueryEndpoint"]
+                .as_str()
+                .is_some_and(|endpoint| endpoint == format!("read/{generation}")),
+            "看板需要通过当前发布流程发布",
+            "QUERY_DATA_REQUIRED",
+        )?;
         page["annotationAccess"]["canManageAnnotations"] = json!(true);
         page["savedQueriesEndpoint"] = json!(format!("queries/{generation}"));
         page["readerTableSettings"] = tables.into();
@@ -1100,8 +1163,25 @@ impl Workspace {
                 self.runner
                     .as_ref()
                     .ok_or_else(|| invalid("缺少采集环境"))?,
+                |output| {
+                    let datasets = bundle.document["manifest"]["datasets"]
+                        .as_object()
+                        .ok_or_else(|| invalid("缺少数据集声明"))?;
+                    let mut references = serde_json::Map::new();
+                    for (key, definition) in datasets {
+                        let path = output.join(format!("dataset-{key}.ndjson"));
+                        let reference = collector::read_dataset_stream(
+                            &path,
+                            &definition["fields"],
+                            &self.query_service.store.data,
+                        )?;
+                        references.insert(key.to_owned(), reference);
+                    }
+                    Ok(Value::Object(references))
+                },
             )?;
-            replace_datasets(&mut bundle, data)?;
+            bundle.document["snapshot"]["datasetRefs"] = data;
+            bundle.document["snapshot"]["updatedAt"] = json!(utcnow());
             self.publish(id, &bundle, Some(&generation))
         })();
         self.collecting
@@ -1133,22 +1213,25 @@ impl Workspace {
         Ok(rows)
     }
 }
-fn replace_datasets(bundle: &mut Bundle, data: Value) -> Result<()> {
-    let expected = bundle.document["manifest"]["datasets"]
-        .as_object()
-        .ok_or_else(|| invalid("缺少数据集声明"))?;
-    let values = data
-        .as_object()
-        .ok_or_else(|| Error::new("INVALID_DATASETS", "采集器必须返回数据集映射"))?;
+
+fn require_query_document(doc: &Value) -> Result<()> {
     require(
-        values.len() == expected.len() && values.keys().all(|k| expected.contains_key(k)),
-        "采集必须返回声明的全部数据集",
-        "INVALID_DATASETS",
-    )?;
-    bundle.document["snapshot"]["datasets"] = data;
-    bundle.document["snapshot"]["updatedAt"] = json!(utcnow());
-    Ok(())
+        doc["snapshot"]["datasets"]
+            .as_object()
+            .is_some_and(serde_json::Map::is_empty)
+            && doc["manifest"]["components"].is_object()
+            && ["datasetRefs", "componentDataRefs"].iter().all(|group| {
+                doc["snapshot"][group]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .all(|(_, reference)| reference["table"].is_string())
+            }),
+        "发布内容必须引用 DuckDB 查询数据",
+        "QUERY_DATA_REQUIRED",
+    )
 }
+
 fn bytes(body: Vec<u8>, mime: &str) -> Response {
     (
         [
@@ -1178,31 +1261,6 @@ fn require_view_origin(
     }
     Ok(())
 }
-fn parse_publication<T: DeserializeOwned>(
-    body: &[u8],
-    headers: &axum::http::HeaderMap,
-) -> Result<T> {
-    match headers.get(header::CONTENT_ENCODING) {
-        None => Ok(serde_json::from_slice(body)?),
-        Some(value) if value.as_bytes().eq_ignore_ascii_case(b"identity") => {
-            Ok(serde_json::from_slice(body)?)
-        }
-        Some(value) if value.as_bytes().eq_ignore_ascii_case(b"gzip") => {
-            let decoder = BufReader::new(flate2::read::MultiGzDecoder::new(body));
-            serde_json::from_reader(decoder).map_err(|error| {
-                if error.is_io() {
-                    Error::new("INVALID_DOCUMENT", "gzip 发布包无效")
-                } else {
-                    error.into()
-                }
-            })
-        }
-        Some(_) => {
-            Err(Error::new("UNSUPPORTED_ENCODING", "发布包编码须为 JSON 或 gzip").with_status(415))
-        }
-    }
-}
-
 fn route(
     ws: &Workspace,
     method: Method,
@@ -1225,6 +1283,18 @@ fn route(
         )?;
         if !valid {
             return Err(not_found());
+        }
+        if let ["read", generation, tool @ ("dashboard_view"
+        | "dashboard_filter_options"
+        | "component_data"
+        | "dataset_export")] = rest
+        {
+            require(method == Method::POST, "需要 POST", "INVALID_REQUEST")?;
+            let result = ws.read_data(&db, id, key, generation, tool, body)?;
+            if *tool == "dataset_export" {
+                return export_response(&result);
+            }
+            return Ok(json_response(result));
         }
         if let ["collection"] = rest {
             return match method {
@@ -1294,15 +1364,20 @@ fn route(
         (_, _) if !manager => {
             return Err(Error::new("FORBIDDEN", "需要工作区管理权限").with_status(403))
         }
-        (Method::PUT, ["api", "boards"]) => {
-            let bundles: Vec<Bundle> = parse_publication(body, headers)?;
-            ws.publish_batch(&bundles)?
+        (Method::GET, ["api", "publication-inbox"]) => {
+            json!({"directory":ws.inbox.as_ref().ok_or_else(not_found)?})
         }
-        (Method::PUT, ["api", "boards", id]) => {
-            let bundle = parse_publication(body, headers)?;
-            let mut receipt = ws.publish(id, &bundle, None)?;
-            receipt["directory"] = json!(ws.root);
-            receipt
+        (Method::PUT, ["api", "boards"] | ["api", "boards", _])
+            if headers
+                .get(header::CONTENT_TYPE)
+                .is_some_and(|value| value == publication::LOCAL_PACKAGE) =>
+        {
+            ws.publish_local(path, body)?
+        }
+        (Method::PUT, ["api", "boards"] | ["api", "boards", _]) => {
+            return Err(
+                Error::new("UNSUPPORTED_MEDIA_TYPE", "发布需要 DuckDB 数据包").with_status(415),
+            );
         }
         (Method::GET, ["api", "boards", id, "collection"]) => ws.collection_status(id)?,
         (Method::GET, ["api", "boards", id, "management"]) => ws.inspect(id)?,
@@ -1320,6 +1395,43 @@ fn failure(e: Error) -> Response {
     )
         .into_response()
 }
+
+fn require_view_component(document: &Value, args: &Value) -> Result<()> {
+    let id = string(args, "componentId")?;
+    require(
+        document["manifest"]["components"].get(id).is_some(),
+        "页面没有这个组件",
+        "INVALID_ARGUMENT",
+    )
+}
+
+fn export_response(result: &Value) -> Result<Response> {
+    let path = Path::new(string(&result["export"], "path")?);
+    let file = File::open(path)?;
+    let length = file.metadata()?.len();
+    #[cfg(unix)]
+    {
+        fs::remove_file(path)?;
+        if let Some(directory) = path.parent() {
+            fs::remove_dir(directory)?;
+        }
+    }
+    let stream = tokio_util::io::ReaderStream::new(tokio::fs::File::from_std(file));
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_owned()),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"data.csv\"".to_owned(),
+            ),
+            (header::CACHE_CONTROL, "private, no-store".to_owned()),
+            (header::CONTENT_LENGTH, length.to_string()),
+        ],
+        Body::from_stream(stream),
+    )
+        .into_response())
+}
+
 async fn handle(State(ws): State<Arc<Workspace>>, req: Request<Body>) -> Response {
     let path = req.uri().path().to_owned();
     let method = req.method().clone();
@@ -1342,18 +1454,40 @@ async fn handle(State(ws): State<Arc<Workspace>>, req: Request<Body>) -> Respons
     } else {
         None
     };
+    if method == Method::PUT
+        && role == Some(true)
+        && (path == "/api/boards"
+            || matches!(
+                path.split('/').collect::<Vec<_>>().as_slice(),
+                ["", "api", "boards", _]
+            ))
+        && headers
+            .get(header::CONTENT_TYPE)
+            .is_some_and(|header| header == publication::DATABASE_PACKAGE)
+    {
+        return match receive_publication(ws, &path, &headers, req.into_body()).await {
+            Ok(value) => json_response(value),
+            Err(error) => failure(error),
+        };
+    }
     let reader_write = method == Method::POST
         && path.starts_with("/view/")
         && (path.contains("/annotations/")
             || path.contains("/queries/")
+            || path.contains("/read/")
             || path.contains("/table-settings/"));
-    let body = if reader_write || method == Method::PUT && role == Some(true) {
+    let body = if reader_write
+        || (method == Method::PUT
+            && role == Some(true)
+            && (path.ends_with("/schedule")
+                || headers
+                    .get(header::CONTENT_TYPE)
+                    .is_some_and(|value| value == publication::LOCAL_PACKAGE)))
+    {
         let limit = if reader_write && path.contains("/annotations/") {
             16 * 1024 * 1024
-        } else if reader_write {
-            32 * 1024
         } else {
-            publication::MAX_BODY
+            32 * 1024
         };
         match to_bytes(req.into_body(), limit).await {
             Ok(b) => b,
@@ -1372,6 +1506,103 @@ async fn handle(State(ws): State<Arc<Workspace>>, req: Request<Body>) -> Respons
         Ok(Ok(res)) => res,
         Ok(Err(e)) => failure(e),
         Err(_) => failure(Error::new("INTERNAL_ERROR", "工作区请求失败").with_status(500)),
+    }
+}
+
+async fn receive_publication(
+    workspace: Arc<Workspace>,
+    path: &str,
+    headers: &axum::http::HeaderMap,
+    mut body: Body,
+) -> Result<Value> {
+    let compressed = match headers.get(header::CONTENT_ENCODING) {
+        None => false,
+        Some(value) if value.as_bytes().eq_ignore_ascii_case(b"gzip") => true,
+        Some(value) if value.as_bytes().eq_ignore_ascii_case(b"identity") => false,
+        Some(_) => {
+            return Err(
+                Error::new("UNSUPPORTED_ENCODING", "发布包编码须为原始数据流或 gzip")
+                    .with_status(415),
+            )
+        }
+    };
+    let mut file = tokio::fs::File::from_std(tempfile::tempfile_in(&workspace.run_root)?);
+    while let Some(frame) = body.frame().await {
+        let frame = frame.map_err(|error| Error::new("INVALID_REQUEST", error.to_string()))?;
+        if let Ok(bytes) = frame.into_data() {
+            file.write_all(&bytes).await?;
+        }
+    }
+    file.flush().await?;
+    let mut file = file.into_std().await;
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        file.rewind()?;
+        let bundles = if compressed {
+            publication::import_database_package(
+                &workspace.query_service,
+                flate2::read::MultiGzDecoder::new(file),
+            )?
+        } else {
+            publication::import_database_package(&workspace.query_service, file)?
+        };
+        workspace.finish_publication(&path, &bundles)
+    })
+    .await
+    .map_err(|_| Error::new("INTERNAL_ERROR", "工作区发布失败").with_status(500))?
+}
+
+impl Workspace {
+    fn publish_local(&self, path: &str, body: &[u8]) -> Result<Value> {
+        let inbox = self.inbox.as_ref().ok_or_else(not_found)?;
+        let request: Value = serde_json::from_slice(body)?;
+        let entry = string(&request, "entry")?;
+        require(
+            super::validation::is_lower_hex(entry, 32),
+            "发布暂存标识无效",
+            "INVALID_ARGUMENT",
+        )?;
+        let directory = inbox.join(entry);
+        require(
+            directory.canonicalize()? == directory && directory.is_dir(),
+            "发布暂存目录无效",
+            "INVALID_PATH",
+        )?;
+        let manifest = directory.join("manifest.json");
+        let database = directory.join("publication.duckdb");
+        for file in [&manifest, &database] {
+            require(
+                fs::symlink_metadata(file)?.is_file(),
+                "发布暂存文件无效",
+                "INVALID_PATH",
+            )?;
+        }
+        require(
+            manifest.metadata()?.len() <= 16 * 1024 * 1024,
+            "发布清单超过 16 MiB",
+            "PAYLOAD_TOO_LARGE",
+        )?;
+        let bundles = publication::import_database_file(
+            &self.query_service,
+            &fs::read(manifest)?,
+            &database,
+        )?;
+        self.finish_publication(path.trim_end_matches('/'), &bundles)
+    }
+
+    fn finish_publication(&self, path: &str, bundles: &[Bundle]) -> Result<Value> {
+        if let Some(id) = path.strip_prefix("/api/boards/") {
+            require(
+                bundles.len() == 1,
+                "单张发布须提供一个看板",
+                "INVALID_ARGUMENT",
+            )?;
+            let mut result = self.publish(id, &bundles[0], None)?;
+            result["directory"] = json!(self.root);
+            Ok(result)
+        } else {
+            self.publish_batch(bundles)
+        }
     }
 }
 pub fn serve(config: &Path) -> Result<()> {

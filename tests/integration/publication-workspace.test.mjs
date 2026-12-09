@@ -59,7 +59,58 @@ async function start(folder, name, env) {
   } catch(error) {await stop(); throw error;}
 }
 
-// @wu-test type=integration | scope=双工作区发布、批注及采集 | protects=JSON 或 gzip 单张发布丢失数据、工作区互相覆盖、批注重复、读者越权、离线采集失败、失败后覆盖数据或定时规则失效
+// @wu-test type=integration | scope=author and publication live SQL | protects=publishing a live dataset freezes results or leaks its saved SQL to the fixed reader document
+test('author and published reader execute the saved live SQL after the source changes', async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'charts-live-publication-'));
+  const sourceFile = path.join(folder, 'inventory.sqlite3');
+  const aliases = path.join(folder, 'live-sources.json');
+  const targets = path.join(folder, 'targets.json');
+  const database = new Database(sourceFile);
+  const env = {...process.env, CHARTS_STORAGE_BACKEND:'local', CHARTS_PUBLICATION_TARGETS:targets,
+    CHARTS_LIVE_SOURCES:aliases, TEST_PUBLISH:randomUUID(), TEST_READ:randomUUID()};
+  const call = (tool, args) => JSON.parse(execFileSync(binary,
+    ['--runtime-root',path.join(folder,'author-runtime'),'--project-root',path.join(folder,'author'),'call',tool,'--json-file','-'],
+    {env,input:JSON.stringify(args),encoding:'utf8'}));
+  let workspace;
+  try {
+    database.exec("CREATE TABLE inventory(amount INTEGER); INSERT INTO inventory VALUES (11)");
+    put(aliases,{inventory:{engine:'sqlite',path:sourceFile}});
+    workspace = await start(folder, 'workspace', env);
+    put(targets,{defaultWorkspace:'workspace',workspaces:{workspace:{url:workspace.url,tokenEnv:'TEST_PUBLISH'}}});
+    const saved = call('dashboard_submit', {dashboardId:'inventory',createTitle:'Live inventory',operations:[
+      {op:'put_source',id:'inventory',value:{kind:'query',name:'Inventory',
+        query:{id:'inventory-sql',engine:'sqlite',connection:'inventory',sql:'SELECT amount FROM inventory',executedAt:'2026-12-09T00:00:00Z'}}},
+      {op:'put_live_dataset',id:'inventory',meta:{sourceId:'inventory',fields:{amount:{type:'number'}}}},
+      {op:'put_component',id:'detail',value:{kind:'table',title:'Inventory',datasetId:'inventory'}},
+    ]});
+    expect(saved.ok).toBe(true);
+    const draft = {dashboardId:'inventory',expectedRevision:saved.revision};
+    const args = {dashboardId:'inventory',componentId:'detail',limit:1};
+    const preview = call('workspace_preview',{...draft,summaryOnly:true});
+    const receipt = call('workspace_publish',{...draft,previewToken:preview.previewToken});
+    const document = await (await fetch(new URL('document.json',receipt.viewUrl))).json();
+    expect(document.manifest.sources).toBeUndefined();
+    const reader = async () => {
+      const response = await fetch(new URL(document.dataQueryEndpoint+'/component_data',receipt.viewUrl),{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...args,
+          expectedRevision:document.revision,dataVersion:document.dataVersion}),
+      });
+      if(!response.ok) throw Error(await response.text());
+      return (await response.json()).rows;
+    };
+    expect(call('component_data',args).rows).toEqual([{amount:11}]);
+    expect(await reader()).toEqual([{amount:11}]);
+    database.exec("UPDATE inventory SET amount = 29");
+    expect(call('component_data',args).rows).toEqual([{amount:29}]);
+    expect(await reader()).toEqual([{amount:29}]);
+  } finally {
+    database.close();
+    if(workspace) await workspace.stop();
+    rmSync(folder,{recursive:true,force:true});
+  }
+});
+
+// @wu-test type=integration | scope=双工作区发布、读者查询及采集 | protects=配置响应泄露整包明细、作者和读者查询结果不一致、工作区互相覆盖或采集失败覆盖数据
 test('publish, replace and collect through two independent publication services',async()=>{
   const folder=mkdtempSync(path.join(tmpdir(),'charts-publication-'));
   const project=path.join(folder,'author'), runtime=path.join(folder,'author-runtime');
@@ -79,6 +130,16 @@ test('publish, replace and collect through two independent publication services'
     expect(response.status).toBe(200);
     return response.json();
   };
+  const readRows=async receipt=>{
+    const document=await read(receipt);
+    expect(document.snapshot.datasets).toBeUndefined();
+    const response=await fetch(new URL(document.dataQueryEndpoint+'/component_data', receipt.viewUrl), {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({dashboardId:document.id, componentId:'table', expectedRevision:document.revision, limit:1}),
+    });
+    if(!response.ok) throw Error(await response.text());
+    return (await response.json()).rows;
+  };
   try {
     const first=await start(folder,'east',workspaceEnv); servers.push(first);
     const second=await start(folder,'west',workspaceEnv); servers.push(second);
@@ -93,13 +154,15 @@ test('publish, replace and collect through two independent publication services'
     const script=path.join(sourceFiles,'collect.sh');
     const helper=path.join(sourceFiles,'helper.sh');
     const collectScript="./helper.sh\n";
-    writeFileSync(helper, `#!/bin/sh\nprintf '%s' '{"sales":[{"amount":23}]}' > "\${CHARTS_TEST_OUTPUT:-/output}/datasets.json"\n`);
+    writeFileSync(helper, `#!/bin/sh\nprintf '%s' '{"amount":23}' > "\${CHARTS_TEST_OUTPUT:-/output}/dataset-sales.ndjson"\n`);
     chmodSync(helper,0o755);
     writeFileSync(script,collectScript);
     put(path.join(sourceFiles,'publication.json'),{product:'Analytics',files:['collect.sh','helper.sh'],collector:{entry:'collect.sh',interpreter:'sh'}});
     const draft={dashboardId:'sales',expectedRevision:saved.revision};
     expect(call('workspace_collection_status',{dashboardId:'sales'})).toMatchObject({state:'draft',collector:{entry:'collect.sh'}});
     const preview=call('workspace_preview',draft);
+    expect(preview.document.revision).toBe(saved.revision);
+    expect(preview.document.snapshot.datasets).toBeUndefined();
     const checklist=call('workspace_preview',{...draft,summaryOnly:true});
     expect(checklist).toEqual({previewToken:preview.previewToken,summary:{
       title:'Monthly sales',componentCount:1,datasets:[{id:'sales',rowCount:1,fieldCount:1}],
@@ -111,8 +174,21 @@ test('publish, replace and collect through two independent publication services'
     expect(east.directory).toBe(realpathSync(first.root));
     expect(west.directory).toBe(realpathSync(second.root));
     expect(call('workspace_collection_status',{dashboardId:'sales'})).toMatchObject({state:'published',dashboardId:east.dashboardId,targetWorkspace:'east',intervalSeconds:0,nextRunAt:null});
-    expect((await read(east)).snapshot.datasets).toEqual(preview.document.snapshot.datasets);
-    expect((await read(west)).snapshot.datasets).toEqual(preview.document.snapshot.datasets);
+    const authorRows=call('component_data',{dashboardId:'sales',componentId:'table',expectedRevision:saved.revision,limit:1}).rows;
+    expect(authorRows).toEqual([{amount:7}]);
+    expect(await readRows(east)).toEqual(authorRows);
+    expect(await readRows(west)).toEqual(authorRows);
+    const readerDocument=await read(east);
+    const exportPath=readerDocument.dataQueryEndpoint+'/dataset_export';
+    const exportOptions={
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({componentId:'table',expectedRevision:readerDocument.revision,dataVersion:readerDocument.dataVersion}),
+    };
+    const exported=await fetch(new URL(exportPath,east.viewUrl),exportOptions);
+    expect(exported.status).toBe(200);
+    expect((await exported.text()).trim().split(/\r?\n/)).toEqual(['amount','7']);
+    const wrongKey=east.viewUrl.replace(/[^/]+\/$/,'00000000000000000000000000000000/');
+    expect((await fetch(new URL(exportPath,wrongKey),exportOptions)).status).toBe(404);
     expect((await fetch(east.viewUrl)).status).toBe(200);
     for (const asset of ['preview.js','app.css']) {
       expect((await fetch(east.viewUrl+asset,{method:'GET'})).status).toBe(200);
@@ -170,8 +246,9 @@ test('publish, replace and collect through two independent publication services'
     const collect=await fetch(readerCollection,{method:'POST',headers:{Origin:first.url}});
     expect(collect.status).toBe(200);
     expect(await collect.json()).toEqual({ok:true});
-    expect((await read(east)).snapshot.datasets.sales).toEqual([{amount:23}]);
-    expect((await read(west)).snapshot.datasets.sales).toEqual([{amount:7}]);
+    expect(await readRows(east)).toEqual([{amount:23}]);
+    expect(await readRows(west)).toEqual([{amount:7}]);
+    expect((await fetch(new URL(exportPath,east.viewUrl),exportOptions)).status).toBe(409);
     expect((await fetch(manage+'/history',{headers:auth(env.TEST_PUBLISH)})).status).toBe(404);
     const info=await (await fetch(manage+'/management',{headers:auth(env.TEST_PUBLISH)})).json();
     expect(info.logs[0]).toMatchObject({trigger:'manual',status:'success'});
@@ -216,7 +293,7 @@ test('publish, replace and collect through two independent publication services'
       await delay(500);
     }
     expect(records.logs[0]).toMatchObject({trigger:'scheduled',status:'success'});
-    expect((await read(scheduled)).snapshot.datasets.sales).toEqual([{amount:23}]);
+    expect(await readRows(scheduled)).toEqual([{amount:23}]);
     const change=await fetch(westManage+'/schedule',{method:'PUT',headers:auth(env.TEST_PUBLISH),body:'{"intervalSeconds":0}'});
     expect(await change.json()).toEqual({intervalSeconds:0});
     const current=await read(west);
@@ -424,7 +501,7 @@ test('signed publication links switch within their audience and retain scoped qu
   }
 }, 30_000);
 
-// @wu-test type=integration | scope=同组看板批量预览与发布 | protects=gzip 批量发布失败、无效压缩包被接受、错误选集获批或中途失败留下部分看板
+// @wu-test type=integration | scope=同组看板批量预览与发布 | protects=本地暂存目录被越权读取、无效压缩包被接受、错误选集获批或中途失败留下部分看板
 test('confirms and publishes one same-group batch atomically', async () => {
   const folder = mkdtempSync(path.join(tmpdir(), 'charts-batch-'));
   const project = path.join(folder, 'author');
@@ -486,11 +563,26 @@ test('confirms and publishes one same-group batch atomically', async () => {
     })).status).toBe(403);
     const invalidGzip = await fetch(workspace.url + '/api/boards', {
       method:'PUT',
-      headers:{Authorization:'Bearer ' + env.TEST_PUBLISH, 'Content-Encoding':'gzip'},
+      headers:{Authorization:'Bearer ' + env.TEST_PUBLISH, 'Content-Encoding':'gzip', 'Content-Type':'application/x-charts-duckdb'},
       body:'[]',
     });
     expect(invalidGzip.ok).toBe(false);
-    expect((await invalidGzip.json()).error).toMatchObject({code:'INVALID_DOCUMENT', message:'gzip 发布包无效'});
+    expect((await invalidGzip.json()).error).toMatchObject({code:'IO_ERROR'});
+    const inbox = workspace.url + '/api/publication-inbox';
+    expect((await fetch(inbox, {headers:{Authorization:'Bearer ' + env.TEST_READ}})).status).toBe(403);
+    const localInbox = await fetch(inbox, {headers:{Authorization:'Bearer ' + env.TEST_PUBLISH}});
+    expect(localInbox.status).toBe(200);
+    expect(path.basename((await localInbox.json()).directory)).toBe('publication-inbox');
+    const invalidLocal = await fetch(workspace.url + '/api/boards', {
+      method:'PUT',
+      headers:{Authorization:'Bearer ' + env.TEST_PUBLISH, 'Content-Type':'application/x-charts-local-publication'},
+      body:JSON.stringify({entry:'../publication'}),
+    });
+    expect(invalidLocal.status).toBe(400);
+    const oldPayload = await fetch(workspace.url + '/api/boards', {
+      method:'PUT', headers:{Authorization:'Bearer ' + env.TEST_PUBLISH, 'Content-Type':'application/json'}, body:'[]',
+    });
+    expect(oldPayload.status).toBe(415);
 
     const db = new Database(path.join(workspace.root, 'current.sqlite3'));
     try {

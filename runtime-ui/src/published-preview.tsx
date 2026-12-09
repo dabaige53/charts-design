@@ -1,19 +1,39 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { PreviewPage } from "./preview-page";
 import { ChoiceSelect } from "./controls";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { Toaster } from "sonner";
-import type { Document, ToolCall } from "./types";
+import type { Config, Document, ToolCall } from "./types";
 
-async function readDocument(): Promise<Document> {
+type PublishedDocument = Document & { dataQueryEndpoint: string };
+
+async function readDocument(): Promise<PublishedDocument> {
   const response = await fetch(new URL("document.json", location.href), { cache: "no-store" });
   if (!response.ok) throw Error("无法读取已发布的看板");
-  return response.json();
+  const document = await response.json();
+  if (!document.dataQueryEndpoint) throw Error("看板需要通过当前发布流程发布");
+  return document;
 }
 
-function PublishedPage({ initial }: { initial: Document }) {
+function PublishedPage({ initial }: { initial: PublishedDocument }) {
   const [doc, setDoc] = useState(initial);
+  const dataQueryEndpoint = doc.dataQueryEndpoint;
+  const requestData = useCallback(async (name: string, args: Config) => {
+    const response = await fetch(new URL(`${dataQueryEndpoint}/${name}`, location.href), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(args),
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      const result = await response.json();
+      throw Error(result.error?.message ?? "无法查询看板数据");
+    }
+    return response;
+  }, [dataQueryEndpoint]);
+  const queryData = useCallback<ToolCall>(async (name, args) =>
+    (await requestData(name, args ?? {})).json(), [requestData]);
   const collectionCall: ToolCall = async name => {
     const update = name === "workspace_reader_collect";
     const response = await fetch(new URL("collection", location.href), {
@@ -52,6 +72,8 @@ function PublishedPage({ initial }: { initial: Document }) {
       if (peer) location.assign(peer.viewUrl);
     }} />;
   return <><PreviewPage document={doc} published collectionCall={collectionCall} queryCall={queryCall}
+    dataCall={queryData}
+    exportData={async args => (await requestData("dataset_export", args)).blob()}
     tableSettingsCall={doc.readerTableSettingsEndpoint ? post : undefined} navigation={navigation} /><Toaster /></>;
 }
 

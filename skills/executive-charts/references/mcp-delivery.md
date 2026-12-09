@@ -20,7 +20,11 @@
 
 使用 MCP 批量发布时，调用 `workspace_preview` 并传至少两项 `dashboards`，每项包含原项目的 `dashboardId` 和 `expectedRevision`。用 `summaryOnly: true` 查看每张看板的清单。确认后将同一列表按原顺序连同整批 `previewToken` 和一个 `targetWorkspace` 传给 `workspace_publish`。回执里的 `sourceDashboardId` 对应原项目看板，`dashboardId` 对应正式发布看板。任一项失败时，工作区不会写入这一批的任何更改。
 
-`workspace_publish` 默认用 JSON 上传，单张或整批的上限为 256 MiB。可传 `encoding: "gzip"` 让运行时压缩发布包，256 MiB 按压缩后的大小计算。批量使用 gzip 时，把同样的 `encoding` 传给 `workspace_preview`。压缩后的大小在发布时检查。
+`workspace_publish` 准备看板清单和仅含所需数据表的 DuckDB 文件。同机、同一账户的本地工作区通过受限的暂存目录直接交接文件，请求只发送暂存标识。远程工作区通过 HTTPS 接收文件，可传 `encoding: "gzip"` 压缩传输。工作区检查数据表和行数，在 SQLite 事务中更新当前引用。读者打开看板时先加载配置，再查询需要的图表结果和明细。
+
+实时数据集发布时携带连接别名和作者保存的 SQL。作者 Runtime 和发布工作区分别用 `CHARTS_LIVE_SOURCES` 指向各自的连接配置文件。两个环境为同一数据源配置相同别名。SQLite 和 DuckDB 别名声明 `engine` 与 `path`，PostgreSQL 别名声明 `engine` 与 `urlEnv`。连接路径和凭据由运行环境管理。图表的「查看 SQL」显示保存的 SQL。
+
+原生采集在 `/output/` 下为每个声明的数据集写一个 `dataset-<数据集ID>.ndjson` 文件。一行是一个 JSON 对象，空数据集写空文件。工作区逐行验证并导入。
 
 ## Comments and history
 
