@@ -368,10 +368,23 @@ impl Mcp {
         let value = match uri {
             "charts://catalog" => discovery::catalog(),
             "charts://contract" => {
-                contract::contract_with_tools(self.gateway.remote(), self.definitions.to_vec())
+                contract::contract_with_tools(self.gateway.remote(), self.gateway.definitions())
             }
             uri if uri.starts_with("charts://contract?") => {
-                contract::selected_contract(uri, &self.definitions)?
+                contract::selected_contract(uri, |name| {
+                    if name == "dashboard_preview" {
+                        // Discover the current UI build even when the connection predates it.
+                        self.gateway
+                            .definitions()
+                            .into_iter()
+                            .find(|tool| tool["name"] == name)
+                    } else {
+                        self.definitions
+                            .iter()
+                            .find(|tool| tool["name"] == name)
+                            .cloned()
+                    }
+                })?
             }
             "charts://declarations" => discovery::full_declarations(),
             "charts://layouts" => discovery::layouts(),

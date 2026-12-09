@@ -108,7 +108,10 @@ pub(super) fn contract_with_tools(remote: bool, definitions: Vec<Value>) -> Valu
     contract
 }
 
-pub(super) fn selected_contract(uri: &str, definitions: &[Value]) -> Result<Value> {
+pub(super) fn selected_contract(
+    uri: &str,
+    definition: impl Fn(&str) -> Option<Value>,
+) -> Result<Value> {
     let uri = url::Url::parse(uri)
         .map_err(|_| Error::new("INVALID_ARGUMENT", "Invalid contract resource URI"))?;
     require(
@@ -137,10 +140,7 @@ pub(super) fn selected_contract(uri: &str, definitions: &[Value]) -> Result<Valu
                 "INVALID_ARGUMENT",
             )?;
             let schema = if section == "tools" {
-                definitions
-                    .iter()
-                    .find(|tool| tool["name"] == name)
-                    .cloned()
+                definition(name)
                     .ok_or_else(|| Error::new("UNKNOWN_TOOL", format!("Unknown tool: {name}")))?
             } else {
                 operation_schema(name)?.clone()
