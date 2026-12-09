@@ -1,6 +1,6 @@
 use charts_design_core::runtime::{
     data::LocalData, dataset_authoring, discovery, layouts, model, service::Service, store::Store,
-    validation, view::LocalView,
+    structure, validation, view::LocalView,
 };
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -903,4 +903,63 @@ fn extended_preset_bindings_validate_and_recompute_under_filters() {
         narrowed["computed"]["components"]["pareto"]["data"],
         json!({"causes":["West"],"counts":[20.0],"cumPercent":[100.0]})
     );
+}
+
+// @wu-test type=boundary | scope=model | protects=chart references cannot hide in malformed or nested report fences
+#[test]
+fn report_fences_preserve_markdown_contract() {
+    assert_eq!(
+        model::report_chart_references("```chart\n{\"componentId\":\"sales\"}\n```", None).unwrap(),
+        vec!["sales"]
+    );
+    assert!(model::report_chart_references(
+        "```chart\n{\"componentId\":\"sales\",\"componentId\":\"other\"}\n```",
+        None
+    )
+    .is_err());
+    assert!(model::report_chart_references("> ```chart\n> {}\n> ```", None).is_err());
+    assert!(
+        model::report_chart_references("````text\n```chart\n{}\n```\n````", None)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+// @wu-test type=boundary | scope=structure | protects=executable SVG and external paints never enter saved diagrams
+#[test]
+fn sanitizes_active_svg() {
+    let output=structure::sanitize_svg(r#"<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(1)</script><rect width="20" fill="url(https://bad)"/><text>A &amp; B</text></svg>"#,&json!([0,0,100,100])).unwrap();
+    assert!(!output.contains("script"));
+    assert!(!output.contains("onload"));
+    assert!(!output.contains("https"));
+    assert!(output.contains("A &amp; B"));
+    assert!(structure::sanitize_svg("<!DOCTYPE svg><svg/>", &json!([0, 0, 1, 1])).is_err());
+}
+
+// @wu-test type=boundary | scope=structure::validate, normalize_component, update | protects=malformed component configuration or presentation reaches diagram handling with a different error
+#[test]
+fn structure_operations_agree_on_invalid_presentation() {
+    for (mut component, message) in [
+        (
+            json!({"kind":"legacy","config":null,"presentation":false}),
+            "Component config must be an object",
+        ),
+        (
+            json!({"kind":"legacy","config":{"presentation":false}}),
+            "Presentation must be an object",
+        ),
+        (
+            json!({"kind":"table","presentation":null}),
+            "Presentation must be an object",
+        ),
+    ] {
+        for error in [
+            structure::validate(&component).unwrap_err(),
+            structure::normalize_component(&mut component).unwrap_err(),
+            structure::update(None, &mut component).unwrap_err(),
+        ] {
+            assert_eq!(error.code, "INVALID_DOCUMENT");
+            assert_eq!(error.message, message);
+        }
+    }
 }

@@ -1041,7 +1041,3 @@ pub fn apply_operations(doc: &Value, ops: &[Value]) -> Result<Value> {
     validate(&result)?;
     Ok(result)
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/model_existing.rs"]
-mod tests;

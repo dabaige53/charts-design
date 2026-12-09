@@ -364,7 +364,3 @@ pub fn invalidate(c: &mut Value) {
 pub fn schema() -> Value {
     super::discovery::data()["declarations"]["common"]["structureDiagramSchema"].clone()
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/structure_existing.rs"]
-mod tests;
