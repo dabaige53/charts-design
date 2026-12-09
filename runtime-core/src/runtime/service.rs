@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::BufReader,
     path::{Path, PathBuf},
     sync::Mutex,
     time::Instant,
@@ -520,6 +521,28 @@ impl Service {
                         "Use dashboard_annotations_update for independent comment edits",
                         "INVALID_ARGUMENT",
                     )?;
+                    for op in ops.iter_mut().filter(|op| op["op"] == "put_dataset_file") {
+                        let name = Path::new(string(op, "file")?);
+                        require(
+                            name.is_relative()
+                                && name.extension().is_some_and(|ext| ext == "jsonl"),
+                            "Dataset file must be a project-relative .jsonl path",
+                            "INVALID_ARGUMENT",
+                        )?;
+                        let project = self.project_root.as_ref().unwrap().canonicalize()?;
+                        let path = project.join(name).canonicalize()?;
+                        require(
+                            path.starts_with(&project) && path.is_file(),
+                            "Dataset file must be a regular file inside the project",
+                            "INVALID_ARGUMENT",
+                        )?;
+                        let input = BufReader::new(fs::File::open(path)?);
+                        let rows = serde_json::Deserializer::from_reader(input)
+                            .into_iter::<Value>()
+                            .map(|value| value.map_err(Error::from));
+                        let reference = self.store.data.import_iter(rows, &op["meta"]["fields"])?;
+                        *op = json!({"op":"put_dataset_ref","id":op["id"],"meta":op["meta"],"ref":reference});
+                    }
                     if creating {
                         let initial = model::new_document(board, string(args, "createTitle")?)?;
                         ops = self.patch_operations(&initial, &ops)?;

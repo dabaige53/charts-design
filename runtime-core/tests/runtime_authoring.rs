@@ -612,6 +612,56 @@ fn invalid_initial_submission_is_correctable_without_cleanup() {
     assert!(service.call("dashboard_submit", &good).is_err());
 }
 
+// @wu-test type=integration | scope=dashboard_submit project files | protects=file imports change dataset identity or read files outside the selected project
+#[test]
+fn dashboard_submit_reuses_the_inline_data_contract_for_project_files() {
+    let temp = TempDir::new().unwrap();
+    let service = service(&temp);
+    let project = service.project_root.as_ref().unwrap();
+    let data = "{\"amount\":2}\n{\"amount\":null}\n{}\n";
+    std::fs::write(project.join("sales.jsonl"), data).unwrap();
+    std::fs::write(temp.path().join("outside.jsonl"), data).unwrap();
+    std::fs::write(project.join("invalid.jsonl"), "[1, 2]\n").unwrap();
+    let inline = json!({"dashboardId":"inline","createTitle":"Sales","operations":[
+        {"op":"put_source","id":"input","value":{"kind":"file","name":"Sales"}},
+        {"op":"put_dataset","id":"sales","meta":{"sourceId":"input","fields":{"amount":{"type":"number"}}},"rows":[{"amount":2},{"amount":null},{}]}
+    ]});
+    let mut file = inline.clone();
+    file["dashboardId"] = json!("file");
+    let dataset = &mut file["operations"][1];
+    dataset["op"] = json!("put_dataset_file");
+    dataset.as_object_mut().unwrap().remove("rows");
+    dataset["file"] = json!("../outside.jsonl");
+    assert_eq!(
+        service.call("dashboard_submit", &file).unwrap_err().code,
+        "INVALID_ARGUMENT"
+    );
+    file["operations"][1]["file"] = json!("invalid.jsonl");
+    assert!(service.call("dashboard_submit", &file).is_err());
+    assert_eq!(
+        service.store.get("file", false).unwrap_err().code,
+        "NOT_FOUND"
+    );
+    file["operations"][1]["file"] = json!("sales.jsonl");
+    contract::validate_args("dashboard_submit", &file).unwrap();
+    assert_eq!(service.call("dashboard_submit", &file).unwrap()["ok"], true);
+    assert_eq!(
+        service.call("dashboard_submit", &inline).unwrap()["ok"],
+        true
+    );
+    let inline = service.store.readable("inline").unwrap();
+    let file = service.store.readable("file").unwrap();
+    assert_eq!(
+        file["snapshot"]["datasetRefs"],
+        inline["snapshot"]["datasetRefs"]
+    );
+    assert_eq!(file["snapshot"]["datasetRefs"]["sales"]["rowCount"], 3);
+    assert_eq!(
+        file["snapshot"]["datasetRefs"]["sales"]["hasMissingFields"],
+        true
+    );
+}
+
 // @wu-test type=behavior | scope=declaration discovery | protects=published preset examples fail native validation or lose report source
 #[test]
 fn declarations_and_examples_remain_executable() {
