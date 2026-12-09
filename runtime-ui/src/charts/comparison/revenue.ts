@@ -1,10 +1,4 @@
-import {
-  applyPresetPresentation,
-  applyPresetTablePresentation,
-  presetTooltipStyle,
-  readPresetOptionPresentation,
-  readPresetTablePresentation,
-} from "../presentation";
+import { presentedPreset, presetTooltipStyle } from "../presentation";
 import type { ChartDefinition } from "../types";
 import type { Config } from "../../types";
 
@@ -24,10 +18,10 @@ type RevenueComparison = {
 export function revenueComparison(chart: RevenueComparison): ChartDefinition {
   const [baselineField, currentField] = chart.fields;
   const [baselineLabel, currentLabel] = chart.labels;
-  return {
+  return presentedPreset({
     code: chart.code,
-    optionBuilder: (data, _grain, tokens, config = {}) => {
-      const option: Config = {
+    optionBuilder: (data, _grain, tokens) => {
+      return {
         ...tokens.commonOption,
         tooltip: {
           trigger: "axis",
@@ -87,10 +81,9 @@ export function revenueComparison(chart: RevenueComparison): ChartDefinition {
           },
         ],
       };
-      return applyPresetPresentation(option, config, readPresetOptionPresentation(config));
     },
-    tableDataExtractor: (data, _grain, config = {}) => {
-      const table = {
+    tableDataExtractor: (data) => {
+      return {
         headers: [
           "航线集群", `${baselineLabel} (亿元)`, `${currentLabel} (亿元)`,
           chart.differenceHeader, chart.percentHeader,
@@ -102,7 +95,6 @@ export function revenueComparison(chart: RevenueComparison): ChartDefinition {
           return [cluster, baseline, current, current - baseline, percent];
         }),
       };
-      return applyPresetTablePresentation(table, readPresetTablePresentation(config));
     },
-  };
+  });
 }

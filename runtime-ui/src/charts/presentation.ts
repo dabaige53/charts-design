@@ -8,6 +8,9 @@ type PresetPresentation = {
   tooltipLabels: string[];
   units: string[];
   labels: string[];
+  domains: Config;
+  thresholds: Config;
+  totals: Config;
 };
 
 function readPresetPresentation(cfg: Config): PresetPresentation {
@@ -17,46 +20,36 @@ function readPresetPresentation(cfg: Config): PresetPresentation {
   const tooltipLabels = presentation.tooltipValueLabels || seriesLabels;
   const units = presentation.units || [];
   const labels = presentation.labels || [];
-  return { presentation, axisLabels, seriesLabels, tooltipLabels, units, labels };
-}
-
-export function readPresetOptionPresentation(cfg: Config) {
-  const settings = readPresetPresentation(cfg);
-  const domains = settings.presentation.domains || {};
-  return { ...settings, domains };
-}
-
-export function readPresetTablePresentation(cfg: Config) {
-  const settings = readPresetPresentation(cfg);
-  const thresholds = settings.presentation.thresholds || {};
-  const totals = settings.presentation.totals || {};
-  return { ...settings, thresholds, totals };
+  const { domains, thresholds, totals } = presentation;
+  return {
+    presentation, axisLabels, seriesLabels, tooltipLabels, units, labels,
+    domains: domains || {}, thresholds: thresholds || {}, totals: totals || {},
+  };
 }
 
 type PresentedPreset = Omit<ChartDefinition, "optionBuilder" | "tableDataExtractor"> & {
-  optionBuilder(data: Config, grain: string, tokens: Config, settings: ReturnType<typeof readPresetOptionPresentation>): Config;
-  tableDataExtractor(data: Config, grain: string, settings: ReturnType<typeof readPresetTablePresentation>): ReturnType<ChartDefinition["tableDataExtractor"]>;
+  optionBuilder(data: Config, grain: string, tokens: Config, settings: PresetPresentation): Config;
+  tableDataExtractor(data: Config, grain: string, settings: PresetPresentation): ReturnType<ChartDefinition["tableDataExtractor"]>;
 };
 
 export function presentedPreset(preset: PresentedPreset): ChartDefinition {
   return {
     ...preset,
     optionBuilder(data, grain, tokens, cfg = {}) {
-      const settings = readPresetOptionPresentation(cfg);
+      const settings = readPresetPresentation(cfg);
       return applyPresetPresentation(preset.optionBuilder(data, grain, tokens, settings), cfg, settings);
     },
     tableDataExtractor(data, grain, cfg = {}) {
-      const settings = readPresetTablePresentation(cfg);
+      const settings = readPresetPresentation(cfg);
       return applyPresetTablePresentation(preset.tableDataExtractor(data, grain, settings), settings);
     },
   };
 }
 
-export function applyPresetPresentation(
+function applyPresetPresentation(
   option: Config,
   cfg: Config,
-  { presentation, axisLabels, seriesLabels, tooltipLabels, units, labels, domains }:
-    ReturnType<typeof readPresetOptionPresentation>,
+  { presentation, axisLabels, seriesLabels, tooltipLabels, units, labels, domains }: PresetPresentation,
 ) {
   [
     ["x", option.xAxis],
@@ -173,7 +166,7 @@ export function applyPresetPresentation(
   return option;
 }
 
-export function applyPresetTablePresentation(
+function applyPresetTablePresentation(
   table: ReturnType<ChartDefinition["tableDataExtractor"]>,
   { presentation, axisLabels, seriesLabels, tooltipLabels, units }: PresetPresentation,
 ) {
