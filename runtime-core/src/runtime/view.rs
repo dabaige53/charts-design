@@ -732,10 +732,15 @@ impl LocalView {
                         Ok(Value::Null)
                     }
                 };
-                if code == "r01" {
+                if matches!(code.as_str(), "r01" | "r02") {
+                    let (field, axes): (&str, &[&str]) = if code == "r02" {
+                        ("clusters", &["x", "y", "size"])
+                    } else {
+                        ("routes", &["x", "y"])
+                    };
                     let mut points = Vec::new();
                     for row in &grouped {
-                        let mut values = ["x", "y"]
+                        let mut values = axes
                             .iter()
                             .map(|target| {
                                 displayed(row, target, mids[*target].as_str().unwrap_or(""))
@@ -744,31 +749,13 @@ impl LocalView {
                         if !row[category].is_null()
                             && row[category] != ""
                             && values.iter().all(|v| !v.is_null())
+                            && (code == "r01" || values[2].as_f64().is_some_and(|n| n >= 0.0))
                         {
                             values.push(row[category].clone());
                             points.push(Value::Array(values));
                         }
                     }
-                    data["routes"] = json!(points);
-                } else if code == "r02" {
-                    let mut points = Vec::new();
-                    for row in &grouped {
-                        let mut values = ["x", "y", "size"]
-                            .iter()
-                            .map(|target| {
-                                displayed(row, target, mids[*target].as_str().unwrap_or(""))
-                            })
-                            .collect::<Result<Vec<_>>>()?;
-                        if !row[category].is_null()
-                            && row[category] != ""
-                            && values.iter().all(|v| !v.is_null())
-                            && values[2].as_f64().is_some_and(|n| n >= 0.0)
-                        {
-                            values.push(row[category].clone());
-                            points.push(Value::Array(values));
-                        }
-                    }
-                    data["clusters"] = json!(points);
+                    data[field] = json!(points);
                 } else if matches!(code.as_str(), "k01" | "k03" | "k05" | "f01") {
                     let target = b["categoryTarget"].as_str().unwrap_or("");
                     let mid = mids["value"].as_str().unwrap_or("");

@@ -778,7 +778,7 @@ fn discovery_rejects_ambiguous_selections_and_retains_original_catalog() {
     assert!(validation::validate_original(&c).is_err());
 }
 
-// @wu-test type=integration | scope=extended chart preset bindings | protects=四象限散点、环形/饼/树图/漏斗、帕累托与棒棒糖等新增联动图型的 Rust 校验或筛选重算不一致
+// @wu-test type=integration | scope=extended chart preset bindings | protects=散点、气泡和其他可联动预设在 Rust 中重算错误或丢失尺寸为零的气泡
 #[test]
 fn extended_preset_bindings_validate_and_recompute_under_filters() {
     let root = tempfile::tempdir().unwrap();
@@ -789,6 +789,11 @@ fn extended_preset_bindings_validate_and_recompute_under_filters() {
             "quad",
             "r01",
             json!({"datasetId":"data","categoryField":"region","categoryTarget":"routes","measures":{"x":"total","y":"baseline"}}),
+        ),
+        (
+            "bubble",
+            "r02",
+            json!({"datasetId":"data","categoryField":"region","categoryTarget":"clusters","measures":{"x":"total","y":"baseline","size":"baseline"}}),
         ),
         (
             "donut",
@@ -853,6 +858,10 @@ fn extended_preset_bindings_validate_and_recompute_under_filters() {
     assert_eq!(
         components["quad"]["data"]["routes"],
         json!([[30.0, 25.0, "East"], [20.0, 0.0, "West"]])
+    );
+    assert_eq!(
+        components["bubble"]["data"]["clusters"],
+        json!([[30.0, 25.0, 25.0, "East"], [20.0, 0.0, 0.0, "West"]])
     );
     assert_eq!(
         components["donut"]["data"]["demographics"],
