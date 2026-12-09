@@ -22,6 +22,7 @@ const COMMANDS: &[&str] = &[
     "validate",
     "history",
     "patch",
+    "submit",
     "restore",
     "serve",
     "export",
@@ -50,6 +51,7 @@ Authoring:
   list | get ID | validate ID | history ID
   validate --file DOCUMENT.json
   patch ID --expected REVISION --file OPERATIONS.json
+  submit ID --file OPERATIONS.json (--title TITLE | --expected REVISION)
   restore ID --expected REVISION --revision SAVED_REVISION
   call TOOL [--json-file FILE|-]
   import ID --file DOCUMENT.json
@@ -187,6 +189,7 @@ pub fn parse(args: &[String]) -> Result<Value> {
         "init" => &["title", "demo", "mode"],
         "migrate-project" => &["source_root", "board", "apply"],
         "patch" => &["expected", "file"],
+        "submit" => &["expected", "file", "title"],
         "restore" => &["expected", "revision"],
         "serve" => &["port", "dashboard", "view", "idle_timeout"],
         "export" => &["output", "format", "dataset", "component"],
@@ -244,8 +247,8 @@ pub fn parse(args: &[String]) -> Result<Value> {
         )?;
     }
     let count = match command.as_str() {
-        "init" | "get" | "validate" | "history" | "patch" | "restore" | "export" | "import"
-        | "import-workspace" | "call" | "remote" => 1,
+        "init" | "get" | "validate" | "history" | "patch" | "submit" | "restore" | "export"
+        | "import" | "import-workspace" | "call" | "remote" => 1,
         "share" => 2,
         _ => 0,
     };
@@ -380,6 +383,15 @@ pub fn run(args: &[String]) -> Result<()> {
         "list" => service.call("dashboard_list", &json!({}))?,
         "get" | "validate" | "history" => service.call(&format!("dashboard_{command}"), &json!({"dashboardId":id}))?,
         "patch" => service.call("dashboard_patch", &json!({"dashboardId":id,"expectedRevision":integer(&options,"expected")?,"operations":json_input(string(&options,"file")?)?}))?,
+        "submit" => {
+            let mut request = json!({"dashboardId":id,"operations":json_input(string(&options,"file")?)?});
+            for (option, field) in [("title", "createTitle"), ("expected", "expectedRevision")] {
+                if let Some(value) = options.get(option) {
+                    request[field] = value.clone();
+                }
+            }
+            service.call("dashboard_submit", &request)?
+        }
         "restore" => service.call("dashboard_restore", &json!({"dashboardId":id,"expectedRevision":integer(&options,"expected")?,"revision":integer(&options,"revision")?}))?,
         "call" => {
             let tool = string(&options, "tool")?;

@@ -92,6 +92,37 @@ fn cli_rejects_invalid_flags_and_preserves_repeated_and_literal_arguments() {
     );
 }
 
+// @wu-test type=integration | scope=native CLI submit | protects=one operation file creates and edits a readable dashboard while stale revisions leave saved data intact
+#[test]
+fn cli_submits_new_and_existing_dashboard_operations() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let operations = root.join("operations.json");
+    fs::write(&operations, br#"[{"op":"set_status","value":"fixture"}]"#).unwrap();
+    let file = operations.to_str().unwrap();
+    invoke(
+        root,
+        &["submit", "sales", "--title", "Sales", "--file", file],
+    )
+    .unwrap();
+    let service = Service::new(&root.join("runtime"), Some(&root.join("project"))).unwrap();
+    let created = service.store.readable("sales").unwrap();
+    assert_eq!(created["manifest"]["title"], "Sales");
+    let revision = created["revision"].as_i64().unwrap().to_string();
+    fs::write(
+        &operations,
+        br#"[{"op":"set_title","value":"Monthly sales"}]"#,
+    )
+    .unwrap();
+    let args = ["submit", "sales", "--expected", &revision, "--file", file];
+    invoke(root, &args).unwrap();
+    assert_eq!(invoke(root, &args).unwrap_err().code, "REVISION_CONFLICT");
+    assert_eq!(
+        service.store.readable("sales").unwrap()["manifest"]["title"],
+        "Monthly sales"
+    );
+}
+
 // @wu-test type=integration | scope=native CLI authoring | protects=CLI patches, saved revisions and exports diverge from the shared runtime
 #[test]
 fn cli_edits_saves_restores_and_exports_the_same_project() {

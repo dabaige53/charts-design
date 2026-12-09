@@ -51,10 +51,14 @@ charts-design-runtime --project-root "$project" get overview
 charts-design-runtime --project-root "$project" export overview --format json --output overview.json
 charts-design-runtime validate --file overview.json
 charts-design-runtime --project-root "$project" call dashboard_submit --json-file submit.json
+charts-design-runtime --project-root "$project" submit overview --title "经营看板" --file operations.json
+charts-design-runtime --project-root "$project" submit overview --expected "$revision" --file edits.json
 charts-design-runtime --project-root "$project" import imported --file overview.json
 charts-design-runtime --project-root "$project" import-workspace imported --path "$workspace"
 ```
 
 `get` 输出回执，JSON 导出输出完整文档；`--json-file -` 读取标准输入。每批最多 200 项操作，分批沿用返回修订。草稿用 `patch ID --expected REVISION --file operations.json`；`set_meta` 和 `put_component` 整体替换。导入已有资产用新 ID，核对迁移说明、字段和绑定后保存。
+
+`submit --file` 直接读取操作数组，也可用 `--file -` 读取标准输入。新建时传标题，修改时传回执中的修订。两种操作都走 `dashboard_submit` 的检查和保存。
 
 CSV 通过 `fields` 控制编号、日期、布尔和数值类型；保留空值和前导零。JSON 标量须匹配类型。完整数据导出用 `export ID --format csv --dataset DATASET --output PATH`，按表格范围导出改用 `--component TABLE`。
