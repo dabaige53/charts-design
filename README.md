@@ -24,13 +24,13 @@ npm 首次安装会下载并校验对应平台的 Rust 程序；已有同版本�
 4. **保存。** 用一次 `dashboard_submit` 提交相关改动。文案修改确认保存回执即可交付，指标或筛选改变时查看受影响结果。
 5. **按需交付。** 在原项目打开发布面板，核对目标工作区和同步清单后发布，获取固定链接。也可以按需提供临时预览或导出文件。
 
-JSON 对象直接作为 MCP 参数，文件不是创作前提。完整示例和恢复规则见[原生创作](skills/executive-charts/references/mcp-authoring.md)与[共享交付](skills/executive-charts/references/mcp-authoring.md#保存与交付)。
+JSON 对象直接作为 MCP 参数，文件不是创作前提。完整示例和恢复规则见[原生创作](skills/executive-charts/SKILL.md#write--写入与保存)与[共享交付](skills/executive-charts/SKILL.md#保存与交付)。
 
 ## 能力
 
 | 需求 | 支持方式 |
 | --- | --- |
-| 经营看板 | 指标卡、图表、表格、[原生筛选器](skills/executive-charts/references/mcp-authoring.md#原生筛选器配置)、联动、粒度切换、稳定布局 |
+| 经营看板 | 指标卡、图表、表格、[原生筛选器](skills/executive-charts/SKILL.md#原生筛选器配置)、联动、粒度切换、稳定布局 |
 | 分析报告 | Markdown 正文、图注、来源、交叉引用、脚注与内嵌组件；可选筛选控件 |
 | 图形表达 | 40 种预设图表、16 种 KPI 形态、完整 ECharts、自定义 HTML/JavaScript |
 | 统计分析图 | 原始观测的直方图、箱线图和 OLS 回归图；Rust 输出 SVG/PNG |
@@ -61,7 +61,7 @@ charts-design-runtime --project-root /absolute/path/project validate overview
 charts-design-runtime --project-root /absolute/path/project export overview --format json --output overview.json
 ```
 
-`call` 支持 `--json-file -` 从标准输入读取参数；所有原子操作以 `contract` 或连接中的 `charts://contract` 为准。外部工作区导入和文件修改见[声明文件](skills/executive-charts/references/mcp-authoring.md#声明文件与-cli)。
+`call` 支持 `--json-file -` 从标准输入读取参数；所有原子操作以 `contract` 或连接中的 `charts://contract` 为准。外部工作区导入和文件修改见[声明文件](skills/executive-charts/SKILL.md#声明文件与-cli)。
 
 ## Skills 与开发
 
