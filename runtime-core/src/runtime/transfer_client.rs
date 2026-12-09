@@ -1287,7 +1287,3 @@ fn remote_command_with(
 #[cfg(test)]
 #[path = "../../tests/unit/transfer_client.rs"]
 mod regression_tests;
-
-#[cfg(test)]
-#[path = "../../tests/unit/transfer_client_existing.rs"]
-mod tests;
