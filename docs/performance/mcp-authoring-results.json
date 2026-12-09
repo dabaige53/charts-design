@@ -1,0 +1,204 @@
+{
+  "rows": 6000,
+  "runs": 5,
+  "medians": {
+    "baseline": {
+      "create": {
+        "schemaMs": 21.086291992105544,
+        "submitMs": 171.27841702313162,
+        "operationMs": 192.36470901523717,
+        "schemaTokens": 42718,
+        "payloadTokens": 121369
+      },
+      "edit": {
+        "schemaMs": 20.86116699501872,
+        "submitMs": 14.458624995313585,
+        "operationMs": 35.10808397550136,
+        "schemaTokens": 42718,
+        "payloadTokens": 43187
+      }
+    },
+    "current": {
+      "create": {
+        "schemaMs": 3.4711670014075935,
+        "submitMs": 99.95691699441522,
+        "operationMs": 103.3171669987496,
+        "schemaTokens": 4290,
+        "payloadTokens": 82941
+      },
+      "edit": {
+        "schemaMs": 2.3255420092027634,
+        "submitMs": 14.224832993932068,
+        "operationMs": 16.52216599904932,
+        "schemaTokens": 544,
+        "payloadTokens": 1013
+      }
+    }
+  },
+  "samples": {
+    "baseline": [
+      {
+        "create": {
+          "schemaMs": 24.16729199467227,
+          "submitMs": 210.17674999893643,
+          "operationMs": 234.3440419936087,
+          "schemaTokens": 42718,
+          "payloadTokens": 121369
+        },
+        "edit": {
+          "schemaMs": 21.065207984065637,
+          "submitMs": 15.425292018335313,
+          "operationMs": 36.49050000240095,
+          "schemaTokens": 42718,
+          "payloadTokens": 43187
+        }
+      },
+      {
+        "create": {
+          "schemaMs": 21.183083998039365,
+          "submitMs": 178.11570802587084,
+          "operationMs": 199.2987920239102,
+          "schemaTokens": 42718,
+          "payloadTokens": 121371
+        },
+        "edit": {
+          "schemaMs": 20.59670799644664,
+          "submitMs": 14.44999998784624,
+          "operationMs": 35.04670798429288,
+          "schemaTokens": 42718,
+          "payloadTokens": 43187
+        }
+      },
+      {
+        "create": {
+          "schemaMs": 21.086291992105544,
+          "submitMs": 171.27841702313162,
+          "operationMs": 192.36470901523717,
+          "schemaTokens": 42718,
+          "payloadTokens": 121366
+        },
+        "edit": {
+          "schemaMs": 20.649458980187774,
+          "submitMs": 14.458624995313585,
+          "operationMs": 35.10808397550136,
+          "schemaTokens": 42718,
+          "payloadTokens": 43184
+        }
+      },
+      {
+        "create": {
+          "schemaMs": 20.325457997387275,
+          "submitMs": 170.95295898616314,
+          "operationMs": 191.27841698355041,
+          "schemaTokens": 42718,
+          "payloadTokens": 121364
+        },
+        "edit": {
+          "schemaMs": 20.86116699501872,
+          "submitMs": 14.180708007188514,
+          "operationMs": 35.041875002207235,
+          "schemaTokens": 42718,
+          "payloadTokens": 43186
+        }
+      },
+      {
+        "create": {
+          "schemaMs": 20.19370801281184,
+          "submitMs": 170.44429201632738,
+          "operationMs": 190.63800002913922,
+          "schemaTokens": 42718,
+          "payloadTokens": 121370
+        },
+        "edit": {
+          "schemaMs": 20.95545901102014,
+          "submitMs": 14.460917009273544,
+          "operationMs": 35.41637602029368,
+          "schemaTokens": 42718,
+          "payloadTokens": 43191
+        }
+      }
+    ],
+    "current": [
+      {
+        "create": {
+          "schemaMs": 4.217415989842266,
+          "submitMs": 106.92724998807535,
+          "operationMs": 111.14466597791761,
+          "schemaTokens": 4290,
+          "payloadTokens": 82941
+        },
+        "edit": {
+          "schemaMs": 2.3647500202059746,
+          "submitMs": 14.304666983662173,
+          "operationMs": 16.669417003868148,
+          "schemaTokens": 544,
+          "payloadTokens": 1011
+        }
+      },
+      {
+        "create": {
+          "schemaMs": 3.338667011121288,
+          "submitMs": 99.93933397345245,
+          "operationMs": 103.27800098457374,
+          "schemaTokens": 4290,
+          "payloadTokens": 82945
+        },
+        "edit": {
+          "schemaMs": 2.326791000086814,
+          "submitMs": 14.195374998962507,
+          "operationMs": 16.52216599904932,
+          "schemaTokens": 544,
+          "payloadTokens": 1018
+        }
+      },
+      {
+        "create": {
+          "schemaMs": 3.4711670014075935,
+          "submitMs": 99.78791599860415,
+          "operationMs": 103.25908300001174,
+          "schemaTokens": 4290,
+          "payloadTokens": 82941
+        },
+        "edit": {
+          "schemaMs": 2.3255420092027634,
+          "submitMs": 14.400749991182238,
+          "operationMs": 16.726292000385,
+          "schemaTokens": 544,
+          "payloadTokens": 1014
+        }
+      },
+      {
+        "create": {
+          "schemaMs": 3.3602500043343753,
+          "submitMs": 99.95691699441522,
+          "operationMs": 103.3171669987496,
+          "schemaTokens": 4290,
+          "payloadTokens": 82939
+        },
+        "edit": {
+          "schemaMs": 2.295624988619238,
+          "submitMs": 14.149333001114428,
+          "operationMs": 16.444957989733666,
+          "schemaTokens": 544,
+          "payloadTokens": 1009
+        }
+      },
+      {
+        "create": {
+          "schemaMs": 3.573875001166016,
+          "submitMs": 105.0609169760719,
+          "operationMs": 108.63479197723791,
+          "schemaTokens": 4290,
+          "payloadTokens": 82943
+        },
+        "edit": {
+          "schemaMs": 2.2945420059841126,
+          "submitMs": 14.224832993932068,
+          "operationMs": 16.51937499991618,
+          "schemaTokens": 544,
+          "payloadTokens": 1013
+        }
+      }
+    ]
+  }
+}

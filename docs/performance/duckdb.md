@@ -41,3 +41,27 @@ NODE_PATH="$(npm root -g)" node tests/integration/fixtures/workspace-duckdb-brow
 python3 tests/integration/fixtures/workspace-duckdb-verify.py "$run_dir"
 python3 tests/integration/fixtures/workspace-mcp-preview-timing.py "$run_dir"
 ```
+
+## MCP 看板创作
+
+使用 Apple M4、24 GB 内存、macOS 27.2.1 和 Rust 调试构建，对比基线 `44df93b` 与 `cd1fba8`。每个版本测五轮，每轮建一个独立项目，导入同样的 6,000 行销售数据，保存一个指标卡和一个表格，然后在新 MCP 连接中对同一看板改标题。每次保存后用 `dashboard_get` 核对标题与组件 ID。
+
+| 操作 | MCP 声明加提交中位耗时 | 声明 token | 声明、提交参数和回执 token |
+| --- | ---: | ---: | ---: |
+| 新建看板 | 192.37 → 103.32 ms | 42,718 → 4,290 | 121,369 → 82,941 |
+| 修改标题 | 35.11 → 16.52 ms | 42,718 → 544 | 43,187 → 1,013 |
+
+基线读取完整声明，当前版按本次操作读取声明。计时从 MCP 初始化完成后开始，包含两次 RPC 的往返耗时。token 按 `tiktoken` 的 `o200k_base` 统计实际载荷，模型思考、代理运行和人工操作未纳入。新建提交的 6,000 行数据计入 token。逐轮记录保存在 [MCP 原始结果](mcp-authoring-results.json)。
+
+```sh
+baseline=$(mktemp -d)
+git archive 44df93b | tar -xf - -C "$baseline"
+cargo build --locked --manifest-path "$baseline/runtime-core/Cargo.toml" --bin charts-design-core
+cargo build --locked --manifest-path runtime-core/Cargo.toml --bin charts-design-core
+python3 tests/integration/fixtures/measure-mcp-authoring.py \
+  "$baseline/runtime-core/target/debug/charts-design-core" \
+  runtime-core/target/debug/charts-design-core --runs 5
+python3 bin/measure-repository.py 44df93b HEAD
+```
+
+使用安装了 `tiktoken 0.12.0` 的 Python 环境。仓库统计按 Git 中已提交的文件计算。自有代码按非测试的 Rust、JS、TS、Python、Shell、SQL 和 CSS 物理行数计算，排除生成的设计参考和发布产物。测试文件统计含测试声明的 Rust 文件、带测试命名的 JS、TS 和 Python 文件。Markdown 统计所有已提交的 `.md` 文件。
