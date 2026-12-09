@@ -26,7 +26,6 @@ const VALID_WU_TEST_DEBT = new Set([
 ]);
 const CHART_HELPER_MODULES = new Set([
   'adaptive',
-  'adaptive.test',
   'encoding',
   'index',
   'presentation',
