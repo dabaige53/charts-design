@@ -2,7 +2,7 @@
 use super::{
     duck_data::DuckData,
     error::{require, Error, Result},
-    serialization::canonical_json,
+    serialization::{canonical_array, canonical_json},
     validation::is_finite_number,
 };
 use rusqlite::{
@@ -632,25 +632,25 @@ impl LocalData {
         }
         let mut bytes = 0u64;
         let mut has_missing = false;
+        let mut encoded = String::new();
         let rows = input.into_iter().map(|row| {
             let row = row?;
             let object = row.as_object().ok_or_else(|| {
                 Error::new("INVALID_ARGUMENT", "Each row must be a field mapping")
             })?;
+            canonical_array(keys.iter().map(|key| &row[*key]), &mut encoded);
+            digest.update((encoded.len() as u64).to_be_bytes());
+            digest.update(encoded.as_bytes());
+            bytes += encoded.len() as u64;
             let missing: Vec<_> = keys
                 .iter()
                 .filter(|key| !object.contains_key(**key))
                 .collect();
-            let selected: Vec<_> = keys.iter().map(|key| &row[*key]).collect();
-            let raw = canonical_json(&json!(selected))?;
-            digest.update((raw.len() as u64).to_be_bytes());
-            digest.update(raw.as_bytes());
             if !missing.is_empty() {
                 digest.update(canonical_json(&json!(missing))?.as_bytes());
                 has_missing = true;
             }
             digest.update(b"\0");
-            bytes += raw.len() as u64;
             Ok(row)
         });
         let (table, count) = query.stage(fields_map, rows)?;

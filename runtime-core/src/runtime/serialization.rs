@@ -75,46 +75,59 @@ fn float_text(value: &serde_json::Number) -> String {
 
 /// `spaced` selects Python json.dumps' default separators, not indentation.
 pub fn python_json(value: &Value, sort_keys: bool, spaced: bool) -> Result<String> {
-    fn write(value: &Value, sort: bool, spaced: bool, out: &mut String) {
-        let comma = if spaced { ", " } else { "," };
-        match value {
-            Value::Null => out.push_str("null"),
-            Value::Bool(v) => out.push_str(if *v { "true" } else { "false" }),
-            Value::Number(n) => out.push_str(&float_text(n)),
-            Value::String(v) => {
-                out.push_str(&serde_json::to_string(v).expect("JSON string serialization"))
-            }
-            Value::Array(values) => {
-                out.push('[');
-                for (i, v) in values.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(comma);
-                    }
-                    write(v, sort, spaced, out);
+    let mut out = String::new();
+    write_python_json(value, sort_keys, spaced, &mut out);
+    Ok(out)
+}
+
+pub(super) fn canonical_array<'a>(values: impl IntoIterator<Item = &'a Value>, out: &mut String) {
+    out.clear();
+    out.push('[');
+    for (index, value) in values.into_iter().enumerate() {
+        if index != 0 {
+            out.push(',');
+        }
+        write_python_json(value, true, false, out);
+    }
+    out.push(']');
+}
+
+fn write_python_json(value: &Value, sort: bool, spaced: bool, out: &mut String) {
+    let comma = if spaced { ", " } else { "," };
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(v) => out.push_str(if *v { "true" } else { "false" }),
+        Value::Number(n) => out.push_str(&float_text(n)),
+        Value::String(v) => {
+            out.push_str(&serde_json::to_string(v).expect("JSON string serialization"))
+        }
+        Value::Array(values) => {
+            out.push('[');
+            for (i, v) in values.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(comma);
                 }
-                out.push(']');
+                write_python_json(v, sort, spaced, out);
             }
-            Value::Object(values) => {
-                out.push('{');
-                let mut keys: Vec<_> = values.keys().collect();
-                if sort {
-                    keys.sort();
-                }
-                for (i, key) in keys.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(comma);
-                    }
-                    out.push_str(&serde_json::to_string(key).expect("JSON key serialization"));
-                    out.push_str(if spaced { ": " } else { ":" });
-                    write(&values[*key], sort, spaced, out);
-                }
-                out.push('}');
+            out.push(']');
+        }
+        Value::Object(values) => {
+            out.push('{');
+            let mut keys: Vec<_> = values.keys().collect();
+            if sort {
+                keys.sort();
             }
+            for (i, key) in keys.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(comma);
+                }
+                out.push_str(&serde_json::to_string(key).expect("JSON key serialization"));
+                out.push_str(if spaced { ": " } else { ":" });
+                write_python_json(&values[*key], sort, spaced, out);
+            }
+            out.push('}');
         }
     }
-    let mut out = String::new();
-    write(value, sort_keys, spaced, &mut out);
-    Ok(out)
 }
 
 pub fn canonical_json(value: &Value) -> Result<String> {
