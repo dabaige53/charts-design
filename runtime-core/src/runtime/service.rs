@@ -523,8 +523,22 @@ impl Service {
                     if creating {
                         let initial = model::new_document(board, string(args, "createTitle")?)?;
                         ops = self.patch_operations(&initial, &ops)?;
-                        self.store
-                            .compact(&model::apply_operations(&initial, &ops)?)?;
+                        let candidate = model::apply_operations(&initial, &ops)?;
+                        let prepared = self.store.compact(&candidate)?;
+                        for op in &mut ops {
+                            if op["op"] != "put_dataset" {
+                                continue;
+                            }
+                            let id = string(op, "id")?;
+                            let rows = candidate["snapshot"]["datasets"].get(id);
+                            let reference = &prepared["snapshot"]["datasetRefs"][id];
+                            if rows.is_some()
+                                && rows == op.get("rows")
+                                && op["meta"]["fields"] == reference["fields"]
+                            {
+                                *op = json!({"op":"put_dataset_ref","id":id,"meta":op["meta"],"ref":reference});
+                            }
+                        }
                         self.store
                             .create(board, string(args, "createTitle")?, None)?;
                     }
