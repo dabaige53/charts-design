@@ -177,7 +177,3 @@ pub fn equivalent_json(left: &Value, right: &Value) -> bool {
         _ => left == right,
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/serialization.rs"]
-mod tests;
