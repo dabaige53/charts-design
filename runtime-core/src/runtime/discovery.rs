@@ -37,11 +37,12 @@ pub fn data() -> &'static Value {
 }
 pub fn catalog() -> Value {
     let summary = &data()["summary"];
-    json!({"statistical":super::statistics::statistical_declarations(),"charts":summary["legacy"]["chartCodes"].as_array().unwrap().iter().map(|v|json!({"code":v})).collect::<Vec<_>>(),"legacy":data()["catalog"],"originalKpis":summary["legacy"]["kpiTypes"],"kpiGuide":summary["kpiGuide"],"kpiPatterns":summary["kpiPatterns"],"policy":"Original components are preserved without automatic conversion; use explicit config and family."})
+    json!({"pivot":super::pivot::declaration(),"statistical":super::statistics::statistical_declarations(),"charts":summary["legacy"]["chartCodes"].as_array().unwrap().iter().map(|v|json!({"code":v})).collect::<Vec<_>>(),"legacy":data()["catalog"],"originalKpis":summary["legacy"]["kpiTypes"],"kpiGuide":summary["kpiGuide"],"kpiPatterns":summary["kpiPatterns"],"policy":"Original components are preserved without automatic conversion; use explicit config and family."})
 }
 pub fn full_declarations() -> Value {
     let mut value = data()["declarations"].clone();
     value["statistical"] = super::statistics::statistical_declarations();
+    value["pivot"] = super::pivot::declaration();
     value
 }
 pub fn declarations(args: &Value) -> Result<Value> {
@@ -89,18 +90,21 @@ pub fn declarations(args: &Value) -> Result<Value> {
     } else {
         let mut value = data()["summary"].clone();
         value["statistical"] = super::statistics::statistical_declarations();
+        value["pivot"] = super::pivot::declaration();
         return Ok(value);
     };
     let mut result = full_declarations();
     let original = &data()["declarations"]["legacy"];
     for code in &selected {
         require(
-            original["chartCodes"].get(code).is_some() || original["kpiTypes"].get(code).is_some(),
+            code == "pivot"
+                || original["chartCodes"].get(code).is_some()
+                || original["kpiTypes"].get(code).is_some(),
             "No preset declaration for this code; custom codes use renderer=echarts/html",
             "INVALID_ARGUMENT",
         )?;
     }
-    let selections:Vec<Value>=selected.iter().map(|code|json!({"code":code,"family":if original["chartCodes"].get(code).is_some(){"chart"}else{"kpi"}})).collect();
+    let selections:Vec<Value>=selected.iter().map(|code|json!({"code":code,"family":if code == "pivot" {"pivot"} else if original["chartCodes"].get(code).is_some(){"chart"}else{"kpi"}})).collect();
     if args.get("code").is_some() {
         result["selection"] = selections[0].clone();
     } else {

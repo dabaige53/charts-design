@@ -3,7 +3,7 @@ import type { ECharts } from "echarts";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
-import { CodeXml, GripVertical } from "lucide-react";
+import { CodeXml, Download as DownloadIcon, GripVertical } from "lucide-react";
 import {
   Card,
   CardHeader,
@@ -22,6 +22,7 @@ import { Alert, AlertDescription } from "./components/ui/alert";
 import { Skeleton } from "./components/ui/skeleton";
 import { MetricCard } from "./metric";
 import { DataTable } from "./table";
+import { downloadPivot, PivotTable, type PivotResult } from "./pivot";
 import { EChartSurface, chartOption, chartData, palette } from "./chart";
 import { historicalOption, historicalData } from "./historical-chart";
 import { ChartToolbar, IconAction } from "./controls";
@@ -285,7 +286,7 @@ export function ComponentView({
           data-family={family}
           aria-busy={loading}
         >
-          {(!reading || preview && family === "chart") && <CardHeader className={`shrink-0${family === "chart" || family === "table" ? " component-header-with-tools" : ""}`}>
+          {(!reading || preview && ["chart", "pivot"].includes(family)) && <CardHeader className={`shrink-0${["chart", "table", "pivot"].includes(family) ? " component-header-with-tools" : ""}`}>
             {!reading && <CardTitle className="flex items-start gap-2">
               {editing && (
                 <GripVertical className="resize-handle mt-1 size-4 shrink-0 text-muted-foreground" />
@@ -299,6 +300,11 @@ export function ComponentView({
             )}
             <CardAction className="component-actions screen-only flex min-w-0 flex-wrap items-center gap-2">
               {family === "table" && <div ref={setTableToolbarTarget} />}
+              {family === "pivot" && !loading && !error && !filterUnavailable && !!config.rows?.length && (
+                <IconAction label="导出 CSV" onClick={() => void run(() => downloadPivot(config as PivotResult, id, download))}>
+                  <DownloadIcon />
+                </IconAction>
+              )}
               {!preview && family === "statistical" && <IconAction label="查看 SQL" onClick={() => setSqlOpen(true)}><CodeXml /></IconAction>}
               {family === "chart" ? (
                 <ChartToolbar
@@ -383,6 +389,8 @@ export function ComponentView({
               onSelect={onSelect}
               selectedName={selectedName}
             />
+          ) : family === "pivot" ? (
+            <PivotTable result={config as PivotResult} loading={loading} />
           ) : family === "table" ? (
             <DataTable
               config={config}
@@ -434,7 +442,7 @@ export function ComponentView({
           <DialogContent className="flex max-h-[85vh] flex-col gap-0 overflow-hidden rounded-xl bg-white p-0 text-[#17212B] sm:max-w-[720px] [&>[data-slot=dialog-close]]:top-3 [&>[data-slot=dialog-close]]:right-5 [&>[data-slot=dialog-close]]:bg-transparent">
             <DialogHeader className="h-[52px] shrink-0 flex-row items-center gap-2.5 border-b border-border bg-white px-5 pr-16">
                             <DialogTitle className="font-sans text-sm tracking-normal normal-case">{c.title}</DialogTitle>
-              <DialogDescription className="sr-only">{family === "table" ? "表格与字段说明" : "图表与指标说明"}</DialogDescription>
+              <DialogDescription className="sr-only">{["table", "pivot"].includes(family) ? "表格与字段说明" : "图表与指标说明"}</DialogDescription>
             </DialogHeader>
             <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto bg-white px-5 pb-6">
               {localError ? (

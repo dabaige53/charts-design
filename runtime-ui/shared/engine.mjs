@@ -208,8 +208,11 @@ export function formatComparison(value, metric = {}) {
 }
 export function csv(rows) {
   const keys=[...new Set(rows.flatMap(r=>Object.keys(r)))];
+  return csvMatrix(keys, rows.map(r => keys.map(k => r[k])));
+}
+export function csvMatrix(headers, rows) {
   const cell=v=>{let s=String(v??''); if (/^[=+\-@\t\r]/.test(s) && typeof v!=='number') s="'"+s; return '"'+s.replaceAll('"','""')+'"';};
-  return '\ufeff'+[keys,...rows.map(r=>keys.map(k=>r[k]))].map(r=>r.map(cell).join(',')).join('\r\n');
+  return '\ufeff'+[headers,...rows].map(r=>r.map(cell).join(',')).join('\r\n');
 }
 
 // Ratios are calculated from grouped totals; missing/zero denominators stay missing.

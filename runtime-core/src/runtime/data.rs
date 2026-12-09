@@ -1553,7 +1553,7 @@ fn decode_row(
     }
     Ok(Value::Object(out))
 }
-fn safe_csv(v: &Value) -> String {
+pub(super) fn safe_csv(v: &Value) -> String {
     let s = text_value(v, "", false);
     if v.is_string() && s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
         format!("'{s}")
@@ -1561,6 +1561,6 @@ fn safe_csv(v: &Value) -> String {
         s
     }
 }
-fn csv_error(e: csv::Error) -> Error {
+pub(super) fn csv_error(e: csv::Error) -> Error {
     Error::new("IO_ERROR", e.to_string())
 }

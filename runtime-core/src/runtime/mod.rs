@@ -19,6 +19,7 @@ pub mod mcp;
 pub mod model;
 pub mod object_storage;
 pub mod operations;
+mod pivot;
 pub mod publication;
 pub mod publication_collector;
 mod publication_schedule;

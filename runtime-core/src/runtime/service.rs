@@ -1147,6 +1147,9 @@ impl Service {
                 .ok_or_else(|| Error::new("INVALID_ARGUMENT", "Component has no row dataset"))?;
             (self.store.data.clone(), reference.clone())
         };
+        if component["kind"] == "pivot" {
+            return super::pivot::compute(&data, &reference, &doc["manifest"], component, &filters);
+        }
         let result = data.rows(
             &reference,
             &filters,
@@ -1204,17 +1207,28 @@ impl Service {
         let path = directory.join(format!("{board}.csv"));
         let result = (|| -> Result<Value> {
             exports::private_directory(&directory)?;
-            let exported = data.export_csv(
-                &reference,
-                Some(&path),
-                &filters,
-                columns.as_deref(),
-                sort,
-                args["search"].as_str().unwrap_or(""),
-                groups.as_deref(),
-                sums.as_deref(),
-                presentation.get("calculatedColumns"),
-            )?;
+            let exported = if let Some(component) = component.filter(|c| c["kind"] == "pivot") {
+                let result = super::pivot::compute(
+                    &data,
+                    &reference,
+                    &doc["manifest"],
+                    component,
+                    &filters,
+                )?;
+                super::pivot::export_csv(&result, &path)?
+            } else {
+                data.export_csv(
+                    &reference,
+                    Some(&path),
+                    &filters,
+                    columns.as_deref(),
+                    sort,
+                    args["search"].as_str().unwrap_or(""),
+                    groups.as_deref(),
+                    sums.as_deref(),
+                    presentation.get("calculatedColumns"),
+                )?
+            };
             exports::private_file(&path)?;
             Ok(exported)
         })();

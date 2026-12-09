@@ -344,6 +344,14 @@ impl LocalView {
             } else {
                 snapshot["componentDataRefs"].get(&key).cloned()
             };
+            if family == "pivot" {
+                let reference = reference.as_ref().ok_or_else(|| {
+                    Error::new("INVALID_ARGUMENT", "Pivot has no dataset version")
+                })?;
+                computed["components"][&key] =
+                    super::pivot::compute(&self.data, reference, &m, c, &active)?;
+                continue;
+            }
             if !active.is_empty()
                 && match &reference {
                     Some(reference) => !self.data.has_matching_rows(reference, &active)?,

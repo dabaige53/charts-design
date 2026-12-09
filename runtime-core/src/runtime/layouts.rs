@@ -24,7 +24,7 @@ pub fn role(c: &Value) -> &str {
             _ => "chart",
         },
         "kpi" => "kpi",
-        "table" => "table",
+        "table" | "pivot" => "table",
         "text" => "text",
         _ => "chart",
     }

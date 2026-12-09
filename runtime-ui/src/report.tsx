@@ -33,7 +33,7 @@ export function ReportView({
       if (block.type === "code" && block.lang === "chart") {
         const ref = JSON.parse(block.value);
         const c = doc.manifest.components[ref.componentId];
-        const isTable = c?.kind === "table" || (c?.kind === "legacy" && c.family === "table");
+        const isTable = c?.kind === "table" || c?.kind === "pivot" || (c?.kind === "legacy" && c.family === "table");
         const number = isTable ? ++table : ++figure;
         if (!isTable && !figures.has(ref.componentId)) figures.set(ref.componentId, number);
         block.data = {

@@ -1,5 +1,6 @@
 import {resolveOriginal} from './bindings.mjs';
-import {activeComponentFilter,visibleRows,csv,calculateTableRows,filterSignature,grouped} from './engine.mjs';
+import {activeComponentFilter,visibleRows,csv,csvMatrix,calculateTableRows,filterSignature,grouped} from './engine.mjs';
+import {queryPivot,pivotCsvRows} from './pivot-query.mjs';
 import {createRequestQueue} from './request-queue.mjs';
 const compareValue=(a,b)=>a==null?(b==null?0:-1):b==null?1:a<b?-1:a>b?1:0;
 function sortNumber(value){
@@ -180,6 +181,11 @@ export function createStaticQuery(document,read){
       if(missing)throw Error(`请先选择筛选条件：${missing.label||missing.id}`);
       const rows=await rowsFor(id,filters);
       const doc=scopedDocument(id,rows,filters);
+      if(doc.manifest.components[id].kind==='pivot'){
+        const result=queryPivot(doc,id);
+        if(args.export){const {headers,rows}=pivotCsvRows(result);return {csv:csvMatrix(headers,rows),rowCount:rows.length};}
+        return {dimensions:result.dimensions,columnGroups:result.columnGroups,rows:result.rows};
+      }
       const fields=fieldsFor(datasetFor(id));
       const signature=JSON.stringify([filterSignature(filters.filter(activeComponentFilter(id))),args.search||'',args.sort||[],fields]);
       const result=cachedRows(rows,'detail:'+id,signature,()=>({rows:sortRows(searchRows(visibleRows(doc,id),args.search,fields),args.sort,fields)}));
@@ -198,6 +204,11 @@ export function createStaticQuery(document,read){
       }
       const rows=await rowsFor(id,filters);
       const doc=scopedDocument(id,rows,filters);
+      if(c.kind==='pivot'){
+        computed.components[id]=queryPivot(doc,id);
+        computed.filterUnavailable[id]=false;
+        continue;
+      }
       const active=filters.some(activeComponentFilter(id));
       computed.filterUnavailable[id]=active&&visibleRows(doc,id).length===0;
       if(c.kind==='table'||c.family==='table'){

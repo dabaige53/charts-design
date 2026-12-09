@@ -890,7 +890,16 @@ pub fn validate(doc: &Value) -> Result<()> {
         let kind = c["kind"].as_str().unwrap_or("");
         need(
             c.is_object()
-                && ["chart", "kpi", "table", "text", "legacy", "statistical"].contains(&kind),
+                && [
+                    "chart",
+                    "kpi",
+                    "table",
+                    "text",
+                    "legacy",
+                    "statistical",
+                    "pivot",
+                ]
+                .contains(&kind),
             format!("{key}: invalid component kind"),
         )?;
         structure::validate(c)?;
@@ -1046,6 +1055,10 @@ pub fn validate(doc: &Value) -> Result<()> {
             datasets.contains_key(ds),
             format!("{key}: dataset not found"),
         )?;
+        if kind == "pivot" {
+            super::pivot::validate(c, &datasets[ds], metrics)?;
+            continue;
+        }
         for dim in ["x", "series"] {
             if truth(&c[dim]) {
                 model::field(&datasets[ds], &c[dim], false)?;
@@ -1334,7 +1347,8 @@ pub(crate) fn validate_filters(m: &Value, filters: &Value) -> Result<()> {
             let target = targets[0].as_str().unwrap_or("");
             let c = &m["components"][target];
             need(
-                c["kind"] == "table" || (c["kind"] == "legacy" && c["family"] == "table"),
+                ["table", "pivot"].iter().any(|kind| c["kind"] == *kind)
+                    || (c["kind"] == "legacy" && c["family"] == "table"),
                 "Table filter requires a table consumer",
             )?;
         }
