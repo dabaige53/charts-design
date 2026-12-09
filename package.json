@@ -58,7 +58,8 @@
     "runtime-ui/dist/web/",
     "mcp.json",
     "README.md",
-    "AGENTS.md"
+    "AGENTS.md",
+    "docs/performance/"
   ],
   "keywords": [
     "mckinsey",
