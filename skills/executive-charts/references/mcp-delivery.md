@@ -18,7 +18,9 @@
 
 目标未定时用 `workspace_targets` 查看可用工作区和项目默认目标。后续改版回到原项目保存，再重新导出或发往同一目标。交付导出回执中的文件或下载链接，并按需要附数据来源与影响解读的假设。
 
-使用 MCP 批量发布时，调用 `workspace_preview` 并传至少两项 `dashboards`，每项包含原项目的 `dashboardId` 和 `expectedRevision`。用 `summaryOnly: true` 查看每张看板的清单。确认后将同一列表按原顺序连同整批 `previewToken` 和一个 `targetWorkspace` 传给 `workspace_publish`。回执里的 `sourceDashboardId` 对应原项目看板，`dashboardId` 对应正式发布看板。整批发布包上限为 256 MiB。任一项失败时，工作区不会写入这一批的任何更改。
+使用 MCP 批量发布时，调用 `workspace_preview` 并传至少两项 `dashboards`，每项包含原项目的 `dashboardId` 和 `expectedRevision`。用 `summaryOnly: true` 查看每张看板的清单。确认后将同一列表按原顺序连同整批 `previewToken` 和一个 `targetWorkspace` 传给 `workspace_publish`。回执里的 `sourceDashboardId` 对应原项目看板，`dashboardId` 对应正式发布看板。任一项失败时，工作区不会写入这一批的任何更改。
+
+`workspace_publish` 默认用 JSON 上传，单张或整批的上限为 256 MiB。可传 `encoding: "gzip"` 让运行时压缩发布包，256 MiB 按压缩后的大小计算。批量使用 gzip 时，把同样的 `encoding` 传给 `workspace_preview`。压缩后的大小在发布时检查。
 
 ## Comments and history
 

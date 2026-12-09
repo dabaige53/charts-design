@@ -59,7 +59,7 @@ async function start(folder, name, env) {
   } catch(error) {await stop(); throw error;}
 }
 
-// @wu-test type=integration | scope=双工作区发布、批注及采集 | protects=发布回执缺少目标目录、目录时间滞后、工作区互相覆盖、批注重复、读者越权、离线采集失败、失败后覆盖数据或定时规则失效
+// @wu-test type=integration | scope=双工作区发布、批注及采集 | protects=JSON 或 gzip 单张发布丢失数据、工作区互相覆盖、批注重复、读者越权、离线采集失败、失败后覆盖数据或定时规则失效
 test('publish, replace and collect through two independent publication services',async()=>{
   const folder=mkdtempSync(path.join(tmpdir(),'charts-publication-'));
   const project=path.join(folder,'author'), runtime=path.join(folder,'author-runtime');
@@ -105,13 +105,14 @@ test('publish, replace and collect through two independent publication services'
       title:'Monthly sales',componentCount:1,datasets:[{id:'sales',rowCount:1,fieldCount:1}],
       files:['publication/sales/collect.sh','publication/sales/helper.sh'],collector:{entry:'collect.sh',interpreter:'sh',intervalSeconds:null},
     }});
-    const publish=(token,workspace)=>call('workspace_publish',{...draft,previewToken:token,targetWorkspace:workspace});
+    const publish=(token,workspace,encoding)=>call('workspace_publish',{...draft,previewToken:token,targetWorkspace:workspace,encoding});
     const east=publish(checklist.previewToken,'east');
-    const west=publish(preview.previewToken,'west');
+    const west=publish(preview.previewToken,'west','gzip');
     expect(east.directory).toBe(realpathSync(first.root));
     expect(west.directory).toBe(realpathSync(second.root));
     expect(call('workspace_collection_status',{dashboardId:'sales'})).toMatchObject({state:'published',dashboardId:east.dashboardId,targetWorkspace:'east',intervalSeconds:0,nextRunAt:null});
     expect((await read(east)).snapshot.datasets).toEqual(preview.document.snapshot.datasets);
+    expect((await read(west)).snapshot.datasets).toEqual(preview.document.snapshot.datasets);
     expect((await fetch(east.viewUrl)).status).toBe(200);
     for (const asset of ['preview.js','app.css']) {
       expect((await fetch(east.viewUrl+asset,{method:'GET'})).status).toBe(200);
@@ -423,7 +424,7 @@ test('signed publication links switch within their audience and retain scoped qu
   }
 }, 30_000);
 
-// @wu-test type=integration | scope=同组看板批量预览与发布 | protects=错误选集获批、单页变更后仍发布或中途失败留下部分看板
+// @wu-test type=integration | scope=同组看板批量预览与发布 | protects=gzip 批量发布失败、无效压缩包被接受、错误选集获批或中途失败留下部分看板
 test('confirms and publishes one same-group batch atomically', async () => {
   const folder = mkdtempSync(path.join(tmpdir(), 'charts-batch-'));
   const project = path.join(folder, 'author');
@@ -464,6 +465,8 @@ test('confirms and publishes one same-group batch atomically', async () => {
     const dashboards = [sales, costs];
     const preview = input => call('workspace_preview', {dashboards:input, summaryOnly:true});
     const check = preview(dashboards);
+    const gzipCheck = call('workspace_preview', {dashboards, summaryOnly:true, encoding:'gzip'});
+    expect(gzipCheck).toEqual(check);
     expect(check.navigationGroup).toBe('finance');
     expect(check.dashboards.map(item => [item.dashboardId, item.summary.title])).toEqual([
       ['sales', 'Batch Sales'], ['costs', 'Batch Costs'],
@@ -481,19 +484,26 @@ test('confirms and publishes one same-group batch atomically', async () => {
     expect((await fetch(workspace.url + '/api/boards', {
       method:'PUT', headers:{Authorization:'Bearer ' + env.TEST_READ}, body:'[]',
     })).status).toBe(403);
+    const invalidGzip = await fetch(workspace.url + '/api/boards', {
+      method:'PUT',
+      headers:{Authorization:'Bearer ' + env.TEST_PUBLISH, 'Content-Encoding':'gzip'},
+      body:'[]',
+    });
+    expect(invalidGzip.ok).toBe(false);
+    expect((await invalidGzip.json()).error).toMatchObject({code:'INVALID_DOCUMENT', message:'gzip 发布包无效'});
 
     const db = new Database(path.join(workspace.root, 'current.sqlite3'));
     try {
       db.exec(`CREATE TRIGGER reject_costs BEFORE INSERT ON current_boards
         WHEN new.title = 'Batch Costs' BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END`);
-      rejected('workspace_publish', {dashboards, previewToken:check.previewToken, targetWorkspace:'batch'}, 'fixture write failure');
+      rejected('workspace_publish', {dashboards, previewToken:gzipCheck.previewToken, targetWorkspace:'batch', encoding:'gzip'}, 'fixture write failure');
       expect(call('workspace_catalog', {targetWorkspace:'batch'}).dashboards).toEqual([]);
       db.exec('DROP TRIGGER reject_costs');
     } finally {
       db.close();
     }
 
-    const receipt = call('workspace_publish', {dashboards, previewToken:check.previewToken, targetWorkspace:'batch'});
+    const receipt = call('workspace_publish', {dashboards, previewToken:gzipCheck.previewToken, targetWorkspace:'batch', encoding:'gzip'});
     expect([receipt.ok, receipt.targetWorkspace, receipt.navigationGroup]).toEqual([true,'batch','finance']);
     expect(receipt.dashboards.map(item => [item.sourceDashboardId,item.title])).toEqual([
       ['sales','Batch Sales'], ['costs','Batch Costs'],

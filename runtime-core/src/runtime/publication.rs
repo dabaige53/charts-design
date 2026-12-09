@@ -7,6 +7,7 @@ use super::{
     service::{has_live, integer, string, Service},
     statistics,
 };
+use flate2::{write::GzEncoder, Compression};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,7 +15,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
-    io::Read,
+    io::{Read, Write},
     path::{Component, Path},
     time::Duration,
 };
@@ -22,6 +23,35 @@ use uuid::Uuid;
 
 pub const MARKER: &str = ".charts-publication";
 pub const MAX_BODY: usize = 256 * 1024 * 1024;
+
+#[derive(Clone, Copy)]
+enum PublicationEncoding {
+    Json,
+    Gzip,
+}
+
+impl PublicationEncoding {
+    fn from_args(args: &Value) -> Self {
+        if args["encoding"] == "gzip" {
+            Self::Gzip
+        } else {
+            Self::Json
+        }
+    }
+
+    fn check_json(self, len: usize, batch: bool) -> Result<()> {
+        let message = if batch {
+            "整批发布内容超过 256 MiB"
+        } else {
+            "发布包超过 256 MiB"
+        };
+        require(
+            matches!(self, Self::Gzip) || len <= MAX_BODY,
+            message,
+            "PAYLOAD_TOO_LARGE",
+        )
+    }
+}
 
 pub fn check_draft_path(path: &Path) -> Result<()> {
     let resolved = super::server::absolute_path(path)?;
@@ -352,6 +382,20 @@ pub(super) fn validate_workspace_url(address: &str) -> Result<()> {
 
 impl Target {
     fn request(&self, method: reqwest::Method, path: &str, body: Option<Vec<u8>>) -> Result<Value> {
+        self.request_encoded(method, path, body, PublicationEncoding::Json)
+    }
+
+    fn publish(&self, path: &str, body: Vec<u8>, encoding: PublicationEncoding) -> Result<Value> {
+        self.request_encoded(reqwest::Method::PUT, path, Some(body), encoding)
+    }
+
+    fn request_encoded(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+        encoding: PublicationEncoding,
+    ) -> Result<Value> {
         let token = env::var(&self.token_env)
             .map_err(|_| Error::new("WORKSPACE_UNAVAILABLE", "工作区凭据未配置"))?;
         let client = Client::builder()
@@ -365,7 +409,18 @@ impl Target {
                 format!("{}/api/{path}", self.url.trim_end_matches('/')),
             )
             .bearer_auth(token);
-        if let Some(bundle) = body {
+        if let Some(mut bundle) = body {
+            if let PublicationEncoding::Gzip = encoding {
+                let mut encoder = GzEncoder::new(Vec::new(), Compression::new(3));
+                encoder.write_all(&bundle)?;
+                bundle = encoder.finish()?;
+                require(
+                    bundle.len() <= MAX_BODY,
+                    "gzip 发布包超过 256 MiB",
+                    "PAYLOAD_TOO_LARGE",
+                )?;
+                request = request.header(reqwest::header::CONTENT_ENCODING, "gzip");
+            }
             request = request
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(bundle);
@@ -547,11 +602,8 @@ fn batch(service: &Service, name: &str, args: &Value, selection: &[Value]) -> Re
         .collect::<Result<Vec<_>>>()?;
     batch_keys(&bundles)?;
     let body = serde_json::to_vec(&bundles)?;
-    require(
-        body.len() <= MAX_BODY,
-        "整批发布内容超过 256 MiB",
-        "PAYLOAD_TOO_LARGE",
-    )?;
+    let encoding = PublicationEncoding::from_args(args);
+    encoding.check_json(body.len(), true)?;
     let mut digest = Sha256::new();
     digest.update(b"workspace-batch-v1");
     digest.update(Sha256::digest(&body));
@@ -580,7 +632,7 @@ fn batch(service: &Service, name: &str, args: &Value, selection: &[Value]) -> Re
     )?;
     let settings = Targets::load(service)?;
     let (target_name, target) = settings.select(args["targetWorkspace"].as_str())?;
-    let mut result = target.request(reqwest::Method::PUT, "boards", Some(body))?;
+    let mut result = target.publish("boards", body, encoding)?;
     result["targetWorkspace"] = json!(target_name);
     Ok(result)
 }
@@ -615,11 +667,10 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
         )?;
         let settings = Targets::load(service)?;
         let (target_name, target) = settings.select(args["targetWorkspace"].as_str())?;
-        let mut result = target.request(
-            reqwest::Method::PUT,
-            &format!("boards/{}", bundle.key()?),
-            Some(serde_json::to_vec(&bundle)?),
-        )?;
+        let body = serde_json::to_vec(&bundle)?;
+        let encoding = PublicationEncoding::from_args(args);
+        encoding.check_json(body.len(), false)?;
+        let mut result = target.publish(&format!("boards/{}", bundle.key()?), body, encoding)?;
         result["targetWorkspace"] = json!(target_name);
         return Ok(result);
     }

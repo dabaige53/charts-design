@@ -19,13 +19,14 @@ use axum::{
     Json, Router,
 };
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
-use serde::Deserialize;
+use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
     env,
     fs::{self, File},
+    io::BufReader,
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -414,11 +415,6 @@ impl Workspace {
             .collect();
         let updated = utcnow();
         let packed = serde_json::to_vec(bundle)?;
-        require(
-            packed.len() <= publication::MAX_BODY,
-            "发布包超过 256 MiB",
-            "PAYLOAD_TOO_LARGE",
-        )?;
         let generation = Uuid::new_v4().simple().to_string();
         page["annotationAccess"] = json!({"endpoint":format!("annotations/{generation}"),"scope":id,
             "canRead":true,"canAnnotate":true,"canManageAnnotations":true,"author":{"name":"访客","verified":false}});
@@ -1182,6 +1178,31 @@ fn require_view_origin(
     }
     Ok(())
 }
+fn parse_publication<T: DeserializeOwned>(
+    body: &[u8],
+    headers: &axum::http::HeaderMap,
+) -> Result<T> {
+    match headers.get(header::CONTENT_ENCODING) {
+        None => Ok(serde_json::from_slice(body)?),
+        Some(value) if value.as_bytes().eq_ignore_ascii_case(b"identity") => {
+            Ok(serde_json::from_slice(body)?)
+        }
+        Some(value) if value.as_bytes().eq_ignore_ascii_case(b"gzip") => {
+            let decoder = BufReader::new(flate2::read::MultiGzDecoder::new(body));
+            serde_json::from_reader(decoder).map_err(|error| {
+                if error.is_io() {
+                    Error::new("INVALID_DOCUMENT", "gzip 发布包无效")
+                } else {
+                    error.into()
+                }
+            })
+        }
+        Some(_) => {
+            Err(Error::new("UNSUPPORTED_ENCODING", "发布包编码须为 JSON 或 gzip").with_status(415))
+        }
+    }
+}
+
 fn route(
     ws: &Workspace,
     method: Method,
@@ -1274,11 +1295,12 @@ fn route(
             return Err(Error::new("FORBIDDEN", "需要工作区管理权限").with_status(403))
         }
         (Method::PUT, ["api", "boards"]) => {
-            let bundles: Vec<Bundle> = serde_json::from_slice(body)?;
+            let bundles: Vec<Bundle> = parse_publication(body, headers)?;
             ws.publish_batch(&bundles)?
         }
         (Method::PUT, ["api", "boards", id]) => {
-            let mut receipt = ws.publish(id, &serde_json::from_slice(body)?, None)?;
+            let bundle = parse_publication(body, headers)?;
+            let mut receipt = ws.publish(id, &bundle, None)?;
             receipt["directory"] = json!(ws.root);
             receipt
         }
