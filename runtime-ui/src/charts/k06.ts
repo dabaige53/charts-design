@@ -1,18 +1,9 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
-import {
-  applyPresetPresentation,
-  applyPresetTablePresentation,
-  presetTooltipStyle,
-  readPresetOptionPresentation,
-  readPresetTablePresentation,
-} from "./presentation";
-import type { ChartDefinition } from "./types";
-import type { Config } from "../types";
-const definition: ChartDefinition = {
+import { presentedPreset, presetTooltipStyle } from "./presentation";
+export default presentedPreset({
   code: "k06",
-  optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {
-    const settings = readPresetOptionPresentation(cfg);
-    const option: Config = {
+  optionBuilder: (d, gran, tokens) => {
+    return {
       tooltip: {
         ...presetTooltipStyle(tokens.palette.rule),
         formatter: "{b}: {c}% 航网体量",
@@ -28,11 +19,9 @@ const definition: ChartDefinition = {
         },
       ],
     };
-    return applyPresetPresentation(option, cfg, settings);
   },
-  tableDataExtractor: (d: any, gran: any, cfg: any = {}) => {
-    const settings = readPresetTablePresentation(cfg);
-    const table = {
+  tableDataExtractor: (d, gran) => {
+    return {
       headers: ["父级", "节点", "层级", "数值"],
       rows: (() => {
         const rows: any[][] = [];
@@ -46,7 +35,5 @@ const definition: ChartDefinition = {
         return rows;
       })(),
     };
-    return applyPresetTablePresentation(table, settings);
   },
-};
-export default definition;
+});

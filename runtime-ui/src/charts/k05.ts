@@ -1,18 +1,9 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
-import {
-  applyPresetPresentation,
-  applyPresetTablePresentation,
-  presetTooltipStyle,
-  readPresetOptionPresentation,
-  readPresetTablePresentation,
-} from "./presentation";
-import type { ChartDefinition } from "./types";
-import type { Config } from "../types";
-const definition: ChartDefinition = {
+import { presentedPreset, presetTooltipStyle } from "./presentation";
+export default presentedPreset({
   code: "k05",
-  optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {
-    const settings = readPresetOptionPresentation(cfg);
-    const option: Config = {
+  optionBuilder: (d, gran, tokens) => {
+    return {
       color: tokens.commonOption.color,
       tooltip: {
         trigger: "item",
@@ -36,12 +27,10 @@ const definition: ChartDefinition = {
         },
       ],
     };
-    return applyPresetPresentation(option, cfg, settings);
   },
-  tableDataExtractor: (d: any, gran: any, cfg: any = {}) => {
-    const settings = readPresetTablePresentation(cfg);
+  tableDataExtractor: (d, gran, settings) => {
     const { units, totals } = settings;
-    const table = {
+    return {
       headers: ["市场航网类型", "客运收入配比", "年创收预估"],
       rows: d.shares.map((s: any) => [
         s.name.split(" ")[0],
@@ -49,7 +38,5 @@ const definition: ChartDefinition = {
         `${((s.value / 100) * (Array.isArray(totals) ? totals[0] : (totals.value ?? 0))).toFixed(1)}${units[1] ? ` ${units[1]}` : ""}`,
       ]),
     };
-    return applyPresetTablePresentation(table, settings);
   },
-};
-export default definition;
+});
