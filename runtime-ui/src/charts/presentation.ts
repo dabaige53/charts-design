@@ -33,6 +33,25 @@ export function readPresetTablePresentation(cfg: Config) {
   return { ...settings, thresholds, totals };
 }
 
+type PresentedPreset = Omit<ChartDefinition, "optionBuilder" | "tableDataExtractor"> & {
+  optionBuilder(data: Config, grain: string, tokens: Config, settings: ReturnType<typeof readPresetOptionPresentation>): Config;
+  tableDataExtractor(data: Config, grain: string, settings: ReturnType<typeof readPresetTablePresentation>): ReturnType<ChartDefinition["tableDataExtractor"]>;
+};
+
+export function presentedPreset(preset: PresentedPreset): ChartDefinition {
+  return {
+    ...preset,
+    optionBuilder(data, grain, tokens, cfg = {}) {
+      const settings = readPresetOptionPresentation(cfg);
+      return applyPresetPresentation(preset.optionBuilder(data, grain, tokens, settings), cfg, settings);
+    },
+    tableDataExtractor(data, grain, cfg = {}) {
+      const settings = readPresetTablePresentation(cfg);
+      return applyPresetTablePresentation(preset.tableDataExtractor(data, grain, settings), settings);
+    },
+  };
+}
+
 export function applyPresetPresentation(
   option: Config,
   cfg: Config,

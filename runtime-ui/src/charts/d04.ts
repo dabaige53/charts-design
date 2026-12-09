@@ -1,19 +1,10 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
-import {
-  applyPresetPresentation,
-  applyPresetTablePresentation,
-  presetTooltipStyle,
-  readPresetOptionPresentation,
-  readPresetTablePresentation,
-} from "./presentation";
-import type { ChartDefinition } from "./types";
-import type { Config } from "../types";
-const definition: ChartDefinition = {
+import { presentedPreset, presetTooltipStyle } from "./presentation";
+export default presentedPreset({
   code: "d04",
-  optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {
-    const settings = readPresetOptionPresentation(cfg);
+  optionBuilder: (d, gran, tokens, settings) => {
     const { tooltipLabels, units } = settings;
-    const option: Config = {
+    return {
       tooltip: {
         position: "top",
         ...presetTooltipStyle(tokens.palette.rule),
@@ -44,11 +35,9 @@ const definition: ChartDefinition = {
         },
       ],
     };
-    return applyPresetPresentation(option, cfg, settings);
   },
-  tableDataExtractor: (d: any, gran: any, cfg: any = {}) => {
-    const settings = readPresetTablePresentation(cfg);
-    const table = {
+  tableDataExtractor: (d, gran) => {
+    return {
       headers: ["纵向维度", "横向维度", "数值"],
       rows: d.data.map((cell: any) => [
         d.days[cell[1]],
@@ -56,7 +45,5 @@ const definition: ChartDefinition = {
         cell[2],
       ]),
     };
-    return applyPresetTablePresentation(table, settings);
   },
-};
-export default definition;
+});
