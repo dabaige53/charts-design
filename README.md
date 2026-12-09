@@ -69,7 +69,7 @@ charts-design-runtime --project-root /absolute/path/project export overview --fo
 - [analytical-reports](skills/analytical-reports/SKILL.md)：以证据组织 Markdown 报告，保持正文、图表和指标定义一致。
 - [开发入口](AGENTS.md)：源码职责、变更边界与验证要求。
 
-首次开发用 `bun run setup`。已知受影响的用例时用 `bun test <测试文件>`。需要本地预览时，前端用 `bun run ui:prepare`，改过 Rust 再用 `bun run native:dev`；全部脚本见 `package.json`。
+首次开发用 `bun run setup`。本地预览用 `bun run build:quick` 一次准备 Rust Runtime 和页面资源，两步都复用已有构建缓存。只改前端时用 `bun run ui:prepare`。已知受影响的用例时用 `bun test <测试文件>`。
 
 ## 开源协议
 

@@ -11,6 +11,7 @@
     "native:install": "bun bin/install-native.mjs",
     "native:build": "bun bin/build-native.mjs",
     "native:dev": "bun bin/build-native.mjs --dev",
+    "build:quick": "bun run native:dev && bun run ui:prepare",
     "release": "bun bin/release.mjs",
     "ui:install": "bun install --cwd runtime-ui --frozen-lockfile --ignore-scripts",
     "ui:build": "bun run --cwd runtime-ui --bun build",
