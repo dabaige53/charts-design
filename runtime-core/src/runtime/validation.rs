@@ -1181,10 +1181,6 @@ pub fn validate(doc: &Value) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-#[path = "../../tests/unit/validation_existing.rs"]
-mod runtime_validation_tests;
-
 fn validate_date_expression(mut expression: &str, range: bool) -> Option<()> {
     fn consume(input: &mut &str, token: &str) -> Option<()> {
         *input = input.trim_start().strip_prefix(token)?;

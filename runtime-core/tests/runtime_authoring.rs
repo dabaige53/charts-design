@@ -1,5 +1,6 @@
 use charts_design_core::runtime::{
     contract, dataset_authoring, discovery, model, service::Service, transport::Transport,
+    validation,
 };
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -679,13 +680,19 @@ fn declarations_and_examples_remain_executable() {
     assert_eq!(selected["selections"].as_array().unwrap().len(), 3);
     assert!(discovery::declarations(&json!({"codes":["c01","c01"]})).is_err());
     let full = discovery::full_declarations();
+    let mut count = 0;
     for kind in ["chartCodes", "kpiTypes"] {
         for (code, item) in full["legacy"][kind].as_object().unwrap() {
             let doc = model::new_document("declaration-example", code).unwrap();
             let operations = item["example"]["operations"].as_array().unwrap();
             model::apply_operations(&doc, operations).unwrap_or_else(|e| panic!("{code}: {e}"));
+            count += 1;
         }
     }
+    assert_eq!(count, 56);
+    let table = &full["legacy"]["families"]["table"]["example"]["operations"];
+    let doc = model::new_document("declaration-example", "Table").unwrap();
+    model::apply_operations(&doc, table.as_array().unwrap()).unwrap();
     for (id, _) in discovery::data()["examples"].as_object().unwrap() {
         let example = discovery::examples(Some(id)).unwrap();
         let doc = model::new_document("page-example", id).unwrap();
@@ -996,4 +1003,39 @@ fn newly_bindable_presets_are_exposed_by_recommend_and_declarations() {
     assert_eq!(codes["k04"]["filterBinding"]["modes"], json!(["preset"]));
     assert_eq!(codes["r01"]["filterBinding"]["modes"], json!(["preset"]));
     assert_eq!(codes["c05"]["filterBinding"]["modes"], json!(["preset"]));
+}
+
+// @wu-test type=boundary | scope=native validation | protects=错误的数据形状、渲染器类型、指标卡对比值或正文进入已保存声明
+#[test]
+fn native_validation_rejects_malformed_business_data_and_renderer_types() {
+    let example = &discovery::data()["declarations"]["legacy"]["chartCodes"]["c01"]["example"];
+    let doc = model::apply_operations(
+        &model::new_document("fixture", "Validation boundaries").unwrap(),
+        example["operations"].as_array().unwrap(),
+    )
+    .unwrap();
+    let id = example["componentId"].as_str().unwrap();
+    let mut broken = doc.clone();
+    broken["manifest"]["components"][id]["config"]["data"]["values"] = json!([1]);
+    assert!(validation::validate(&broken).is_err());
+    for renderer in [Value::Null, json!(false), json!(42), json!([])] {
+        let mut broken = doc.clone();
+        broken["manifest"]["components"][id]["config"]["renderer"] = renderer;
+        assert_eq!(
+            validation::validate(&broken).unwrap_err().code,
+            "CHART_RENDERER_INVALID"
+        );
+    }
+    let kpi = json!({"kind":"legacy","family":"kpi","title":"Revenue","config":{"type":"mc01","label":"Revenue","value":"100","yoy":"2.5%"}});
+    assert_eq!(
+        validation::validate_original(&kpi).unwrap_err().code,
+        "KPI_COMPARISON_INVALID"
+    );
+    let described = json!({"kind":"kpi","description":"Misplaced narrative"});
+    assert_eq!(
+        validation::validate_component_content(&described, "kpi")
+            .unwrap_err()
+            .code,
+        "KPI_DESCRIPTION_NOT_ALLOWED"
+    );
 }
