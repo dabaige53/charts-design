@@ -145,21 +145,6 @@ export function checkDesignTokenSync(root) {
       failures.push(`design-tokens: runtime-ui/src/styles.css --${cssName} (${actual}) != docs/.impeccable/design.json ${tokenName} (${expected})`);
     }
   }
-  const designMdPath = path.join(root, 'docs/reference/DESIGN.md');
-  if (existsSync(designMdPath)) {
-    const md = readFileSync(designMdPath, 'utf8');
-    const frontmatter = md.match(/^---\n([\s\S]*?)\n---/);
-    if (frontmatter) {
-      const fm = Bun.YAML.parse(frontmatter[1]);
-      for (const [tokenName, cssName] of mappings) {
-        const mdVal = fm?.colors?.[tokenName]?.toLowerCase();
-        const actual = cssVar(cssName);
-        if (mdVal && actual && mdVal !== actual) {
-          failures.push(`design-tokens: docs/reference/DESIGN.md colors.${tokenName} (${mdVal}) != styles.css --${cssName} (${actual})`);
-        }
-      }
-    }
-  }
   return failures;
 }
 
