@@ -1,18 +1,9 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
-import {
-  applyPresetPresentation,
-  applyPresetTablePresentation,
-  presetTooltipStyle,
-  readPresetOptionPresentation,
-  readPresetTablePresentation,
-} from "./presentation";
-import type { ChartDefinition } from "./types";
-import type { Config } from "../types";
-const definition: ChartDefinition = {
+import { presentedPreset, presetTooltipStyle } from "./presentation";
+export default presentedPreset({
   code: "c06",
-  optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {
-    const settings = readPresetOptionPresentation(cfg);
-    const option: Config = {
+  optionBuilder: (d, gran, tokens) => {
+    return {
       ...tokens.commonOption,
       tooltip: {
         trigger: "axis",
@@ -87,11 +78,9 @@ const definition: ChartDefinition = {
         },
       ],
     };
-    return applyPresetPresentation(option, cfg, settings);
   },
-  tableDataExtractor: (d: any, gran: any, cfg: any = {}) => {
-    const settings = readPresetTablePresentation(cfg);
-    const table = {
+  tableDataExtractor: (d, gran) => {
+    return {
       headers: ["枢纽基地", "淡季基期客座率", "旺季当期客座率", "跃升跨度"],
       rows: d.hubs.map((h: any, i: any) => [
         h,
@@ -100,7 +89,5 @@ const definition: ChartDefinition = {
         `+${(d.peakSeason[i] - d.offSeason[i]).toFixed(1)}pp`,
       ]),
     };
-    return applyPresetTablePresentation(table, settings);
   },
-};
-export default definition;
+});
