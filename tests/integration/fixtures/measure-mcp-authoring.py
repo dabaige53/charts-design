@@ -65,10 +65,23 @@ def token_count(value: Any) -> int:
     return len(tiktoken.get_encoding("o200k_base").encode_ordinary(payload))
 
 
-def sample(binary: Path, operations: list[dict[str, Any]], focused: bool) -> dict[str, Any]:
+def sample(
+    binary: Path, operations: list[dict[str, Any]], focused: bool, project_file: bool = False
+) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="charts-authoring-") as temp:
         directory = Path(temp)
-        project = str(directory / "author")
+        project = directory / "author"
+        dataset = next(operation for operation in operations if operation["op"] == "put_dataset")
+        rows = dataset["rows"]
+        if project_file:
+            project.mkdir()
+            filename = "sales.jsonl"
+            (project / filename).write_text(
+                "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in rows)
+            )
+            file_dataset = {key: value for key, value in dataset.items() if key != "rows"}
+            file_dataset.update(op="put_dataset_file", file=filename)
+            operations = [file_dataset if operation is dataset else operation for operation in operations]
         result = {}
         revision = None
         for task, mutations in (("create", operations), ("edit", [{"op": "set_title", "value": "Monthly sales"}])):
@@ -77,7 +90,7 @@ def sample(binary: Path, operations: list[dict[str, Any]], focused: bool) -> dic
                 if focused:
                     ops = ",".join(dict.fromkeys(mutation["op"] for mutation in mutations))
                     schema_uri += f"?tools=dashboard_submit&operations={ops}"
-                arguments = {"dashboardId": "sales", "operations": mutations, "projectRoot": project}
+                arguments = {"dashboardId": "sales", "operations": mutations, "projectRoot": str(project)}
                 if revision is None:
                     arguments["createTitle"] = "Sales"
                 else:
@@ -92,16 +105,19 @@ def sample(binary: Path, operations: list[dict[str, Any]], focused: bool) -> dic
                 assert receipt["ok"]
                 revision = receipt["revision"]
                 view = send("tools/call", {"name": "dashboard_get", "arguments": {
-                    "dashboardId": "sales", "projectRoot": project,
+                    "dashboardId": "sales", "projectRoot": str(project), "dataMode": "local",
                 }})
                 document = view.get("structuredContent") or json.loads(view["content"][0]["text"])
                 manifest = document["document"]["manifest"]
                 assert manifest["title"] == ("Sales" if task == "create" else "Monthly sales")
                 assert set(manifest["components"]) == {"detail", "revenue"}
+                reference = document["document"]["snapshot"]["datasetRefs"]["sales"]
+                assert reference["rowCount"] == len(rows)
                 result[task] = {
                     "schemaMs": schema_ms, "submitMs": submit_ms, "operationMs": schema_ms + submit_ms,
                     "schemaTokens": token_count(schema),
                     "payloadTokens": token_count(schema) + token_count(arguments) + token_count(receipt),
+                    "datasetVersion": reference["version"],
                 }
         return result
 
@@ -111,6 +127,7 @@ def main() -> None:
     parser.add_argument("baseline", type=Path)
     parser.add_argument("current", type=Path)
     parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--project-file", action="store_true", help="Use the current build's JSONL submission path")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be at least 1")
@@ -130,16 +147,25 @@ def main() -> None:
     ]
     samples: dict[str, list[dict[str, Any]]] = {"baseline": [], "current": []}
     for _ in range(args.runs):
-        samples["baseline"].append(sample(args.baseline.resolve(), operations, focused=False))
-        samples["current"].append(sample(args.current.resolve(), operations, focused=True))
+        baseline = sample(args.baseline.resolve(), operations, focused=False)
+        current = sample(args.current.resolve(), operations, focused=True, project_file=args.project_file)
+        assert len({run[task]["datasetVersion"] for run in (baseline, current) for task in ("create", "edit")}) == 1
+        samples["baseline"].append(baseline)
+        samples["current"].append(current)
     medians = {
         name: {
-            task: {metric: median(run[task][metric] for run in runs) for metric in runs[0][task]}
+            task: {
+                metric: median(run[task][metric] for run in runs)
+                for metric in runs[0][task] if metric != "datasetVersion"
+            }
             for task in ("create", "edit")
         }
         for name, runs in samples.items()
     }
-    print(json.dumps({"rows": len(rows), "runs": args.runs, "medians": medians, "samples": samples}, indent=2))
+    print(json.dumps({
+        "rows": len(rows), "runs": args.runs, "projectFile": args.project_file,
+        "medians": medians, "samples": samples,
+    }, indent=2))
 
 
 if __name__ == "__main__":

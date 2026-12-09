@@ -1,0 +1,225 @@
+{
+  "rows": 6000,
+  "runs": 5,
+  "projectFile": true,
+  "medians": {
+    "baseline": {
+      "create": {
+        "schemaMs": 20.48579099937342,
+        "submitMs": 168.9378329901956,
+        "operationMs": 189.13629098096862,
+        "schemaTokens": 42718,
+        "payloadTokens": 121369
+      },
+      "edit": {
+        "schemaMs": 20.550666988128796,
+        "submitMs": 14.206499996362254,
+        "operationMs": 34.83708304702304,
+        "schemaTokens": 42718,
+        "payloadTokens": 43186
+      }
+    },
+    "current": {
+      "create": {
+        "schemaMs": 1.7686249921098351,
+        "submitMs": 62.565375003032386,
+        "operationMs": 64.33399999514222,
+        "schemaTokens": 4293,
+        "payloadTokens": 4946
+      },
+      "edit": {
+        "schemaMs": 0.7077500049490482,
+        "submitMs": 14.161750004859641,
+        "operationMs": 14.848666003672406,
+        "schemaTokens": 544,
+        "payloadTokens": 1011
+      }
+    }
+  },
+  "samples": {
+    "baseline": [
+      {
+        "create": {
+          "schemaMs": 29.678999999305233,
+          "submitMs": 231.52229201514274,
+          "operationMs": 261.201292014448,
+          "schemaTokens": 42718,
+          "payloadTokens": 121372,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        },
+        "edit": {
+          "schemaMs": 21.016959013650194,
+          "submitMs": 14.566500001819804,
+          "operationMs": 35.58345901547,
+          "schemaTokens": 42718,
+          "payloadTokens": 43187,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        }
+      },
+      {
+        "create": {
+          "schemaMs": 20.25787500315346,
+          "submitMs": 167.830624995986,
+          "operationMs": 188.08849999913946,
+          "schemaTokens": 42718,
+          "payloadTokens": 121369,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        },
+        "edit": {
+          "schemaMs": 20.22829101770185,
+          "submitMs": 19.893083022907376,
+          "operationMs": 40.121374040609226,
+          "schemaTokens": 42718,
+          "payloadTokens": 43186,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        }
+      },
+      {
+        "create": {
+          "schemaMs": 20.48579099937342,
+          "submitMs": 167.8124580066651,
+          "operationMs": 188.29824900603853,
+          "schemaTokens": 42718,
+          "payloadTokens": 121371,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        },
+        "edit": {
+          "schemaMs": 19.91300002555363,
+          "submitMs": 14.206499996362254,
+          "operationMs": 34.11950002191588,
+          "schemaTokens": 42718,
+          "payloadTokens": 43190,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        }
+      },
+      {
+        "create": {
+          "schemaMs": 20.198457990773022,
+          "submitMs": 168.9378329901956,
+          "operationMs": 189.13629098096862,
+          "schemaTokens": 42718,
+          "payloadTokens": 121365,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        },
+        "edit": {
+          "schemaMs": 20.550666988128796,
+          "submitMs": 14.03037499403581,
+          "operationMs": 34.58104198216461,
+          "schemaTokens": 42718,
+          "payloadTokens": 43184,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        }
+      },
+      {
+        "create": {
+          "schemaMs": 20.503334002569318,
+          "submitMs": 169.18779100524262,
+          "operationMs": 189.69112500781193,
+          "schemaTokens": 42718,
+          "payloadTokens": 121367,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        },
+        "edit": {
+          "schemaMs": 20.63445802195929,
+          "submitMs": 14.202625025063753,
+          "operationMs": 34.83708304702304,
+          "schemaTokens": 42718,
+          "payloadTokens": 43180,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        }
+      }
+    ],
+    "current": [
+      {
+        "create": {
+          "schemaMs": 2.530416997615248,
+          "submitMs": 69.43291699280962,
+          "operationMs": 71.96333399042487,
+          "schemaTokens": 4293,
+          "payloadTokens": 4945,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        },
+        "edit": {
+          "schemaMs": 0.7531669980380684,
+          "submitMs": 15.483166993362829,
+          "operationMs": 16.236333991400898,
+          "schemaTokens": 544,
+          "payloadTokens": 1008,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        }
+      },
+      {
+        "create": {
+          "schemaMs": 1.7686249921098351,
+          "submitMs": 62.565375003032386,
+          "operationMs": 64.33399999514222,
+          "schemaTokens": 4293,
+          "payloadTokens": 4946,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        },
+        "edit": {
+          "schemaMs": 0.7077500049490482,
+          "submitMs": 13.883540988899767,
+          "operationMs": 14.591290993848816,
+          "schemaTokens": 544,
+          "payloadTokens": 1012,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        }
+      },
+      {
+        "create": {
+          "schemaMs": 1.7129159823525697,
+          "submitMs": 61.87662499723956,
+          "operationMs": 63.58954097959213,
+          "schemaTokens": 4293,
+          "payloadTokens": 4946,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        },
+        "edit": {
+          "schemaMs": 0.6795829976908863,
+          "submitMs": 13.970458006951958,
+          "operationMs": 14.650041004642844,
+          "schemaTokens": 544,
+          "payloadTokens": 1008,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        }
+      },
+      {
+        "create": {
+          "schemaMs": 1.8568749947007746,
+          "submitMs": 62.41245800629258,
+          "operationMs": 64.26933300099336,
+          "schemaTokens": 4293,
+          "payloadTokens": 4950,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        },
+        "edit": {
+          "schemaMs": 0.7197920058388263,
+          "submitMs": 15.419292001752183,
+          "operationMs": 16.13908400759101,
+          "schemaTokens": 544,
+          "payloadTokens": 1014,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        }
+      },
+      {
+        "create": {
+          "schemaMs": 1.7559159896336496,
+          "submitMs": 63.089875009609386,
+          "operationMs": 64.84579099924304,
+          "schemaTokens": 4293,
+          "payloadTokens": 4948,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        },
+        "edit": {
+          "schemaMs": 0.6869159988127649,
+          "submitMs": 14.161750004859641,
+          "operationMs": 14.848666003672406,
+          "schemaTokens": 544,
+          "payloadTokens": 1011,
+          "datasetVersion": "9e90ea2cb4b97473d790a8e9f2241d0505678fed3fc75dc80b41d1c2271ebff1"
+        }
+      }
+    ]
+  }
+}
