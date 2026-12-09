@@ -54,7 +54,7 @@ jobs:
         run: |
           bun bin/check-js-syntax.mjs
           bun run check:invariants
-          bun test tests/development/workflow.test.mjs tests/development/repo-invariants.test.mjs
+          bun test tests/development/workflow.test.mjs
 
   macos:
     name: Check Apple Silicon runtime and UI
