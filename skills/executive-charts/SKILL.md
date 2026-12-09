@@ -22,7 +22,7 @@ description: 使用 Charts Design MCP 或 CLI 创建、修改、刷新、迁移�
 
 ## 交付
 
-按[共享交付](references/mcp-delivery.md)选择保存回执、结果核对、临时预览、导出或工作区固定链接。
+按[共享交付](references/mcp-authoring.md#保存与交付)选择保存回执、结果核对、临时预览、导出或工作区固定链接。
 
 需要查字段时，按本次操作读取声明。例如修改单个组件读取 `charts://contract?tools=dashboard_get,dashboard_submit&operations=put_component`。多项用逗号分隔。全量声明在 `charts://contract`，工具列表用 `tools/list` 查询。
 
@@ -33,7 +33,7 @@ description: 使用 Charts Design MCP 或 CLI 创建、修改、刷新、迁移�
 | 命令 | 进一步查阅 |
 | --- | --- |
 | `executive-charts best` | [布局尺寸、卡型与选图依据](references/mcp-authoring.md#经营看板布局) |
-| `executive-charts read` | [数据版本、查询和指标定义](references/mcp-delivery.md#读取和核对看板) |
+| `executive-charts read` | [数据版本、查询和指标定义](references/mcp-authoring.md#读取和核对看板) |
 | `executive-charts write` | [组件声明、导入和 CLI 参数](references/mcp-authoring.md) |
 | `executive-charts migrate` | [逐页迁移对照与验收](references/mcp-authoring.md#接入已有项目) |
-| `executive-charts deliver` | [工作区发布、导出与失败处理](references/mcp-delivery.md) |
+| `executive-charts deliver` | [工作区发布、导出与失败处理](references/mcp-authoring.md#保存与交付) |

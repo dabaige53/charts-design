@@ -24,7 +24,7 @@ npm 首次安装会下载并校验对应平台的 Rust 程序；已有同版本�
 4. **保存。** 用一次 `dashboard_submit` 提交相关改动。文案修改确认保存回执即可交付，指标或筛选改变时查看受影响结果。
 5. **按需交付。** 在原项目打开发布面板，核对目标工作区和同步清单后发布，获取固定链接。也可以按需提供临时预览或导出文件。
 
-JSON 对象直接作为 MCP 参数，文件不是创作前提。完整示例和恢复规则见[原生创作](skills/executive-charts/references/mcp-authoring.md)与[共享交付](skills/executive-charts/references/mcp-delivery.md)。
+JSON 对象直接作为 MCP 参数，文件不是创作前提。完整示例和恢复规则见[原生创作](skills/executive-charts/references/mcp-authoring.md)与[共享交付](skills/executive-charts/references/mcp-authoring.md#保存与交付)。
 
 ## 能力
 
