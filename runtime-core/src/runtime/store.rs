@@ -1732,26 +1732,18 @@ pub fn migrate_project(
         "Destination already contains a selected dashboard",
         "INVALID_DOCUMENT",
     )?;
-    for reference in versions.values() {
-        let mut fields = serde_json::Map::new();
-        let keys = reference["fieldOrder"]
-            .as_array()
-            .cloned()
-            .unwrap_or_else(|| {
-                reference["fields"]
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .map(|(k, _)| json!(k))
-                    .collect()
-            });
-        for key in keys {
-            let key = key
-                .as_str()
-                .ok_or_else(|| Error::new("INVALID_DOCUMENT", "Invalid field order"))?;
-            fields.insert(key.to_owned(), reference["fields"][key].clone());
+    let legacy = versions
+        .values()
+        .any(|reference| !reference["table"].is_string())
+        .then(|| LocalData::new(source.data.root.as_deref()))
+        .transpose()?;
+    for reference in versions.values_mut() {
+        let source_data = if reference["table"].is_string() {
+            &source.data
+        } else {
+            legacy.as_ref().unwrap()
         }
-        let source_data = source.data.clone();
+        .clone();
         let source_ref = reference.clone();
         let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Value>>(128);
         let producer = std::thread::spawn(move || {
@@ -1763,18 +1755,36 @@ pub fn migrate_project(
                 let _ = tx.send(Err(error));
             }
         });
-        let copied = target.data.import_iter(rx, &Value::Object(fields));
+        let copied = target.data.import_verified(rx, reference);
         producer
             .join()
             .map_err(|_| Error::new("MIGRATION_FAILED", "Source reader stopped"))?;
-        require(
-            copied? == *reference,
-            "Migrated dataset differs from source",
-            "INVALID_DOCUMENT",
-        )?;
+        *reference = copied?;
     }
+    let apply_references = |doc: &mut Value| -> Result<()> {
+        for group in ["datasetRefs", "componentDataRefs"] {
+            for (_, reference) in doc["snapshot"]
+                .get_mut(group)
+                .and_then(Value::as_object_mut)
+                .into_iter()
+                .flatten()
+            {
+                *reference = versions
+                    .get(reference["version"].as_str().unwrap_or_default())
+                    .ok_or_else(|| {
+                        Error::new(
+                            "INVALID_DOCUMENT",
+                            "Data reference changed during migration",
+                        )
+                    })?
+                    .clone();
+            }
+        }
+        Ok(())
+    };
     for board in boards {
         let mut doc = source.get(board, false)?;
+        apply_references(&mut doc)?;
         let old = source.connect()?;
         let mut db = target.connect()?;
         let transaction = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -1791,6 +1801,7 @@ pub fn migrate_project(
             .collect::<std::result::Result<Vec<_>, _>>()?;
         for (revision, at, action, raw_doc) in history {
             let mut historic: Value = serde_json::from_str(&raw_doc)?;
+            apply_references(&mut historic)?;
             let notes = historic["manifest"]
                 .as_object_mut()
                 .unwrap()
@@ -1825,7 +1836,7 @@ pub fn migrate_project(
             "INVALID_DOCUMENT",
         )?;
         require(
-            restored["snapshot"] == expected["snapshot"],
+            restored["snapshot"] == doc["snapshot"],
             "Data reference migration mismatch",
             "INVALID_DOCUMENT",
         )?;

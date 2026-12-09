@@ -383,10 +383,19 @@ fn repeated_version_reads_do_not_wait_for_an_unrelated_writer() {
     assert_eq!(status.unwrap()["publishedRevision"], 1);
     assert_eq!(document.unwrap()["manifest"]["title"], "Published");
 }
+// @wu-test type=integration | scope=Store project migration | protects=迁移 SQLite 或 DuckDB 项目时丢失数据版本、历史和批注
 #[test]
-fn legacy_sqlite_document_and_migration_preserve_immutable_data() {
+fn project_migration_preserves_immutable_data() {
+    check_project_migration(true);
+    check_project_migration(false);
+}
+
+fn check_project_migration(legacy_sqlite: bool) {
     let root = tempfile::tempdir().unwrap();
-    let source = Store::new(&root.path().join("legacy"), None).unwrap();
+    let mut source = Store::new(&root.path().join("legacy"), None).unwrap();
+    if legacy_sqlite {
+        source.data = LocalData::new(Some(&source.root)).unwrap();
+    }
     let mut doc = model::new_document("board", "历史文档").unwrap();
     doc["manifest"]["sources"] = json!({"source":{"kind":"declared"}});
     doc["manifest"]["datasets"] = json!({"data":{"sourceId":"source","fields":{"z":{"type":"number"},"a":{"type":"string"}}}});
@@ -407,10 +416,17 @@ fn legacy_sqlite_document_and_migration_preserve_immutable_data() {
     migrate_project(&source.root, &target, &cache, &boards, true).unwrap();
     let migrated = Store::new(&cache, Some(&target)).unwrap();
     let current = migrated.get("board", false).unwrap();
-    assert_eq!(current["snapshot"], original["snapshot"]);
+    let current_ref = &current["snapshot"]["datasetRefs"]["data"];
+    let mut expected_ref = reference;
+    expected_ref["table"] = current_ref["table"].clone();
+    let mut expected_snapshot = original["snapshot"].clone();
+    expected_snapshot["datasetRefs"]["data"] = expected_ref;
+    assert_eq!(current["snapshot"], expected_snapshot);
     assert_eq!(current["manifest"]["annotations"][0]["id"], "note");
     assert_eq!(current["manifest"]["annotations"][0]["context"], context);
-    assert_eq!(migrated.data.all_rows(&reference).unwrap(), original_rows);
+    assert_eq!(migrated.data.all_rows(current_ref).unwrap(), original_rows);
+    let checkpoint = Versions::new(&migrated).unwrap().read("board", 1).unwrap();
+    assert_eq!(checkpoint["snapshot"]["datasetRefs"]["data"], *current_ref);
     assert_eq!(
         migrated
             .history("board", 0, 50)
