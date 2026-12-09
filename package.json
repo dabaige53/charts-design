@@ -23,7 +23,7 @@
     "test": "bun bin/verify-local.mjs --related",
     "test:full": "bun bin/test-local.mjs",
     "test:js": "bun test ./tests/runtime ./tests/development ./tests/deploy",
-    "test:pivot": "cargo test --locked --manifest-path runtime-core/Cargo.toml --test runtime_pivot pivot_aggregates_at_each_level -- --exact && bun test tests/runtime/pivot-static.test.mjs && (cd runtime-ui && bun test ./src/pivot.test.tsx)",
+    "test:pivot": "cargo test --locked --manifest-path runtime-core/Cargo.toml --test runtime_data pivot_aggregates_at_each_level -- --exact && bun test --test-name-pattern 'pivot query' tests/runtime/static-query.test.mjs && (cd runtime-ui && bun test --test-name-pattern 'recalculates merged group cells' ./src/table.test.tsx)",
     "test:components": "bun run --cwd runtime-ui test:components",
     "test:container": "docker build -f deploy/Dockerfile -t charts-design:local . && bun tests/deploy/container-smoke.mjs --image charts-design:local",
     "check": "bun run check:skills && bun run check:docs && bun run check:invariants && bun bin/check-js-syntax.mjs",
