@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -153,3 +154,14 @@ test('a selected binary basename resolves exactly as the installer does', () => 
     else process.env.CHARTS_CORE_BIN = originalBinary;
   }
 });
+
+const require=createRequire(import.meta.url),roots=[];
+const original={binary:process.env.CHARTS_CORE_BIN,ui:process.env.CHARTS_UI_DIST};
+afterEach(()=>{for(const dir of roots.splice(0))rmSync(dir,{recursive:true,force:true});for(const[key,value]of [['CHARTS_CORE_BIN',original.binary],['CHARTS_UI_DIST',original.ui]])if(value===undefined)delete process.env[key];else process.env[key]=value;});
+function runtimeFixture(){const root=mkdtempSync(path.join(tmpdir(),'charts-native-'));roots.push(root);mkdirSync(path.join(root,'bin'));copyFileSync(new URL('../../bin/native-runtime.js',import.meta.url),path.join(root,'bin/native-runtime.js'));delete process.env.CHARTS_CORE_BIN;delete process.env.CHARTS_UI_DIST;return {root,runtime:require(path.join(root,'bin/native-runtime.js')).nativeRuntime};}
+// @wu-test type=behavior | scope=nativeRuntime | protects=未安装时静默尝试下载或启动
+test('missing runtime fails explicitly without installing dependencies',()=>{const{runtime}=runtimeFixture();assert.throws(runtime,/Rust Runtime 尚未安装/);});
+// @wu-test type=integration | scope=nativeRuntime | protects=默认程序与 UI 从不同安装目录加载
+test('the package runtime and its UI share one installation root',()=>{const{root,runtime}=runtimeFixture();const dir=path.join(root,'runtime-core/native',`${process.platform}-${process.arch}`);mkdirSync(dir,{recursive:true});const name=`charts-design-core${process.platform==='win32'?'.exe':''}`;writeFileSync(path.join(dir,name),'native fixture');const result=runtime();assert.equal(result.binary,path.join(dir,name));assert.equal(result.env.CHARTS_PACKAGE_ROOT,root);assert.equal(result.env.CHARTS_UI_DIST,path.join(root,'runtime-ui/dist'));});
+// @wu-test type=behavior | scope=nativeRuntime | protects=验证时环境指定的程序或 UI 被默认安装覆盖
+test('an explicit native binary and UI artifact can be selected for verification',()=>{const{root,runtime}=runtimeFixture();const binary=path.join(root,'candidate');writeFileSync(binary,'native fixture');process.env.CHARTS_CORE_BIN=binary;process.env.CHARTS_UI_DIST=path.join(root,'verified-ui');assert.equal(runtime().binary,binary);assert.equal(runtime().env.CHARTS_UI_DIST,process.env.CHARTS_UI_DIST);});
