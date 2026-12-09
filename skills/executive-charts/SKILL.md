@@ -15,7 +15,7 @@ description: 使用 Charts Design MCP 或 CLI 创建、修改、刷新、迁移�
 
 ## 选型与提交
 
-- 新建经营看板时，按「标题与全局筛选 → 核心指标卡 → 趋势与差异 → 分类拆解 → 通栏明细」排版。按[布局、卡型与图表指南](references/best.md)确定尺寸、选型和数据要求。
+- 新建经营看板时，按「标题与全局筛选 → 核心指标卡 → 趋势与差异 → 分类拆解 → 通栏明细」排版。按[布局、卡型与图表指南](references/mcp-authoring.md#经营看板布局)确定尺寸、选型和数据要求。
 - 用 `chart_recommend` 按业务问题和数据形态选型。要随筛选重算或点击联动时传 `requiresFilterBinding: true`，再用 `chart_declarations` 检查候选字段与绑定能力；已绑定 `categoryField` 的预设/动态编码图表由运行时自动提供点击联动及选中高亮/置灰，无需改用自定义 `echarts`。选择预设后按[组件制作规则](references/mcp-authoring.md)编排提交操作。
 - 用 `put_source`、数据集操作和 `put_metric` 建立引用。项目已有 JSONL 时用 `put_dataset_file`，请求只传文件路径和字段。同比使用上年同一期间，环比使用上一等长期间。同一范围内先汇总两期再计算，基期缺失或为零时留空。比率保留分子和分母。
 - `put_component` 和 `set_filters` 整体替换；修改时保留未改的绑定、详情与筛选条件。组件的几何、字段绑定或系列含义变化时，更新[组件结构图](references/mcp-authoring.md#组件结构图)。
@@ -32,7 +32,7 @@ description: 使用 Charts Design MCP 或 CLI 创建、修改、刷新、迁移�
 
 | 命令 | 进一步查阅 |
 | --- | --- |
-| `executive-charts best` | [布局尺寸、卡型与选图依据](references/best.md) |
+| `executive-charts best` | [布局尺寸、卡型与选图依据](references/mcp-authoring.md#经营看板布局) |
 | `executive-charts read` | [数据版本、查询和指标定义](references/mcp-delivery.md#读取和核对看板) |
 | `executive-charts write` | [组件声明、导入和 CLI 参数](references/mcp-authoring.md) |
 | `executive-charts migrate` | [逐页迁移对照与验收](references/mcp-authoring.md#接入已有项目) |
