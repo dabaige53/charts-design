@@ -1,101 +1,14 @@
-// Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
-import {
-  applyPresetPresentation,
-  applyPresetTablePresentation,
-  presetTooltipStyle,
-  readPresetOptionPresentation,
-  readPresetTablePresentation,
-} from "./presentation";
-import type { ChartDefinition } from "./types";
-import type { Config } from "../types";
-const definition: ChartDefinition = {
+import { revenueComparison } from "./comparison/revenue";
+
+export default revenueComparison({
   code: "c03",
-  optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {
-    const settings = readPresetOptionPresentation(cfg);
-    const option: Config = {
-      ...tokens.commonOption,
-      tooltip: {
-        trigger: "axis",
-        ...presetTooltipStyle(tokens.palette.rule),
-        formatter: (params: any) => {
-          let res = `<div class="font-bold text-primary-strong mb-1">${params[0].name}</div>`;
-          res += `<div class="flex items-center justify-between gap-4 py-0.5"><span class="text-ink-muted">预算配额:</span><span class="font-mono font-bold text-ink-muted">¥${params[0].value} 亿</span></div>`;
-          res += `<div class="flex items-center justify-between gap-4 py-0.5"><span class="text-ink-muted">实际创收:</span><span class="font-mono font-bold text-primary">¥${params[1].value} 亿</span></div>`;
-          const rate = ((params[1].value / params[0].value) * 100).toFixed(1);
-          res += `<div class="flex items-center justify-between gap-4 py-0.5 border-t border-slate-100 mt-1 pt-1"><span class="text-ink-muted">达成率:</span><span class="font-mono font-bold text-positive">${rate}%</span></div>`;
-          return res;
-        },
-      },
-      legend: {
-        top: 0,
-        right: 12,
-        orient: "horizontal",
-        icon: "rect",
-        itemWidth: 10,
-        itemHeight: 10,
-        itemGap: 14,
-        data: ["预算配额", "实际创收"],
-        textStyle: { fontSize: 10, color: tokens.palette.inkMuted },
-      },
-      xAxis: { type: "category", data: d.clusters, axisTick: { show: false } },
-      yAxis: {
-        type: "value",
-        max: 6.5,
-        name: "客运规模 (亿元)",
-        nameLocation: "end",
-        nameTextStyle: tokens.axisTitleStyleY,
-        axisLabel: { formatter: "{value} 亿" },
-        splitLine: { lineStyle: { color: tokens.palette.gridline } },
-      },
-      series: [
-        {
-          name: "预算配额",
-          type: "bar",
-          barWidth: 16,
-          data: d.budget,
-          itemStyle: { color: tokens.palette.primarySoft },
-        },
-        {
-          name: "实际创收",
-          type: "bar",
-          barWidth: 16,
-          data: d.actual,
-          itemStyle: { color: tokens.palette.primary },
-          label: {
-            show: true,
-            position: "top",
-            distance: 6,
-            formatter: "¥{c}亿",
-            color: tokens.palette.ink,
-            fontSize: 10,
-            fontWeight: 600,
-          },
-        },
-      ],
-    };
-    return applyPresetPresentation(option, cfg, settings);
-  },
-  tableDataExtractor: (d: any, gran: any, cfg: any = {}) => {
-    const settings = readPresetTablePresentation(cfg);
-    const table = {
-      headers: [
-        "航线集群",
-        "预算配额 (亿元)",
-        "实际创收 (亿元)",
-        "超额收益 (亿元)",
-        "达成率",
-      ],
-      rows: d.clusters.map((c: any, i: any) => [
-        c,
-        d.budget[i],
-        d.actual[i],
-        d.actual[i] - d.budget[i],
-        d.budget[i]
-          ? `${((d.actual[i] / d.budget[i]) * 100).toFixed(1)}%`
-          : "0.0%",
-      ]),
-    };
-    return applyPresetTablePresentation(table, settings);
-  },
-};
-export default definition;
+  fields: ["budget", "actual"],
+  labels: ["预算配额", "实际创收"],
+  axisTitle: "客运规模 (亿元)",
+  max: 6.5,
+  baselineStyle: (tokens) => ({ barWidth: 16, itemStyle: { color: tokens.palette.primarySoft } }),
+  differenceHeader: "超额收益 (亿元)",
+  percentHeader: "达成率",
+  percent: (budget, actual) => (actual / budget) * 100,
+  tooltipSummary: (budget, actual) => ["达成率", `${((actual / budget) * 100).toFixed(1)}%`],
+});

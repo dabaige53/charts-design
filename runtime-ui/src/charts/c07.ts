@@ -1,102 +1,14 @@
-// Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
-import {
-  applyPresetPresentation,
-  applyPresetTablePresentation,
-  presetTooltipStyle,
-  readPresetOptionPresentation,
-  readPresetTablePresentation,
-} from "./presentation";
-import type { ChartDefinition } from "./types";
-import type { Config } from "../types";
-const definition: ChartDefinition = {
+import { revenueComparison } from "./comparison/revenue";
+
+export default revenueComparison({
   code: "c07",
-  optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {
-    const settings = readPresetOptionPresentation(cfg);
-    const option: Config = {
-      ...tokens.commonOption,
-      tooltip: {
-        trigger: "axis",
-        ...presetTooltipStyle(tokens.palette.rule),
-        formatter: (params: any) => {
-          let res = `<div class="font-bold text-primary-strong mb-1">${params[0].name}</div>`;
-          res += `<div class="flex items-center justify-between gap-4 py-0.5"><span class="text-ink-muted">2024同期:</span><span class="font-mono font-bold text-ink-muted">¥${params[0].value} 亿</span></div>`;
-          res += `<div class="flex items-center justify-between gap-4 py-0.5"><span class="text-ink-muted">2025当期:</span><span class="font-mono font-bold text-primary">¥${params[1].value} 亿</span></div>`;
-          const diff = (params[1].value - params[0].value).toFixed(1);
-          res += `<div class="flex items-center justify-between gap-4 py-0.5 border-t border-slate-100 mt-1 pt-1"><span class="text-ink-muted">净增量:</span><span class="font-mono font-bold text-positive">+¥${diff} 亿</span></div>`;
-          return res;
-        },
-      },
-      legend: {
-        top: 0,
-        right: 12,
-        orient: "horizontal",
-        icon: "rect",
-        itemWidth: 10,
-        itemHeight: 10,
-        itemGap: 14,
-        data: ["2024同期", "2025当期"],
-        textStyle: { fontSize: 10, color: tokens.palette.inkMuted },
-      },
-      xAxis: { type: "category", data: d.clusters, axisTick: { show: false } },
-      yAxis: {
-        type: "value",
-        max: 6.0,
-        name: "运力营收 (亿元)",
-        nameLocation: "end",
-        nameTextStyle: tokens.axisTitleStyleY,
-        axisLabel: { formatter: "{value} 亿" },
-        splitLine: { lineStyle: { color: tokens.palette.gridline } },
-      },
-      series: [
-        {
-          name: "2024同期",
-          type: "bar",
-          barWidth: 26,
-          barGap: "-100%",
-          data: d.base2024,
-          itemStyle: { color: "#CBD5E1" },
-        },
-        {
-          name: "2025当期",
-          type: "bar",
-          barWidth: 16,
-          data: d.curr2025,
-          itemStyle: { color: tokens.palette.primary },
-          label: {
-            show: true,
-            position: "top",
-            distance: 6,
-            formatter: "¥{c}亿",
-            color: tokens.palette.ink,
-            fontSize: 10,
-            fontWeight: 600,
-          },
-        },
-      ],
-    };
-    return applyPresetPresentation(option, cfg, settings);
-  },
-  tableDataExtractor: (d: any, gran: any, cfg: any = {}) => {
-    const settings = readPresetTablePresentation(cfg);
-    const table = {
-      headers: [
-        "航线集群",
-        "2024同期 (亿元)",
-        "2025当期 (亿元)",
-        "净增额 (亿元)",
-        "增长率",
-      ],
-      rows: d.clusters.map((c: any, i: any) => [
-        c,
-        d.base2024[i],
-        d.curr2025[i],
-        d.curr2025[i] - d.base2024[i],
-        d.base2024[i]
-          ? `${(((d.curr2025[i] - d.base2024[i]) / d.base2024[i]) * 100).toFixed(1)}%`
-          : "0.0%",
-      ]),
-    };
-    return applyPresetTablePresentation(table, settings);
-  },
-};
-export default definition;
+  fields: ["base2024", "curr2025"],
+  labels: ["2024同期", "2025当期"],
+  axisTitle: "运力营收 (亿元)",
+  max: 6,
+  baselineStyle: () => ({ barWidth: 26, barGap: "-100%", itemStyle: { color: "#CBD5E1" } }),
+  differenceHeader: "净增额 (亿元)",
+  percentHeader: "增长率",
+  percent: (baseline, current) => ((current - baseline) / baseline) * 100,
+  tooltipSummary: (baseline, current) => ["净增量", `+¥${(current - baseline).toFixed(1)} 亿`],
+});
