@@ -3,7 +3,7 @@ use super::{
     duck_data::{table_name, DuckData},
     error::{require, Error, Result},
 };
-use duckdb::{params_from_iter, types::Value as SqlValue, Row};
+use duckdb::{params_from_iter, types::Value as SqlValue, Connection, Row};
 use serde_json::{json, Map, Value};
 
 struct Dataset<'a> {
@@ -189,6 +189,26 @@ impl SelectedField<'_> {
             format!("c{}", self.index)
         }
     }
+}
+
+fn select_rows(
+    db: &Connection,
+    source: &str,
+    columns: &[SelectedField<'_>],
+    params: &[SqlValue],
+    mut visit: impl FnMut(Value) -> Result<()>,
+) -> Result<()> {
+    let selected = columns
+        .iter()
+        .map(SelectedField::sql)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut statement = db.prepare(&format!("SELECT _missing, {selected} FROM {source}"))?;
+    let mut rows = statement.query(params_from_iter(params.iter()))?;
+    while let Some(row) = rows.next()? {
+        visit(selected_row(row, columns)?)?;
+    }
+    Ok(())
 }
 
 fn comparison(
@@ -433,13 +453,8 @@ impl DuckData {
         started: std::time::Instant,
     ) -> Result<Value> {
         let columns = dataset.columns(columns)?;
-        let selected = columns
-            .iter()
-            .map(SelectedField::sql)
-            .collect::<Vec<_>>()
-            .join(", ");
         let order = dataset.sort(sort)?;
-        let result = self.read(|db| {
+        self.read(|db| {
             let total = if let Some(total) = known_total.filter(|_| filter.is_empty()) {
                 total
             } else {
@@ -450,17 +465,13 @@ impl DuckData {
                 )?
             };
             params.extend([SqlValue::BigInt(limit as i64), SqlValue::BigInt(offset as i64)]);
-            let mut statement = db.prepare(&format!(
-                "SELECT _missing, {selected} FROM {table}{filter}{order} LIMIT ? OFFSET ?",
-            ))?;
-            let mut rows = statement.query(params_from_iter(params.iter()))?;
             let mut output = Vec::new();
-            while let Some(row) = rows.next()? {
-                output.push(selected_row(row, &columns)?);
-            }
+            select_rows(db, &format!("{table}{filter}{order} LIMIT ? OFFSET ?"), &columns, &params, |row| {
+                output.push(row);
+                Ok(())
+            })?;
             Ok(json!({"rows":output,"totalRows":total,"durationMs":started.elapsed().as_secs_f64()*1000.0}))
-        })?;
-        Ok(result)
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -543,24 +554,18 @@ impl DuckData {
         params: Vec<SqlValue>,
         columns: Option<&[String]>,
         sort: &[Value],
-        mut visit: impl FnMut(Value) -> Result<()>,
+        visit: impl FnMut(Value) -> Result<()>,
     ) -> Result<()> {
         let columns = dataset.columns(columns)?;
-        let selected = columns
-            .iter()
-            .map(SelectedField::sql)
-            .collect::<Vec<_>>()
-            .join(", ");
         let order = dataset.sort(sort)?;
         self.read(|db| {
-            let mut statement = db.prepare(&format!(
-                "SELECT _missing, {selected} FROM {table}{filter}{order}",
-            ))?;
-            let mut rows = statement.query(params_from_iter(params.iter()))?;
-            while let Some(row) = rows.next()? {
-                visit(selected_row(row, &columns)?)?;
-            }
-            Ok(())
+            select_rows(
+                db,
+                &format!("{table}{filter}{order}"),
+                &columns,
+                &params,
+                visit,
+            )
         })
     }
 
