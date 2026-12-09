@@ -17,13 +17,17 @@ When readers need filter controls, use `filtered-report`. Bind each filter to it
 
 Inspect the source's grain, time range, units and calculations. Register sources, datasets and metrics so figures and prose use the same definitions. Follow the write receipt's `nextCalls` to inspect a sample with `dataset_preview`. Use the full data for distributions. Review imported `unverified` metrics. For ratios, specify the numerator, denominator, aggregation and treatment of missing values or a zero denominator.
 
-For a new report, use [the academic master](references/academic-master.md) for reading structure. Read `charts://examples/academic-report` when its runnable Markdown and declaration batch are needed; reuse an already inspected example for the same server version. Replace case-specific sources, data, IDs and claims with the current report's evidence. Do not ask about routine section or typography choices when the task and evidence suffice.
+For a new report, follow the [report structure](#compose-the-report). Read `charts://examples/academic-report` when runnable Markdown and a declaration batch are needed, or use `init --demo --mode report` in the CLI. Reuse an already inspected example for the same server version. Replace case-specific sources, data, IDs and claims with the current report's evidence. Resolve routine section and typography choices from the task and evidence.
 
 Read the connected `charts://contract` for relevant operations and batch selected presets with `chart_declarations {"codes":["c02","t01"]}`; use 1–8 unique codes or `code` for one. Match the figure to the evidence: ordered periods for trends, comparable measures for rankings, and an explicit denominator for shares. Include uncertainty or a comparison baseline when supported. For custom ECharts or HTML figures, use the renderer and bindings supported by the connected declarations.
 
 ## Compose the report
 
 Lead with the main finding, then develop the evidence in reading order. Include the title, relevant context and methods, analytical sections, figures and conclusions. Add an abstract, keywords, appendix or limitations when they help this report's reader. Authors, citations and causal claims require supporting evidence.
+
+The runnable master uses six synthetic rows and two declarative revenue charts. It starts with a centered title, subtitle, abstract and keywords, then gives data grain, time interval, units and calculation rules. Its monthly section introduces a finding and figure reference before the line chart, then explains the result. Its regional section uses a bar chart and states the limits of the comparison. It closes with conclusions, limitations, provenance and calculation notes.
+
+Keep typography restrained. The report renderer hides chart-card titles and actions, numbers figures and applies restrained grayscale to native bar and line charts. Other chart families retain needed category distinctions. The related `charts://examples/executive-dashboard` case uses the same dataset with KPI cards, grid layouts, a scoped filter and a table.
 
 Use ordinary Markdown. The renderer numbers second-level sections and figures. Place a top-level `chart` fence where each saved component belongs:
 
