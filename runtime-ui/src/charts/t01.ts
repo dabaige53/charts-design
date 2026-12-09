@@ -1,19 +1,10 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
 import * as echarts from "echarts";
-import {
-  applyPresetPresentation,
-  applyPresetTablePresentation,
-  presetTooltipStyle,
-  readPresetOptionPresentation,
-  readPresetTablePresentation,
-} from "./presentation";
-import type { ChartDefinition } from "./types";
-import type { Config } from "../types";
-const definition: ChartDefinition = {
+import { presentedPreset, presetTooltipStyle } from "./presentation";
+export default presentedPreset({
   code: "t01",
-  optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {
-    const settings = readPresetOptionPresentation(cfg);
-    const option: Config = {
+  optionBuilder: (d, gran, tokens) => {
+    return {
       ...tokens.commonOption,
       tooltip: {
         trigger: "axis",
@@ -53,11 +44,9 @@ const definition: ChartDefinition = {
         },
       ],
     };
-    return applyPresetPresentation(option, cfg, settings);
   },
-  tableDataExtractor: (d: any, gran: any, cfg: any = {}) => {
-    const settings = readPresetTablePresentation(cfg);
-    const table = {
+  tableDataExtractor: (d, gran) => {
+    return {
       headers: ["月份", "RPK周转量 (亿客公里)", "环比变动"],
       rows: d.months.map((m: any, i: any) => [
         m,
@@ -67,7 +56,5 @@ const definition: ChartDefinition = {
           : `${d.rpk[i] >= d.rpk[i - 1] ? "+" : ""}${d.rpk[i] - d.rpk[i - 1]} 亿`,
       ]),
     };
-    return applyPresetTablePresentation(table, settings);
   },
-};
-export default definition;
+});
