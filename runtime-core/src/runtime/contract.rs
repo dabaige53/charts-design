@@ -155,6 +155,18 @@ pub(super) fn selected_contract(uri: &str, definitions: Vec<Value>) -> Result<Va
         "Select tools or operations",
         "INVALID_ARGUMENT",
     )?;
+    if !operations.is_empty() {
+        for tool in tools.values_mut() {
+            if let Some(items) = tool.pointer_mut("/inputSchema/properties/operations/items") {
+                *items = json!({
+                    "type":"object",
+                    "required":["op"],
+                    "properties":{"op":{"enum":operations.keys().collect::<Vec<_>>()}},
+                    "description":"See operationSchemas for each operation's fields."
+                });
+            }
+        }
+    }
     Ok(json!({"tools":tools,"operationSchemas":operations}))
 }
 pub fn write_receipt(name: &str, args: &Value, result: &Value) -> Result<Value> {

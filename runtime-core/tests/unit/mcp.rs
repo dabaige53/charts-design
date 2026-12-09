@@ -165,12 +165,21 @@ fn selected_contract_matches_the_requested_tool_and_operation() {
     let focused = read("charts://contract?tools=dashboard_submit&operations=put_component");
     let mut submit = full["tools"]["dashboard_submit"].clone();
     submit["name"] = json!("dashboard_submit");
+    submit["inputSchema"]["properties"]["operations"]
+        .as_object_mut()
+        .unwrap()
+        .remove("items");
+    let mut focused_tool = focused["tools"]["dashboard_submit"].clone();
+    let items = focused_tool["inputSchema"]["properties"]["operations"]
+        .as_object_mut()
+        .unwrap()
+        .remove("items")
+        .unwrap();
+    assert_eq!(focused_tool, submit);
+    assert_eq!(items["properties"]["op"]["enum"], json!(["put_component"]));
     assert_eq!(
-        focused,
-        json!({
-            "tools":{"dashboard_submit":submit},
-            "operationSchemas":{"put_component":contract::operation_schema("put_component").unwrap()},
-        })
+        focused["operationSchemas"],
+        json!({"put_component":contract::operation_schema("put_component").unwrap()})
     );
     assert_eq!(
         mcp.resource("charts://contract?tools=missing")
