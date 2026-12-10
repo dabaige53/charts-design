@@ -64,12 +64,12 @@ pub fn check_draft_path(path: &Path) -> Result<()> {
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct DraftConfig {
+pub(super) struct DraftConfig {
     product: Option<String>,
     navigation_group: Option<String>,
     #[serde(default)]
-    files: Vec<String>,
-    collector: Option<CollectorSpec>,
+    pub(super) files: Vec<String>,
+    pub(super) collector: Option<CollectorSpec>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -181,6 +181,10 @@ fn project(service: &Service) -> Result<&Path> {
 }
 
 fn open_project_file(root: &Path, name: &str) -> Result<fs::File> {
+    Ok(fs::File::open(resolve_project_file(root, name)?)?)
+}
+
+pub(super) fn resolve_project_file(root: &Path, name: &str) -> Result<std::path::PathBuf> {
     let relative = Path::new(name);
     require(
         relative
@@ -196,10 +200,10 @@ fn open_project_file(root: &Path, name: &str) -> Result<fs::File> {
         "发布文件超出声明目录",
         "INVALID_PATH",
     )?;
-    Ok(fs::File::open(file)?)
+    Ok(file)
 }
 
-fn draft_config(root: &Path, board: &str) -> Result<(std::path::PathBuf, DraftConfig)> {
+pub(super) fn draft_config(root: &Path, board: &str) -> Result<(std::path::PathBuf, DraftConfig)> {
     let folder = root.join("publication").join(board);
     let config: DraftConfig = if folder.exists() {
         require(

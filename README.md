@@ -120,6 +120,16 @@ charts-design-core --project-root /absolute/path/project export overview --forma
 
 `call` 支持 `--json-file -` 从标准输入读取参数；所有原子操作以 `contract` 或连接中的 `charts://contract` 为准。外部工作区导入和文件修改见[声明文件](skills/executive-charts/SKILL.md#声明文件与-cli)。
 
+### 检查项目文件和数据来源
+
+```sh
+charts-design-core --project-root "/absolute/project" audit-project
+```
+
+命令检查原项目文件、当前本地看板声明、数据版本目录和发布清单。它会找出越界或断开的文件链接、发布清单错误、未登记的数据版本和实时数据源。只有来源声明、缺少可核对材料的记录标为 `review`。报告按文件路径、看板 ID 和声明位置定位问题。
+
+输出为 JSON。查看 `status`，`clear` 表示检查范围内未发现问题，`review` 表示有待核实项，`issues` 表示存在已确认的配置问题。文件扫描跳过 `.git` 和 `node_modules`。实时数据源按当前运行环境的 `CHARTS_LIVE_SOURCES` 核对连接别名，无须连接数据库或执行 SQL。
+
 ## Skills 与开发
 
 - [executive-charts](skills/executive-charts/SKILL.md)：从决策问题、数据口径到图表选型、筛选和看板交付。

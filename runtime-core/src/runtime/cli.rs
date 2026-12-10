@@ -21,6 +21,7 @@ const COMMANDS: &[&str] = &[
     "list",
     "get",
     "inspect-filters",
+    "audit-project",
     "validate",
     "history",
     "patch",
@@ -52,6 +53,7 @@ Authoring:
   init ID [--title TITLE] [--mode dashboard|report] [--demo]
   list | get ID | validate ID | history ID
   inspect-filters ID [--filter FILTER_ID] [--component COMPONENT_ID] [--check [--values JSON_ARRAY]]
+  audit-project --project-root PATH
   validate --file DOCUMENT.json
   patch ID --expected REVISION --file OPERATIONS.json
   submit ID --file OPERATIONS.json (--title TITLE | --expected REVISION)
@@ -339,6 +341,13 @@ pub fn run(args: &[String]) -> Result<()> {
     }
     let options = parse(args)?;
     let command = string(&options, "command")?;
+    if command == "audit-project" {
+        let project = options["project_root"].as_str().ok_or_else(|| {
+            Error::new("PROJECT_REQUIRED", "audit-project requires --project-root")
+        })?;
+        println!("{}", super::project_audit::audit(&path(project)?)?);
+        return Ok(());
+    }
     if command == "migrate-query-data" {
         let receipt = super::query_migration::migrate(
             string(&options, "kind")?,

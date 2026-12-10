@@ -1556,7 +1556,7 @@ impl LocalData {
         Ok(result)
     }
 }
-fn local_reference(db: &Connection, version: &str) -> Result<Option<Value>> {
+pub(super) fn local_reference(db: &Connection, version: &str) -> Result<Option<Value>> {
     let raw: Option<String> = db
         .query_row(
             "SELECT metadata FROM versions WHERE version=?",

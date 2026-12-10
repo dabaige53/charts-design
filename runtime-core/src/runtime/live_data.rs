@@ -74,8 +74,15 @@ fn datasets(doc: &Value) -> impl Iterator<Item = (&str, &Value, &Value)> {
 }
 
 fn connection(source: &Value) -> Result<Value> {
+    Ok(registered_connection(&source_aliases()?, source)?.clone())
+}
+
+pub(super) fn source_aliases() -> Result<Value> {
     let aliases = env::var_os("CHARTS_LIVE_SOURCES").ok_or_else(|| invalid("未配置实时数据源"))?;
-    let aliases: Value = serde_json::from_reader(fs::File::open(aliases)?)?;
+    Ok(serde_json::from_reader(fs::File::open(aliases)?)?)
+}
+
+pub(super) fn registered_connection<'a>(aliases: &'a Value, source: &Value) -> Result<&'a Value> {
     let alias = string(source, "connection")?;
     let config = aliases
         .get(alias)
@@ -85,7 +92,7 @@ fn connection(source: &Value) -> Result<Value> {
         "实时数据源引擎不匹配",
         "INVALID_LIVE_SOURCE",
     )?;
-    Ok(config.clone())
+    Ok(config)
 }
 
 fn sqlite(data: &LocalData, path: &Path, sql: &str, fields: &Value) -> Result<Value> {

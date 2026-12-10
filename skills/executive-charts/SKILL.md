@@ -408,6 +408,10 @@ charts-design-runtime --project-root "/absolute/project" inspect-filters sales -
 | 点图后联动范围不对 | 查源图的 `binding.categoryField`，再查目标图的数据集、字段类型和 `linkGroup`。页面筛选的 `componentIds` 只描述该筛选器的作用范围。 |
 | 筛选选项正常，结果为空 | 用 `dashboard_view` 带当前条件，只查受影响的 `componentIds`，查看 `computed.filterUnavailable`。有数据和布局问题时，再用 `dashboard_doctor` 查诊断。 |
 
+### 检查项目文件和数据来源
+
+怀疑项目混入异常文件、来源不明的数据或未登记的实时连接时，运行 `charts-design-core --project-root "/absolute/project" audit-project`。按 `findings` 中的路径、看板 ID 和声明位置定位。优先处理越界路径、登记不一致和清单缺失。只有来源声明时，向数据负责人核对原始材料和授权，再决定是否补录来源。检查使用当前本地看板声明和实时数据源配置，无须查询业务数据。
+
 ## 性能排查
 
 固定数据版本、筛选、入口和缓存状态。分别记录首屏、首次筛选及重复筛选耗时，区分预计算与浏览器查询。文件快照按 `staticFiles[datasetId]` 统计实际请求的 Parquet 文件，`staticOptions` 单独计数；同源图表复用数据引用。
