@@ -43,7 +43,8 @@ fn stale_collection_cannot_replace_a_new_publication() {
         service_uid: fs::metadata(temp.path()).unwrap().uid(),
         listen: "127.0.0.1:0".parse().unwrap(),
         public_url: "http://127.0.0.1:8080".into(),
-        manager_token_env: token_name.clone(),
+        manager_token_env: Some(token_name.clone()),
+        manager_token: None,
         reader_token_env: None,
         runner: None,
     })

@@ -33,14 +33,14 @@ function collectorEnvironment(folder) {
     CHARTS_TEST_CONTAINER_FIXTURE: fileURLToPath(new URL('./fixtures/publication-container.mjs', import.meta.url)),
   };
 }
-async function start(folder, name, env) {
+async function start(folder, name, env, credentials = {managerTokenEnv:'TEST_PUBLISH'}) {
   const port = await freePort();
   const url = 'http://127.0.0.1:' + port;
   const file = path.join(folder, name + '.json');
   const root = path.join(folder, name);
   const runRoot = root + '-run';
   put(file, {listen:'127.0.0.1:' + port, publicUrl:url, root, runRoot, serviceUid:process.getuid(),
-    managerTokenEnv:'TEST_PUBLISH', readerTokenEnv:'TEST_READ', runner:{
+    ...credentials, readerTokenEnv:'TEST_READ', runner:{
       image:'busybox:1.37.0', interpreters:{sh:['/bin/sh']}, environment:[], runRoot, timeoutSeconds:30
     }});
   const child = spawn(binary,['publication-server','--config',file],{env,stdio:['ignore','ignore','pipe']});
@@ -716,5 +716,61 @@ test('confirms and publishes one same-group batch atomically', async () => {
   } finally {
     await workspace?.stop();
     rmSync(folder, {recursive:true, force:true});
+  }
+}, 30_000);
+
+// @wu-test type=integration | scope=云端整组发布与固定链接 | protects=JSON 凭据无法发布、从不同页面发布会更换链接或导航保留已移出的页面
+test('publishes and replaces every dashboard page at one link', async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'charts-dashboard-publication-'));
+  const project = path.join(folder, 'author');
+  const targets = path.join(folder, 'targets.json');
+  const token = randomUUID();
+  const env = {...process.env, CHARTS_STORAGE_BACKEND:'local', CHARTS_PUBLICATION_TARGETS:targets,
+    TEST_READ:randomUUID()};
+  const call = (tool, args) => JSON.parse(execFileSync(binary,
+    ['--runtime-root',path.join(folder,'author-runtime'),'--project-root',project,'call',tool,'--json-file','-'],
+    {env,input:JSON.stringify(args),encoding:'utf8'}));
+  const groupConfig = id => path.join(project,'publication',id,'publication.json');
+  const draft = (id, title) => {
+    const {revision} = call('dashboard_submit', {dashboardId:id, createTitle:title, operations:[
+      {op:'put_source', id:'input', value:{kind:'fixture', name:'Synthetic totals'}},
+      {op:'put_dataset', id:'totals', meta:{sourceId:'input', fields:{value:{type:'number'}}}, rows:[{value:1}]},
+      {op:'put_component', id:'table', value:{kind:'table', title, datasetId:'totals'}},
+    ]});
+    mkdirSync(path.dirname(groupConfig(id)), {recursive:true});
+    put(groupConfig(id), {navigationGroup:'finance'});
+    return {dashboardId:id, expectedRevision:revision, wholeDashboard:true};
+  };
+  const publish = args => {
+    const preview = call('workspace_preview', {...args,summaryOnly:true});
+    return call('workspace_publish', {...args,previewToken:preview.previewToken});
+  };
+  const read = async url => {
+    const response = await fetch(url);
+    expect(response.ok).toBe(true);
+    return (await fetch(new URL('document.json',response.url))).json();
+  };
+  let workspace;
+  try {
+    workspace = await start(folder, 'cloud', env, {managerToken:token});
+    put(targets, {defaultWorkspace:'cloud', workspaces:{cloud:{url:workspace.url,token,wholeDashboard:true}}});
+    expect(call('workspace_targets', {}).workspaces).toEqual([{name:'cloud',url:workspace.url,wholeDashboard:true}]);
+    const sales = draft('sales', 'Sales');
+    const initial = publish(sales);
+    const costs = draft('costs', 'Costs');
+    const updated = publish(costs);
+    expect(updated.viewUrl).toBe(initial.viewUrl);
+    const page = await read(updated.viewUrl);
+    expect(page.manifest.title).toBe('Sales');
+    expect(page.publishedPeers.map(peer => peer.title)).toEqual(['Costs']);
+    put(groupConfig('sales'), {});
+    const removed = publish(costs);
+    expect(removed.viewUrl).toBe(initial.viewUrl);
+    const current = await read(removed.viewUrl);
+    expect(current.manifest.title).toBe('Costs');
+    expect(current.publishedPeers).toBeUndefined();
+  } finally {
+    await workspace?.stop();
+    rmSync(folder,{recursive:true,force:true});
   }
 }, 30_000);

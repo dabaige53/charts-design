@@ -79,6 +79,8 @@ codex mcp list
 4. **保存。** 用一次 `dashboard_submit` 提交相关改动。文案修改确认保存回执即可交付，指标或筛选改变时查看受影响结果。
 5. **按需交付。** 在原项目打开发布面板，核对目标工作区和同步清单后发布，获取固定链接。也可以按需提供临时预览或导出文件。
 
+需要把一张 Dashboard 的全部页面发布到同一个链接时，参见[配置云端发布工作区](docs/reference/cloud-publication.md)。
+
 JSON 对象直接作为 MCP 参数，文件不是创作前提。完整示例和恢复规则见[原生创作](skills/executive-charts/SKILL.md#write--写入与保存)与[共享交付](skills/executive-charts/SKILL.md#保存与交付)。
 
 ## 能力

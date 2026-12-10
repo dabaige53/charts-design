@@ -62,7 +62,8 @@ pub struct Settings {
     service_uid: u32,
     listen: SocketAddr,
     public_url: String,
-    manager_token_env: String,
+    manager_token_env: Option<String>,
+    manager_token: Option<String>,
     reader_token_env: Option<String>,
     runner: Option<RunnerConfig>,
 }
@@ -86,6 +87,10 @@ fn not_found() -> Error {
 }
 fn secret(key: &str) -> Result<String> {
     let value = env::var(key).map_err(|_| invalid("工作区访问凭据未配置"))?;
+    validate_secret(value)
+}
+
+fn validate_secret(value: String) -> Result<String> {
     require(
         value.len() >= 24,
         "工作区令牌至少需要 24 个字符",
@@ -163,7 +168,18 @@ impl Workspace {
             .open(root.join("service.lock"))?;
         lock.try_lock()
             .map_err(|_| invalid("已有发布进程管理此目录"))?;
-        let manager = secret(&settings.manager_token_env)?;
+        let manager = match (
+            settings.manager_token,
+            settings.manager_token_env.as_deref(),
+        ) {
+            (Some(token), None) => validate_secret(token)?,
+            (None, Some(name)) => secret(name)?,
+            _ => {
+                return Err(invalid(
+                    "工作区必须配置 managerToken 或 managerTokenEnv 中的一项",
+                ))
+            }
+        };
         let reader = settings
             .reader_token_env
             .as_deref()
@@ -177,7 +193,7 @@ impl Workspace {
         if let Some(runner) = &settings.runner {
             require(
                 runner.environment.iter().all(|name| {
-                    name != &settings.manager_token_env
+                    Some(name) != settings.manager_token_env.as_ref()
                         && Some(name) != settings.reader_token_env.as_ref()
                 }),
                 "采集脚本不能接收工作区访问令牌",
@@ -220,6 +236,9 @@ impl Workspace {
             "CREATE TABLE IF NOT EXISTS board_navigation(
                 board TEXT PRIMARY KEY, origin TEXT NOT NULL, audience TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS board_navigation_audience ON board_navigation(origin,audience);
+             CREATE TABLE IF NOT EXISTS current_dashboard_shares(
+                id TEXT PRIMARY KEY, access_key TEXT NOT NULL, entry_board TEXT NOT NULL,
+                origin TEXT NOT NULL, audience TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS reader_table_settings(
                 board TEXT NOT NULL, component TEXT NOT NULL, settings TEXT NOT NULL,
                 PRIMARY KEY(board,component));",
@@ -339,8 +358,12 @@ impl Workspace {
         tx.commit()?;
         Ok(receipt)
     }
-    fn publish_batch(&self, bundles: &[Bundle]) -> Result<Value> {
-        let ids = publication::batch_keys(bundles)?;
+    fn publish_batch(&self, bundles: &[Bundle], whole_dashboard: bool) -> Result<Value> {
+        let ids = if whole_dashboard {
+            publication::group_keys(bundles)?
+        } else {
+            publication::batch_keys(bundles)?
+        };
         let items = ids
             .iter()
             .zip(bundles)
@@ -364,10 +387,31 @@ impl Workspace {
             receipt["title"] = bundle.document["manifest"]["title"].clone();
             dashboards.push(receipt);
         }
+        let mut receipt = json!({"ok":true,"directory":self.root,"navigationGroup":bundles[0].navigation_group,"dashboards":dashboards});
+        if whole_dashboard {
+            let bundle = &bundles[0];
+            let group = bundle.navigation_group.as_deref().expect("checked group");
+            let id = publication::publication_key(&bundle.origin, group)?;
+            let origin = Uuid::parse_str(&bundle.origin).expect("checked origin");
+            let members = serde_json::to_string(&ids)?;
+            tx.execute(
+                "DELETE FROM board_navigation WHERE origin=? AND audience=?
+                 AND board NOT IN (SELECT value FROM json_each(?))",
+                params![origin.simple().to_string(), group, members],
+            )?;
+            let key: String = tx.query_row(
+                "INSERT INTO current_dashboard_shares(id,access_key,entry_board,origin,audience) VALUES(?,?,?,?,?)
+                 ON CONFLICT(id) DO UPDATE SET entry_board=CASE
+                   WHEN current_dashboard_shares.entry_board IN (SELECT value FROM json_each(?))
+                   THEN current_dashboard_shares.entry_board ELSE excluded.entry_board END
+                 RETURNING access_key",
+                params![id, Uuid::new_v4().simple().to_string(), ids[0], origin.simple().to_string(), group, members],
+                |row| row.get(0),
+            )?;
+            receipt["viewUrl"] = json!(format!("{}/dashboard/{id}/{key}/", self.public_url));
+        }
         tx.commit()?;
-        Ok(
-            json!({"ok":true,"directory":self.root,"navigationGroup":bundles[0].navigation_group,"dashboards":dashboards}),
-        )
+        Ok(receipt)
     }
     fn prepare_publication(&self, id: &str, bundle: &Bundle) -> Result<PreparedPublication> {
         require(bundle.key()? == id, "看板身份不一致", "INVALID_ARGUMENT")?;
@@ -1325,6 +1369,26 @@ fn route(
     headers: &axum::http::HeaderMap,
 ) -> Result<Response> {
     let segments: Vec<_> = path.trim_matches('/').split('/').collect();
+    if let ["dashboard", id, key] = segments.as_slice() {
+        require(method == Method::GET, "需要 GET", "INVALID_REQUEST")?;
+        let target: Option<(String, String)> = ws.db()?.query_row(
+            "SELECT b.id,b.access_key FROM current_dashboard_shares s
+             JOIN board_navigation n ON n.board=s.entry_board AND n.origin=s.origin AND n.audience=s.audience
+             JOIN current_boards b ON b.id=n.board WHERE s.id=? AND s.access_key=?",
+            params![id, key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?;
+        let (board, access_key) = target.ok_or_else(not_found)?;
+        return Ok((
+            StatusCode::SEE_OTHER,
+            [
+                (header::LOCATION, ws.view_url(&board, &access_key)),
+                (header::CACHE_CONTROL, "private, no-store".into()),
+                (header::REFERRER_POLICY, "no-referrer".into()),
+            ],
+        )
+            .into_response());
+    }
     if let ["view", id, key, rest @ ..] = segments.as_slice() {
         if rest.is_empty() && !path.ends_with('/') {
             return Err(not_found());
@@ -1422,14 +1486,14 @@ fn route(
         (Method::GET, ["api", "publication-inbox"]) => {
             json!({"directory":ws.inbox.as_ref().ok_or_else(not_found)?})
         }
-        (Method::PUT, ["api", "boards"] | ["api", "boards", _])
+        (Method::PUT, ["api", "dashboard"] | ["api", "boards"] | ["api", "boards", _])
             if headers
                 .get(header::CONTENT_TYPE)
                 .is_some_and(|value| value == publication::LOCAL_PACKAGE) =>
         {
             ws.publish_local(path, body)?
         }
-        (Method::PUT, ["api", "boards"] | ["api", "boards", _]) => {
+        (Method::PUT, ["api", "dashboard"] | ["api", "boards"] | ["api", "boards", _]) => {
             return Err(
                 Error::new("UNSUPPORTED_MEDIA_TYPE", "发布需要 DuckDB 数据包").with_status(415),
             );
@@ -1511,7 +1575,8 @@ async fn handle(State(ws): State<Arc<Workspace>>, req: Request<Body>) -> Respons
     };
     if method == Method::PUT
         && role == Some(true)
-        && (path == "/api/boards"
+        && (path == "/api/dashboard"
+            || path == "/api/boards"
             || matches!(
                 path.split('/').collect::<Vec<_>>().as_slice(),
                 ["", "api", "boards", _]
@@ -1656,7 +1721,7 @@ impl Workspace {
             result["directory"] = json!(self.root);
             Ok(result)
         } else {
-            self.publish_batch(bundles)
+            self.publish_batch(bundles, path == "/api/dashboard")
         }
     }
 }

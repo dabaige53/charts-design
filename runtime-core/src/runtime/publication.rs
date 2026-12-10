@@ -141,6 +141,11 @@ pub(super) fn batch_keys(bundles: &[Bundle]) -> Result<Vec<String>> {
         "批量发布至少选择两张看板",
         "INVALID_ARGUMENT",
     )?;
+    group_keys(bundles)
+}
+
+pub(super) fn group_keys(bundles: &[Bundle]) -> Result<Vec<String>> {
+    require(!bundles.is_empty(), "请提供发布页面", "INVALID_ARGUMENT")?;
     let first = &bundles[0];
     require(
         first.navigation_group.is_some()
@@ -162,7 +167,7 @@ pub(super) fn batch_keys(bundles: &[Bundle]) -> Result<Vec<String>> {
     Ok(keys)
 }
 
-fn publication_key(origin: &str, board: &str) -> Result<String> {
+pub(super) fn publication_key(origin: &str, board: &str) -> Result<String> {
     let origin = Uuid::parse_str(origin)
         .map_err(|_| Error::new("INVALID_PROJECT", "Invalid publication origin"))?;
     Ok(format!("board-{}", Uuid::new_v5(&origin, board.as_bytes())))
@@ -346,7 +351,10 @@ struct Targets {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Target {
     url: String,
-    token_env: String,
+    token_env: Option<String>,
+    token: Option<String>,
+    #[serde(default)]
+    whole_dashboard: bool,
 }
 
 impl Targets {
@@ -372,6 +380,18 @@ impl Targets {
         for (name, target) in &self.workspaces {
             model::check_identifier(name)?;
             validate_workspace_url(&target.url)?;
+            require(
+                target.token.is_some() != target.token_env.is_some(),
+                "工作区必须配置 token 或 tokenEnv 中的一项",
+                "INVALID_CONFIG",
+            )?;
+            if let Some(token) = &target.token {
+                require(
+                    token.len() >= 24,
+                    "工作区令牌至少需要 24 个字符",
+                    "INVALID_CONFIG",
+                )?;
+            }
         }
         if let Some(name) = &self.default_workspace {
             require(
@@ -493,8 +513,17 @@ impl Target {
         content_type: &str,
         encoding: PublicationEncoding,
     ) -> Result<Value> {
-        let token = env::var(&self.token_env)
-            .map_err(|_| Error::new("WORKSPACE_UNAVAILABLE", "工作区凭据未配置"))?;
+        let token = match self.token.as_deref() {
+            Some(token) => std::borrow::Cow::Borrowed(token),
+            None => std::borrow::Cow::Owned(
+                env::var(
+                    self.token_env
+                        .as_deref()
+                        .expect("validated target credentials"),
+                )
+                .map_err(|_| Error::new("WORKSPACE_UNAVAILABLE", "工作区凭据未配置"))?,
+            ),
+        };
         let client = Client::builder()
             .timeout(Duration::from_secs(300))
             .redirect(reqwest::redirect::Policy::none());
@@ -801,17 +830,27 @@ fn batch(service: &Service, name: &str, args: &Value, selection: &[Value]) -> Re
         })
         .collect::<Result<Vec<_>>>()?;
     batch_keys(&bundles)?;
+    publish_pages(service, name, args, &bundles, "boards")
+}
+
+fn publish_pages(
+    service: &Service,
+    name: &str,
+    args: &Value,
+    bundles: &[Bundle],
+    endpoint: &str,
+) -> Result<Value> {
     let body = serde_json::to_vec(&bundles)?;
     let encoding = PublicationEncoding::from_args(args);
     let mut digest = Sha256::new();
     digest.update(b"workspace-batch-v1");
     digest.update(Sha256::digest(&body));
-    digest.update(serde_json::to_vec(selection)?);
+    digest.update(endpoint.as_bytes());
     let token = format!("{:x}", digest.finalize());
     if name == "workspace_preview" {
         drop(body);
         let mut dashboards = Vec::with_capacity(bundles.len());
-        for bundle in &bundles {
+        for bundle in bundles {
             let mut item =
                 json!({"dashboardId":bundle.document["id"],"summary":bundle.checklist()?});
             if args["summaryOnly"] != true {
@@ -831,7 +870,7 @@ fn batch(service: &Service, name: &str, args: &Value, selection: &[Value]) -> Re
     )?;
     let settings = Targets::load(service)?;
     let (target_name, target) = settings.select(args["targetWorkspace"].as_str())?;
-    let mut result = target.publish(service, "boards", &bundles, encoding)?;
+    let mut result = target.publish(service, endpoint, bundles, encoding)?;
     result["targetWorkspace"] = json!(target_name);
     Ok(result)
 }
@@ -843,6 +882,20 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
             return batch(service, name, args, selection);
         }
         let bundle = prepare(service, args)?;
+        if args["wholeDashboard"] == true && bundle.navigation_group.is_some() {
+            let members = group_members(service, &bundle)?;
+            let mut bundles = vec![bundle];
+            for member in members {
+                bundles.push(prepare(service, &member)?);
+            }
+            bundles.sort_by(|left, right| {
+                left.document["id"]
+                    .as_str()
+                    .cmp(&right.document["id"].as_str())
+            });
+            group_keys(&bundles)?;
+            return publish_pages(service, name, args, &bundles, "dashboard");
+        }
         let token = bundle.token()?;
         if name == "workspace_preview" {
             if args["summaryOnly"] == true {
@@ -896,7 +949,13 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
             let workspaces: Vec<_> = settings
                 .workspaces
                 .iter()
-                .map(|(name, target)| json!({"name":name,"url":target.url}))
+                .map(|(name, target)| {
+                    let mut workspace = json!({"name":name,"url":target.url});
+                    if target.whole_dashboard {
+                        workspace["wholeDashboard"] = json!(true);
+                    }
+                    workspace
+                })
                 .collect();
             Ok(json!({"workspaces":workspaces,"defaultWorkspace":settings.default_workspace}))
         }

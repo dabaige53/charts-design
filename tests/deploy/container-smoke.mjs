@@ -6,7 +6,7 @@ import { setTimeout as wait } from "node:timers/promises";
 
 const docker = (...args) => execFileSync("docker", args, { encoding: "utf8" }).trim();
 
-// @wu-test type=integration | scope=工作区发布镜像 | protects=交付作者服务、匿名读取目录、缺少预览资源或依赖外部存储
+// @wu-test type=integration | scope=工作区发布镜像 | protects=交付作者服务、匿名读取目录、缺少整张看板的接收入口或预览资源
 async function check(base, token, commit) {
   let health;
   for (let attempt = 0; attempt < 60; attempt++) {
@@ -23,6 +23,15 @@ async function check(base, token, commit) {
   assert.equal(result.status, 200);
   assert(Array.isArray((await result.json()).dashboards));
   assert.equal((await fetch(base + "/edit/test")).status, 404);
+  assert.equal((await fetch(base + "/mcp")).status, 404);
+  const endpoint = base + "/api/dashboard";
+  assert.equal((await fetch(endpoint, { method: "PUT" })).status, 401);
+  const rejected = await fetch(endpoint, {
+    method: "PUT",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(rejected.status, 415);
 }
 
 const { values } = parseArgs({ options: Object.fromEntries(["image","commit","url","token"].map(k => [k, { type:"string" }])) });

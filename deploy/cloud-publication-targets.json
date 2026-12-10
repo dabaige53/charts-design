@@ -1,0 +1,10 @@
+{
+  "defaultWorkspace": "cloud",
+  "workspaces": {
+    "cloud": {
+      "url": "https://charts.example.com",
+      "tokenEnv": "CHARTS_PUBLISH_TOKEN",
+      "wholeDashboard": true
+    }
+  }
+}

@@ -603,6 +603,43 @@ describe("工作区发布和查看", () => {
     ]);
   });
 
+  // @wu-test type=integration | scope=WorkspacePublish 云端整组发布 | protects=云端发布漏掉同组页面或向作者显示逐页链接
+  it("publishes the entire dashboard to one link for a cloud target", async () => {
+    const viewUrl = "https://charts.example.com/dashboard/group/key/";
+    const call = mock(async (name: string, args?: Config) => {
+      if (name === "workspace_targets") return {
+        defaultWorkspace: "cloud",
+        workspaces: [{ name: "cloud", url: "https://charts.example.com", wholeDashboard: true }],
+      };
+      if (name === "workspace_catalog") return catalog;
+      if (name === "workspace_preview") return args?.wholeDashboard ? {
+        previewToken: "whole-dashboard-token",
+        dashboards: [
+          { dashboardId: "board", summary: checklist.summary },
+          { dashboardId: "sales", summary: { ...checklist.summary, title: "销售" } },
+        ],
+      } : checklist;
+      if (name === "workspace_publish") return { viewUrl, dashboards: [{ viewUrl: "https://charts.example.com/view/sales/key/" }] };
+      throw Error(`Unexpected tool ${name}`);
+    });
+    render(<WorkspacePublish document={doc} call={call} />);
+    await screen.findByText("销售");
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    const confirm = screen.getByRole("button", { name: "确认发布" }) as HTMLButtonElement;
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    fireEvent.click(confirm);
+    const dialog = within(await screen.findByRole("dialog", { name: "确认发布" }));
+    expect(dialog.getByText("当前草稿、销售")).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "确认发布" }));
+    const receipt = within(await screen.findByRole("dialog", { name: "发布成功" }));
+    expect(receipt.getAllByRole("link").map(link => link.getAttribute("href"))).toEqual([viewUrl]);
+    expect(receipt.getByRole("button", { name: "复制链接" })).toBeTruthy();
+    expect(call).toHaveBeenCalledWith("workspace_publish", {
+      dashboardId: "board", expectedRevision: 3, targetWorkspace: "cloud",
+      wholeDashboard: true, previewToken: "whole-dashboard-token",
+    });
+  });
+
   // @wu-test type=integration | scope=WorkspacePublish 发布回执 | protects=发布成功但链接缺失时显示无效链接或允许重复确认
   it("reports a missing link after a completed publication", async () => {
     const call = mock(async (name: string) => {

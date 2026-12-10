@@ -16,7 +16,7 @@ function webUrl(value: unknown): string | null {
   }
 }
 
-type WorkspaceTarget = { name: string; url: string };
+type WorkspaceTarget = { name: string; url: string; wholeDashboard?: boolean };
 type PublicationSummary = {
   title: string;
   componentCount: number;
@@ -29,7 +29,12 @@ type PublicationSummary = {
 };
 type DraftSelection = { dashboardId: string; expectedRevision: number };
 type GroupMember = DraftSelection & { title: string };
-type PublicationCheck = { previewToken: string; summary: PublicationSummary; groupMembers?: GroupMember[] };
+type PublicationCheck = {
+  previewToken: string;
+  summary?: PublicationSummary;
+  dashboards?: { dashboardId: string; summary: PublicationSummary }[];
+  groupMembers?: GroupMember[];
+};
 type BatchCheck = {
   previewToken: string;
   dashboards: { dashboardId: string; summary: PublicationSummary }[];
@@ -53,7 +58,7 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
   const targetId = useId();
   const [targets, setTargets] = useState<WorkspaceTarget[]>([]);
   const [target, setTarget] = useState("");
-  const [check, setCheck] = useState<PublicationCheck | null>(null);
+  const [preview, setPreview] = useState<{ wholeDashboard: boolean; check: PublicationCheck } | null>(null);
   const [selectedPeers, setSelectedPeers] = useState<string[]>([]);
   const [batchCheck, setBatchCheck] = useState<BatchCheck | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -66,6 +71,9 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
   const [error, setError] = useState("");
   const [checkError, setCheckError] = useState("");
   const [batchError, setBatchError] = useState("");
+  const [copied, setCopied] = useState(false);
+  const wholeDashboard = targets.find(item => item.name === target)?.wholeDashboard === true;
+  const check = preview?.wholeDashboard === wholeDashboard ? preview.check : null;
 
   useEffect(() => {
     let active = true;
@@ -80,11 +88,11 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
   useEffect(() => {
     let active = true;
     setCheckError("");
-    call("workspace_preview", { dashboardId, expectedRevision, summaryOnly: true }).then(result => {
-      if (active) setCheck(result as PublicationCheck);
+    call("workspace_preview", { dashboardId, expectedRevision, summaryOnly: true, ...(wholeDashboard ? { wholeDashboard } : {}) }).then(result => {
+      if (active) setPreview({ wholeDashboard, check: result as PublicationCheck });
     }).catch(failure => { if (active) setCheckError(String(failure.message || failure)); });
     return () => { active = false; };
-  }, [call, dashboardId, expectedRevision, checkAttempt]);
+  }, [call, dashboardId, expectedRevision, checkAttempt, wholeDashboard]);
 
   useEffect(() => {
     if (!target) return;
@@ -98,13 +106,15 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
   const current = catalog?.target === target ? catalog.value : undefined;
   const unavailable = current?.unavailable.includes(target);
   const canManage = current?.workspace?.canManage !== false;
-  const peers = check?.groupMembers ?? [];
+  const peers = wholeDashboard ? [] : check?.groupMembers ?? [];
   const selected = peers.filter(peer => selectedPeers.includes(peer.dashboardId));
-  const singleSummary = check?.summary;
-  const summaries = batchCheck?.dashboards ?? (singleSummary && !selected.length ? [{ dashboardId, summary: singleSummary }] : []);
-  const confirmed = selected.length ? batchCheck : singleSummary ? check : null;
+  const activeBatch = selected.length ? batchCheck : null;
+  const summaries = activeBatch?.dashboards ?? check?.dashboards ??
+    (check?.summary && !selected.length ? [{ dashboardId, summary: check.summary }] : []);
+  const confirmed = selected.length ? activeBatch : check;
   const canPublish = !!(target && current && !unavailable && canManage && confirmed && !receipt && !busy && !previewing);
   const folder = current?.workspace?.directory;
+  const copyUrl = wholeDashboard ? receipt?.links[0]?.url : null;
   const previewBatch = async () => {
     const selection = [{ dashboardId, expectedRevision }, ...selected.map(({ dashboardId, expectedRevision }) =>
       ({ dashboardId, expectedRevision }))];
@@ -116,7 +126,7 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
       setBatchCheck({ ...(result as Omit<BatchCheck, "selection">), selection });
     } catch (failure) {
       setBatchError(failure instanceof Error ? failure.message : String(failure));
-      setCheck(null);
+      setPreview(null);
       setCheckAttempt(attempt => attempt + 1);
     } finally {
       setPreviewing(false);
@@ -129,10 +139,11 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
     setError("");
     try {
       const result = await call("workspace_publish", {
-        ...(batchCheck ? { dashboards: batchCheck.selection } : { dashboardId, expectedRevision }),
+        ...(activeBatch ? { dashboards: activeBatch.selection } : { dashboardId, expectedRevision }),
+        ...(wholeDashboard ? { wholeDashboard } : {}),
         previewToken: confirmed.previewToken, targetWorkspace: target,
       });
-      const links = batchCheck ? batchCheck.dashboards.map(({ dashboardId, summary }) => ({
+      const links = activeBatch ? activeBatch.dashboards.map(({ dashboardId, summary }) => ({
         title: summary.title,
         url: webUrl(result.dashboards?.find((board: Config) => board.sourceDashboardId === dashboardId)?.viewUrl),
       })) : [{ url: webUrl(result.viewUrl) }];
@@ -142,7 +153,7 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
     } catch (failure) {
       setConfirmationOpen(false);
       setError(failure instanceof Error ? failure.message : String(failure));
-      setCheck(null);
+      setPreview(null);
       setBatchCheck(null);
       setCheckAttempt(attempt => attempt + 1);
     } finally {
@@ -160,6 +171,7 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
             setTarget(value);
             setCatalog(null);
             setReceipt(null);
+            setCopied(false);
             setError("");
           }}>
           <SelectTrigger id={targetId} className="w-full min-w-0 [&>[data-slot=select-value]]:min-w-0">
@@ -172,7 +184,7 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
           </SelectContent>
         </Select>
       </div>
-      {current && !unavailable && canManage && <dl className="space-y-3">
+      {!wholeDashboard && current && !unavailable && canManage && <dl className="space-y-3">
         <div className="grid gap-1 sm:grid-cols-[6rem_minmax(0,1fr)] sm:gap-3">
           <dt className="text-xs text-muted-foreground">目标文件夹</dt>
           <dd className="wrap-anywhere font-mono text-xs">{current.workspace?.directory ?? "未提供"}</dd>
@@ -231,7 +243,7 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
           </dd>
         </div>}
       </dl>)}
-      {!singleSummary && !checkError && <p role="status" className="text-muted-foreground">正在读取同步清单…</p>}
+      {!check && !checkError && <p role="status" className="text-muted-foreground">正在读取同步清单…</p>}
     </section>
     <section className="space-y-3 border-t pt-4">
       <h3 className="text-base font-medium">工作区目录</h3>
@@ -279,16 +291,25 @@ export function WorkspacePublish({ document, call, onOpenBrowser, onPublishing }
             <dt className="text-xs text-muted-foreground">目标工作区</dt>
             <dd>{target}</dd>
           </div>}
-          {!receipt && batchCheck && <div className="grid gap-1">
-            <dt className="text-xs text-muted-foreground">发布看板</dt>
-            <dd>{batchCheck.dashboards.map(({ summary }) => summary.title).join("、")}</dd>
+          {!receipt && (activeBatch || check?.dashboards) && <div className="grid gap-1">
+            <dt className="text-xs text-muted-foreground">{wholeDashboard ? "发布页面" : "发布看板"}</dt>
+            <dd>{summaries.map(({ summary }) => summary.title).join("、")}</dd>
           </div>}
-          <div className="grid gap-1">
+          {!wholeDashboard && <div className="grid gap-1">
             <dt className="text-xs text-muted-foreground">目标文件夹</dt>
             <dd className="wrap-anywhere font-mono text-xs">{(receipt ? receipt.directory : folder) ?? "未提供"}</dd>
-          </div>
+          </div>}
         </dl>
         <DialogFooter>
+          {copyUrl && <Button variant="outline" onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(copyUrl);
+              setCopied(true);
+              setError("");
+            } catch {
+              setError("无法复制，请选中发布链接并手动复制。");
+            }
+          }}>{copied ? "已复制" : "复制链接"}</Button>}
           <DialogClose asChild>
             <Button variant={receipt ? "default" : "outline"} disabled={busy}>{receipt ? "完成" : "取消"}</Button>
           </DialogClose>

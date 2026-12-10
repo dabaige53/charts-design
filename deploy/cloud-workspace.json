@@ -1,0 +1,8 @@
+{
+  "serviceUid": 10001,
+  "listen": "0.0.0.0:8000",
+  "publicUrl": "https://charts.example.com",
+  "root": "/data/current",
+  "runRoot": "/data/run",
+  "managerTokenEnv": "CHARTS_PUBLISH_TOKEN"
+}
