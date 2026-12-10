@@ -39,7 +39,7 @@ pub fn unsigned(args: &Value, key: &str, default: u64) -> Result<u64> {
         })
     })
 }
-fn array<'a>(args: &'a Value, key: &str) -> Result<&'a [Value]> {
+pub(super) fn array<'a>(args: &'a Value, key: &str) -> Result<&'a [Value]> {
     args.get(key).map_or(Ok(&[][..]), |v| {
         v.as_array()
             .map(Vec::as_slice)
@@ -226,6 +226,7 @@ impl Service {
                 filter["field"],
                 filter["hiddenOptions"],
                 filter["optionOrder"],
+                doc["manifest"]["filters"],
                 versions
             ]))?)
         );
@@ -959,15 +960,47 @@ impl Service {
                 }
             }
             "dashboard_filter_options" => {
-                let doc = self
+                let mut doc = self
                     .store
                     .compact(&self.reading_document(board, args, pinned)?)?;
-                let mut result = self.views.filter_options(
+                if let Some(filters) = args.get("filters") {
+                    super::validation::validate_filters(&doc["manifest"], filters)?;
+                    let requested = filters.as_array().unwrap();
+                    let declared = doc["manifest"]["filters"].as_array_mut().unwrap();
+                    for filter in declared.iter_mut() {
+                        if let Some(current) = requested
+                            .iter()
+                            .find(|current| current["id"] == filter["id"])
+                        {
+                            filter["values"] = current["values"].clone();
+                        } else {
+                            filter["values"] = json!([]);
+                        }
+                    }
+                    if let Some(linkage) = requested.iter().find(|filter| {
+                        filter["id"] == "runtime-linkage"
+                            && !declared
+                                .iter()
+                                .any(|saved| saved["id"] == "runtime-linkage")
+                    }) {
+                        declared.push(linkage.clone());
+                    }
+                    super::validation::validate_filters(
+                        &doc["manifest"],
+                        &doc["manifest"]["filters"],
+                    )?;
+                }
+                let allowed = args
+                    .get("allowedValues")
+                    .map(|_| array(args, "allowedValues"))
+                    .transpose()?;
+                let mut result = self.views.filter_options_with_values(
                     &doc,
                     string(args, "filterId")?,
                     args["search"].as_str().unwrap_or(""),
                     unsigned(args, "offset", 0)?,
                     unsigned(args, "limit", 100)? as usize,
+                    allowed,
                 )?;
                 if has_live(&doc) {
                     result["transient"] = json!(true);

@@ -1,5 +1,6 @@
 //! SQL planning for DuckDB-backed dashboard datasets.
 use super::{
+    data::{semantic_filters, OptionSource},
     duck_data::{table_name, DuckData},
     error::{require, Error, Result},
 };
@@ -301,7 +302,7 @@ fn selected_row(row: &Row<'_>, columns: &[SelectedField<'_>]) -> Result<Value> {
 impl DuckData {
     pub(super) fn option_page(
         &self,
-        references: &[Value],
+        sources: &[OptionSource],
         field: &str,
         search: &str,
         offset: u64,
@@ -311,9 +312,10 @@ impl DuckData {
         let mut selects = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut kind = "";
-        for reference in references {
+        let mut params = Vec::new();
+        for (reference, filters) in sources {
             let dataset = Dataset::new(reference)?;
-            if !seen.insert(dataset.table.clone()) {
+            if !seen.insert((dataset.table.clone(), semantic_filters(filters)?)) {
                 continue;
             }
             let (index, _, definition) = dataset.field(field)?;
@@ -323,8 +325,10 @@ impl DuckData {
             } else {
                 "NULL::BIGINT".into()
             };
+            let (scope, bound) = dataset.filters(filters, "")?;
+            params.extend(bound);
             selects.push(format!(
-                "SELECT c{index} AS value, {integer} AS exact FROM {}",
+                "SELECT c{index} AS value, {integer} AS exact FROM {}{scope}",
                 dataset.table
             ));
         }
@@ -332,7 +336,6 @@ impl DuckData {
             return Ok(json!({"values":[],"totalValues":0,"offset":offset,"hasMore":false}));
         }
         let mut conditions = Vec::new();
-        let mut params = Vec::new();
         if !search.is_empty() {
             conditions.push("contains(lower(coalesce(CAST(exact AS VARCHAR), CAST(value AS VARCHAR), 'null')), lower(?))".into());
             params.push(SqlValue::Text(search.to_owned()));

@@ -373,16 +373,40 @@ KPI 常用 4 行，大字或清单卡 5 行，图表 8 行，主图 10 行。保
 
 - `hiddenOptions` 从候选项、搜索结果和全选中排除指定值。数据及已有筛选条件保持原样。
 - `optionOrder` 把已存在且可见的指定值按配置顺序排在前面，其余值按原顺序显示。两个字段均适用于 `op: "in"`，值类型须与数据字段一致。
+- 选择筛选器默认只列出符合其他生效条件且仍有数据的值。共用组件的筛选条件参与计算。通过 `optionScope: "all"` 可让某个筛选器列出完整候选项。
 - `defaultExpression` 用于日期字段。读者打开看板时，按 `manifest.meta.timeZone` 求值。通过 `set_meta` 设置 IANA 时区，例如 `Asia/Shanghai`。默认使用 UTC。
 - `today()` 返回当天。`startOf(date, "week")` 和 `endOf(date, "week")` 返回所在周期的首末日。周期可以是 `"week"`、`"month"`、`"quarter"` 或 `"year"`。周从周一开始。
 - `add(date, -1, "month")` 按周期偏移日期。单位也可以是 `"day"`、`"week"`、`"quarter"` 或 `"year"`。目标月没有对应日期时取月末。已有的 `addDays(date, n)` 和 `startOfMonth(date)` 可继续使用。
 - 表达式在打开时取代固定的 `values`。求值失败、日期范围颠倒，或选择结果不在可见候选项中时，此筛选器保持未选中。读者可以手动更改或清空默认值。
+- 「恢复默认筛选」使用保存的 `values`，或在点击时重新求值 `defaultExpression`。选择筛选器没有可用默认值时，按候选顺序选第一个匹配值。范围和文本筛选需要明确配置默认内容。整组没有可用默认值时，保留当前筛选并提示检查配置或数据。
 
 | 默认范围 | 表达式 |
 | --- | --- |
 | 过去 7 天（含今天） | `dateRange(add(today(), -6, "day"), today())` |
 | 上个自然月 | `dateRange(startOf(add(today(), -1, "month"), "month"), endOf(add(today(), -1, "month"), "month"))` |
 | 本季度至今 | `dateRange(startOf(today(), "quarter"), today())` |
+
+### 快速排查筛选与联动
+
+用 `inspect-filters` 查看筛选字段、已保存默认值、关联组件、图表维度和同时作用于该组件的其他筛选器。原生安装可把命令名换成 `charts-design-core`。
+
+```sh
+charts-design-runtime --project-root "/absolute/project" inspect-filters sales
+charts-design-runtime --project-root "/absolute/project" inspect-filters sales --filter region
+charts-design-runtime --project-root "/absolute/project" inspect-filters sales --component detail
+charts-design-runtime --project-root "/absolute/project" inspect-filters sales --filter region --check --values '["华东"]'
+```
+
+加 `--check` 后，用同一数据版本计算两次，只改变目标筛选器。查看每个组件的前后行数、图表数据点数或指标值，以及变化、无匹配数据、被其他必选筛选阻止等结果。`--values` 是类型匹配的 JSON 数组，省略时用已保存值，选择筛选器没有保存值时取首个候选项。`--component` 可只检查一个组件。
+
+本机进程正在使用 DuckDB 时，可在已连接的 MCP 会话做同样的对照。用 `dashboard_get` 确定绑定，向 `dashboard_view` 传同一 `expectedRevision`、`dataVersion` 和目标 `componentIds`。保留其他筛选条件，第一次将目标筛选器的 `values` 设为 `[]` 并临时设 `required: false`，第二次传实际测试值。用 `computed.filterUnavailable` 和计算结果确认生效情况。
+
+| 现象 | 快速检查 |
+| --- | --- |
+| 改筛选后某张图不动 | 用 `inspect-filters --filter … --component … --check` 查该图的声明和实际变化。结果相同可换一个能区分数据范围的测试值。 |
+| 搜不到一个筛选值 | 用 `dashboard_filter_options` 传相同的 `filters` 和搜索词。再用 `filters: []` 查看没有其他条件时是否存在；同时检查 `hiddenOptions` 和用户可选值清单。 |
+| 点图后联动范围不对 | 查源图的 `binding.categoryField`，再查目标图的数据集、字段类型和 `linkGroup`。页面筛选的 `componentIds` 只描述该筛选器的作用范围。 |
+| 筛选选项正常，结果为空 | 用 `dashboard_view` 带当前条件，只查受影响的 `componentIds`，查看 `computed.filterUnavailable`。有数据和布局问题时，再用 `dashboard_doctor` 查诊断。 |
 
 ## 性能排查
 

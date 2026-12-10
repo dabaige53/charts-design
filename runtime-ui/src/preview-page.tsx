@@ -71,9 +71,8 @@ function PreviewContent({
   const showHeading = !report || !/^\s*#\s+/m.test(doc.manifest.report?.markdown ?? "");
   const filters = runtime.view.filters;
   const renderFilters = (items: Filter[], tableId?: string) => <FilterBar document={doc} filters={items}
-    call={read} readOnly queryCall={queryCall} tableId={tableId} primaryFilterIds={tableId ? undefined : primaryFilterIds}
-    onChange={runtime.setFilter} onApply={runtime.setFilters}
-    onClear={() => runtime.setFilters(new Map(items.map(filter => [filter.id, []])))} />;
+    activeFilters={filters} call={read} readOnly queryCall={queryCall} tableId={tableId} primaryFilterIds={tableId ? undefined : primaryFilterIds}
+    onChange={runtime.setFilter} onApply={runtime.setFilters} onReset={runtime.resetFilters} />;
   const exportTable = async (id: string, state: TableState | undefined) => {
     const component = doc.manifest.components[id];
     const config = doc.computed?.components[id] ?? component.config ?? component.presentation ?? {};

@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { cn } from "cn";
 import { RotateCcw, Search, SlidersHorizontal } from "lucide-react";
 import { Badge } from "./components/ui/badge";
 import { Field, FieldLabel } from "./components/ui/field";
@@ -23,6 +24,7 @@ function SelectionFilter({
   dashboardId,
   revision,
   dataVersion,
+  activeFilters,
 }: {
   filter: Filter;
   options: any[];
@@ -31,8 +33,13 @@ function SelectionFilter({
   dashboardId: string;
   revision: number;
   dataVersion?: string;
+  activeFilters: Filter[];
 }) {
   const allowedOptions = filterAccessOptions(dashboardId, filter);
+  const scope = JSON.stringify(filter.optionScope === "all" ? [] : activeFilters.filter(other =>
+    other.id !== filter.id && other.values.length && other.componentIds.some(id => filter.componentIds.includes(id)),
+  ));
+  const scopedAllowed = allowedOptions && scope !== "[]" ? JSON.stringify(allowedOptions) : undefined;
   const load: ChoiceLoader = React.useCallback(
     async (search, offset) => {
       const result = await call("dashboard_filter_options", {
@@ -40,6 +47,8 @@ function SelectionFilter({
         expectedRevision: revision,
         ...(dataVersion ? { dataVersion } : {}),
         filterId: filter.id,
+        filters: JSON.parse(scope),
+        ...(scopedAllowed ? { allowedValues: JSON.parse(scopedAllowed) } : {}),
         search,
         offset,
         limit: 100,
@@ -50,19 +59,20 @@ function SelectionFilter({
         total: result.totalValues,
       };
     },
-    [call, dashboardId, revision, dataVersion, filter.id],
+    [call, dashboardId, revision, dataVersion, filter.id, scope, scopedAllowed],
   );
   return (
     <MultiSelect
+      key={scope}
       label={filter.label}
       labelHidden
       single={filter.selectionMode === "single"}
-      emptyLabel={allowedOptions?.length === 0 ? "无可用选项" : filter.required ? "请选择" : undefined}
+      emptyLabel={allowedOptions?.length === 0 ? "无可用选项" : filter.required ? "请选择" : "未筛选"}
       disabled={allowedOptions?.length === 0}
       options={(allowedOptions ?? [...options, ...filter.values]).map(choiceFromValue)}
       value={filter.values.map((v) => JSON.stringify(v))}
       onChange={(values) => onChange(values.map((v) => JSON.parse(v)))}
-      loadOptions={allowedOptions === undefined ? load : undefined}
+      loadOptions={allowedOptions === undefined || scopedAllowed !== undefined ? load : undefined}
     />
   );
 }
@@ -71,11 +81,13 @@ function FilterControl({
   document: doc,
   call,
   onChange,
+  activeFilters,
 }: {
   filter: Filter;
   document: Document;
   call: ToolCall;
   onChange: (id: string, values: any[]) => void;
+  activeFilters: Filter[];
 }) {
   const [open, setOpen] = useState(false);
   const field = Object.values(doc.manifest.datasets)
@@ -90,6 +102,7 @@ function FilterControl({
         dashboardId={doc.id}
         revision={doc.revision}
         dataVersion={doc.dataVersion}
+        activeFilters={activeFilters}
         onChange={(values) => onChange(f.id, values)}
       />
     );
@@ -148,24 +161,28 @@ export function FilterBar({
   call,
   onChange,
   onApply,
-  onClear,
+  onReset,
   primaryFilterIds,
   tableId,
   readOnly = false,
   queryCall,
+  activeFilters = filters,
 }: {
   tableId?: string;
   readOnly?: boolean;
   document: Document;
   filters: Filter[];
+  activeFilters?: Filter[];
   call: ToolCall;
   queryCall?: ToolCall;
   onChange: (id: string, values: any[]) => void;
   onApply: (updates: ReadonlyMap<string, any[]>) => void;
-  onClear: () => void;
+  onReset: (ids: string[]) => Promise<void>;
   primaryFilterIds?: string[];
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState("");
   const advancedId = React.useId();
   if (!filters.length) return null;
   const declared = filters.filter((f) => f.id !== "runtime-linkage");
@@ -187,15 +204,27 @@ export function FilterBar({
         : [],
   );
   const renderFilter = (filter: Filter) => (
-    <FilterControl key={filter.id} filter={filter} document={doc} call={call} onChange={onChange} />
+    <FilterControl key={filter.id} filter={filter} document={doc} call={call} onChange={onChange} activeFilters={activeFilters} />
   );
+  const reset = async () => {
+    setResetting(true);
+    setResetError("");
+    try {
+      await onReset(filters.map(filter => filter.id));
+    } catch (error) {
+      setResetError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setResetting(false);
+    }
+  };
   return (
     <section
       aria-label="看板筛选"
-      className="screen-only mb-3 flex flex-col gap-2 border border-border bg-card p-3"
+      className={cn("screen-only mb-3 flex flex-col gap-2 border border-border bg-card p-3",
+        !tableId && "sticky top-0 z-20")}
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-1">
+      <div className="grid items-start gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 empty:hidden">
           {primary.map(renderFilter)}
           {!!advanced.length && (
             <Button
@@ -209,14 +238,17 @@ export function FilterBar({
               {activeAdvanced > 0 && <Badge variant="secondary">{activeAdvanced}</Badge>}
             </Button>
           )}
-          {!!active.length && (
-            <IconAction label="重置全部筛选" onClick={onClear} size="icon-sm">
+        </div>
+        {!!declared.length && (
+          <div role="group" aria-label="筛选操作" className="row-start-1 flex flex-nowrap items-center gap-2 justify-self-end sm:col-start-2">
+            <IconAction label="恢复默认筛选" onClick={reset} disabled={resetting} unavailable="正在恢复默认筛选" size="icon-sm">
               <RotateCcw />
             </IconAction>
-          )}
-        </div>
-        {!!declared.length && <FilterParameters call={readOnly ? queryCall : call} tableId={tableId} document={doc} filters={declared} onApply={onApply} />}
+            <FilterParameters call={readOnly ? queryCall : call} tableId={tableId} document={doc} filters={declared} onApply={onApply} />
+          </div>
+        )}
       </div>
+      {resetError && <p role="alert" className="text-xs text-destructive">{resetError}</p>}
       {!!advanced.length && (
         <div className="filter-advanced-row" data-expanded={expanded} inert={!expanded}>
           <div className="min-h-0 overflow-hidden">
@@ -239,7 +271,7 @@ export function FilterBar({
             index < 0 ? [] : filter.values.filter((_, i) => i !== index),
           );
         }}
-        onClear={onClear}
+        onClear={reset}
       />
       </div>
       </div>

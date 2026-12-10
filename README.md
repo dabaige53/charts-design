@@ -2,21 +2,76 @@
 
 通过 MCP 创建、维护和交付经营看板与分析报告。Rust 运行时统一负责数据、计算、版本、导出和服务；共享 React 界面用于 MCP App、本机编辑器、在线预览与独立网页。
 
-## 开始使用
+## CLI 安装手册
 
-本地 MCP 客户端通过 stdio 启动一个入口，在每次调用中传入原项目的资产目录 `projectRoot`。
+### 安装到 Apple Silicon Mac
+
+从 [GitHub Releases](https://github.com/dabaige53/charts-design/releases/latest) 下载 `macos-arm64.zip` 安装包和同一版本的 `SHA256SUMS`，放在「下载」目录。安装包已包含 `charts-design-core`、预览页面和 Skills。
+
+下面以 `v1.2.66` 为例。安装其他版本时，替换第一行的版本号。
 
 ```sh
-npx --package charts-design charts-design-runtime mcp --runtime-root /absolute/path/runtime-cache
+charts_release="charts-design-v1.2.66-macos-arm64"
+charts_install="$HOME/.local/opt/charts-design"
+(
+  set -e
+  cd "$HOME/Downloads"
+  awk -v file="$charts_release.zip" '$2 == file' SHA256SUMS | shasum -a 256 -c -
+  mkdir -p "$charts_install"
+  ditto -x -k "$charts_release.zip" "$charts_install"
+  "$charts_install/$charts_release/charts-design-core" --version
+  ln -sfn "$charts_install/$charts_release" "$charts_install/current"
+)
 ```
 
-单一连接可处理多个项目。`projectRoot` 使用绝对目录，每次调用独立选择项目。
+要在任意目录使用 `charts-design-core`，把这一行加入 `~/.zshrc`，再新开终端运行 `charts-design-core --version`。
 
-npm 首次安装会下载并校验对应平台的 Rust 程序；已有同版本程序直接复用。npm 启动器使用 Node.js，运行 MCP 不需要 Python、Bun 或本地 Rust 工具链。直接使用已下载的二进制时，将命令名换为 `charts-design-core`。
+```sh
+export PATH="$HOME/.local/opt/charts-design/current:$PATH"
+```
 
-在原项目编辑看板或报告，通过同一流程发布到配置好的本机或云端工作区。每个工作区为每张看板保留一份当前发布包。产品使用固定链接预览，读者可筛选、查看图表和明细并添加位置批注。工作区可选配置数据采集。查地址、已发布项目或看板链接时，可用[工作区运维 Skill](skills/workspace-operations/SKILL.md)。
+也可以直接用 `"$HOME/.local/opt/charts-design/current/charts-design-core"`。升级 CLI 时，校验并解压新版，再将 `current` 指向新版。原项目路径、发布工作区路径和 MCP 启动命令继续沿用。
+
+### 从源码构建
+
+需要使用工作区中的新功能时，在仓库根目录运行下列命令。依赖版本以 [Bun 版本](.bun-version) 和 [Rust 工具链](runtime-core/rust-toolchain.toml) 为准。`build:quick` 会打印原生程序路径，用该路径运行 `--version` 和 `--help` 检查所需命令。筛选联动检查的用法见[排查指南](skills/executive-charts/SKILL.md#快速排查筛选与联动)。
+
+```sh
+bun run setup
+bun run build:quick
+```
+
+### 连接 Codex 或其他 Agent
+
+已有 `charts-design` MCP 配置时，沿用原配置中的 `--runtime-root`。首次配置可用下列命令。其他支持 stdio 的客户端使用同一可执行文件及启动参数。
+
+```sh
+codex mcp add charts-design -- \
+  "$HOME/.local/opt/charts-design/current/charts-design-core" \
+  --runtime-root "$HOME/.local/state/charts-design/runtime" mcp
+codex mcp list
+```
+
+从源码构建时，将命令中的可执行文件换成构建输出的绝对路径。新开 Codex 会话后，在已确认的原项目上调用 `dashboard_list`，用 `projectRoot` 传原项目资产目录的绝对路径。一个本地 MCP 连接可以按请求读取多个原项目。[Codex MCP 配置说明](https://learn.chatgpt.com/docs/extend/mcp?surface=cli#configure-with-the-cli)
+
+## 可复制的 Agent 配置提示词
+
+将下面整段复制到需要使用 Charts Design 的 Agent 会话中。
+
+```text
+请为当前任务配置并验证 Charts Design。
+
+1. 先检查是否已有可用的 Charts Design MCP 连接或 CLI。有 CLI 时，用 charts-design-core --version 和 --help 核对版本及所需命令。任务需要安装 CLI 时，按项目 README 的「CLI 安装手册」使用官方安装包。需要未发布功能且已有源码时，在该仓库构建。
+2. 已有 MCP 连接时沿用。需要新增连接时，使用原生程序的绝对路径，通过 stdio 启动，参数为 --runtime-root、运行缓存的绝对路径、mcp。保留已有的原项目目录、运行缓存路径和发布工作区路径。
+3. 确认原项目资产目录。对本地 MCP 调用传 projectRoot 绝对路径，对 CLI 传 --project-root。用 MCP 的 dashboard_list 或 CLI 的 list 确认可读取的项目和看板。路径无法从现有配置或用户消息确认时，先询问原项目路径。
+4. 按任务读取安装包或仓库中的 Skill。经营看板读 skills/executive-charts/SKILL.md，分析报告读 skills/analytical-reports/SKILL.md，发布工作区读 skills/workspace-operations/SKILL.md。
+5. 修改已有看板前先读 dashboard_get。沿用看板和组件 ID，保留指标口径、数据来源与筛选联动。筛选故障先查筛选字段及其 componentIds，再按同一数据版本对照目标筛选应用前后的组件结果。CLI 支持 inspect-filters --check 时可用它做对照，也可使用 dashboard_view。
+6. 本次先完成只读自检。交代实际使用的 CLI 或 MCP 入口、原项目路径、可读取的看板及待解决的配置问题。迁移、写入和发布按后续任务授权执行。
+```
 
 ## 从数据到可交付成果
+
+在原项目编辑看板或报告，通过同一流程发布到配置好的本机或云端工作区。每个工作区为每张看板保留一份当前发布包。产品使用固定链接预览，读者可筛选、查看图表和明细并添加位置批注。工作区可选配置数据采集。查地址、已发布项目或看板链接时，可用[工作区运维 Skill](skills/workspace-operations/SKILL.md)。
 
 1. **找到项目与数据。** 修改已有成果先用 `dashboard_get` 读取草稿。新成果在数据和声明已经明确时，可直接用 `dashboard_submit` 的 `createTitle + operations` 初始化；需要先看数据时，创建空容器后调用 `dataset_import`。
 2. **检查数据。** 导入回执包含字段、来源、实际指标 ID、修订号和 `nextCalls`。直接执行其中的 `dataset_preview`，无需先创建组件。样本保留空值与字段类型，明确标识完整行数、分页和读取范围。
@@ -46,8 +101,8 @@ JSON 对象直接作为 MCP 参数，文件不是创作前提。完整示例和�
 CLI 与 MCP 调用同一 Rust 服务。创建空白成果或打开已有项目：
 
 ```sh
-charts-design-runtime --project-root /absolute/path/project init overview --title "月度经营"
-charts-design-runtime --project-root /absolute/path/project serve --dashboard overview
+charts-design-core --project-root /absolute/path/project init overview --title "月度经营"
+charts-design-core --project-root /absolute/path/project serve --dashboard overview
 ```
 
 启动回执提供本机编辑页与已保存版本预览页。创建合成演示必须显式加 `--demo`；创建报告用 `--mode report`。
@@ -55,10 +110,10 @@ charts-design-runtime --project-root /absolute/path/project serve --dashboard ov
 已有声明文件可以直接审阅、导入、提交和导出：
 
 ```sh
-charts-design-runtime --project-root /absolute/path/project get overview
-charts-design-runtime --project-root /absolute/path/project call dashboard_submit --json-file submit.json
-charts-design-runtime --project-root /absolute/path/project validate overview
-charts-design-runtime --project-root /absolute/path/project export overview --format json --output overview.json
+charts-design-core --project-root /absolute/path/project get overview
+charts-design-core --project-root /absolute/path/project call dashboard_submit --json-file submit.json
+charts-design-core --project-root /absolute/path/project validate overview
+charts-design-core --project-root /absolute/path/project export overview --format json --output overview.json
 ```
 
 `call` 支持 `--json-file -` 从标准输入读取参数；所有原子操作以 `contract` 或连接中的 `charts://contract` 为准。外部工作区导入和文件修改见[声明文件](skills/executive-charts/SKILL.md#声明文件与-cli)。
@@ -152,11 +207,11 @@ python3 bin/measure-repository.py 44df93b HEAD
 
 ### DuckDB 查询数据迁移
 
-在原项目或发布工作区停止写入后，用已安装的 CLI 原地升级。命令只需现有目录路径。直接安装原生程序时，将命令名换成 `charts-design-core`。
+在原项目或发布工作区停止写入后，用已安装的 CLI 原地升级。命令只需现有目录路径。
 
 ```sh
-charts-design-runtime migrate-query-data author "/absolute/project"
-charts-design-runtime migrate-query-data publication "/absolute/workspace"
+charts-design-core migrate-query-data author "/absolute/project"
+charts-design-core migrate-query-data publication "/absolute/workspace"
 ```
 
 作者模式升级当前看板、修订和发布历史中的查询数据。发布模式从 `current.sqlite3` 迁移内嵌数据，保留发布 ID、访问密钥、批注、已保存筛选、列设置和采集计划。

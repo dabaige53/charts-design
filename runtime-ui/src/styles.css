@@ -423,6 +423,14 @@ article.prose-report > h3 {
 }
 /* Shared semantic detail view: one alignment grid for charts, metrics and sources. */
 .semantic-details { color: var(--foreground); font-size: 12px; }
+.data-table-content {
+  display: inline-block;
+  max-inline-size: var(--data-table-column-max, 24rem);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.data-table-content > button { height: auto; white-space: inherit; }
+
 .semantic-nav { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 20px; background: var(--background); border-bottom: 1px solid var(--border); }
 .semantic-nav a { position: relative; padding: 14px 0; color: var(--muted-foreground); text-decoration: none; }
 .semantic-nav a::after { content: ""; position: absolute; inset: auto 0 0; height: 2px; background: currentColor; transform: scaleX(0); transform-origin: left; transition: transform 260ms cubic-bezier(.16,1,.3,1); }

@@ -49,7 +49,7 @@ import type { Config, TableState } from "./types";
 
 function TableValue(info: CellContext<Config, unknown>) {
   const value = info.getValue();
-  return value == null ? "—" : String(value);
+  return <span className="data-table-content">{value == null ? "—" : String(value)}</span>;
 }
 
 // Rows are already searched, sorted and paged by the runtime (or the design adapter).
@@ -197,10 +197,10 @@ export function DataTable({
                         : "none"
                     }
                   >
-                    {flexRender(
+                    <div className="data-table-content">{flexRender(
                       header.column.columnDef.header,
                       header.getContext(),
-                    )}
+                    )}</div>
                   </TableHead>
                 ))}
               </TableRow>

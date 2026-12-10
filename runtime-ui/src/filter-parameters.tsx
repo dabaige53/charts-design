@@ -208,7 +208,7 @@ export function FilterParameters({
     .sort((a, b) => a.name.localeCompare(b.name, "zh"));
   return (
     <>
-      <div role="group" aria-label="查询" className="relative flex items-center gap-2 sm:ml-auto">
+      <div role="group" aria-label="查询" className="relative flex items-center gap-2">
         <Button variant="outline" onClick={event => open("save", event.currentTarget)}>
           <Save data-icon="inline-start" />保存
         </Button>

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, mock, test } from "bun:test";
 import { DashboardApp } from "./dashboard";
 import { ComponentView } from "./component-view";
@@ -8,9 +8,34 @@ import { ReportView } from "./report";
 import { SemanticDetails } from "./semantic-details";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { FilterParameters } from "./filter-parameters";
+import { FilterBar } from "./dashboard-filters";
 import type { Config, Document, Filter, ToolCall } from "./types";
 
 afterEach(cleanup);
+
+// @wu-test type=behavior | scope=FilterBar layout | protects=页面筛选栏下滑时失去吸顶或恢复默认按钮被筛选项挤离保存和历史
+it("pins page filters and keeps reset, save and history in the first action row", () => {
+  const filters: Filter[] = [{ id: "region", label: "区域", field: "region", op: "in", values: [], componentIds: ["detail"] }];
+  const document: Document = {
+    id: "sales", revision: 1,
+    manifest: { title: "销量", components: {}, datasets: {}, filters, layout: {}, metrics: {} },
+    snapshot: { datasets: {} },
+  };
+  const props = { document, filters, call: mock(async () => ({})), onChange: mock(), onApply: mock(), onReset: mock(async () => {}) };
+  const { rerender } = render(<FilterBar {...props} />);
+  const bar = screen.getByRole("region", { name: "看板筛选" });
+  const actions = within(bar).getByRole("group", { name: "筛选操作" });
+  expect(bar.classList.contains("sticky")).toBe(true);
+  expect(bar.classList.contains("top-0")).toBe(true);
+  expect(actions.classList.contains("row-start-1")).toBe(true);
+  expect(actions.classList.contains("flex-nowrap")).toBe(true);
+  for (const name of ["恢复默认筛选", "保存", "历史"]) {
+    expect(within(actions).getByRole("button", { name })).toBeTruthy();
+  }
+
+  rerender(<FilterBar {...props} tableId="detail" />);
+  expect(bar.classList.contains("sticky")).toBe(false);
+});
 
 // @wu-test type=boundary | scope=DashboardApp 发布权限和入口 | protects=仅编辑者看到发布入口、合并面板无法打开或缺少清单时允许确认
 it("opens the combined publication dialog only when permitted", async () => {
@@ -163,20 +188,26 @@ it("renders an academic report without dashboard controls", () => {
   expect(call).not.toHaveBeenCalled();
 });
 
-// @wu-test type=integration | scope=DashboardApp 编辑页筛选与工具栏 | protects=首次加载等待防抖、重复搜索、刷新后筛选读到旧数据或工具栏保留 HTML 导出
+// @wu-test type=integration | scope=DashboardApp 编辑页筛选与工具栏 | protects=候选请求遗漏生效条件、重复搜索、刷新后读取旧数据或工具栏保留 HTML 导出
 it("pins filter loading to the displayed revision and omits HTML export", async () => {
-  const descriptors = ["ResizeObserver", "NodeFilter", "location", "sessionStorage", "HTMLInputElement"].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
-  Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: class {
+  const descriptors = ["ResizeObserver", "IntersectionObserver", "NodeFilter", "location", "sessionStorage", "HTMLInputElement"].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  const Observer = class {
     observe() {} unobserve() {} disconnect() {}
-  } });
+  };
+  for (const key of ["ResizeObserver", "IntersectionObserver"])
+    Object.defineProperty(globalThis, key, { configurable: true, value: Observer });
   for (const key of ["NodeFilter", "location", "sessionStorage", "HTMLInputElement"] as const)
     Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
   try {
     const initial: Document = {
       id: "reading", revision: 2, dataVersion: "data-two",
       manifest: { title: "读取一致性", viewMode: "dashboard",
-        components: {}, datasets: { sales: { fields: { region: { type: "string" } } } }, metrics: {}, layout: {},
-        filters: [{ id: "region", label: "区域", field: "region", op: "in", values: [], componentIds: [] }] },
+        components: { detail: { kind: "table", title: "明细", datasetId: "sales" } },
+        datasets: { sales: { fields: { region: { type: "string" }, period: { type: "string" } } } }, metrics: {}, layout: {},
+        filters: [
+          { id: "region", label: "区域", field: "region", op: "in", values: [], componentIds: ["detail"] },
+          { id: "period", label: "期间", field: "period", op: "in", values: ["本月"], componentIds: ["detail"] },
+        ] },
       snapshot: { datasets: {} },
     };
     const call = mock(async (name: string, _args: Config = {}) => {
@@ -192,6 +223,7 @@ it("pins filter loading to the displayed revision and omits HTML export", async 
     expect(screen.queryByRole("button", { name: "导出 HTML" })).toBeNull();
     fireEvent.click(screen.getByRole("combobox", { name: "区域" }));
     expect(filterVersions()).toEqual([[2, "data-two"]]);
+    expect(call.mock.calls.find(([name]) => name === "dashboard_filter_options")?.[1]?.filters).toEqual([initial.manifest.filters[1]]);
     await screen.findByRole("option", { name: "华东" });
     const search = screen.getByPlaceholderText("搜索选项");
     const searches = () => call.mock.calls

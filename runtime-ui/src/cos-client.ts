@@ -8,7 +8,7 @@ export function readVersionTool(
   name: string, args: Config, doc: Document, query: (args: Config) => Promise<Config>,
 ) {
   if (name === "dashboard_view") return query(args);
-  if (name === "dashboard_filter_options") return query({ ...args, filters: [] });
+  if (name === "dashboard_filter_options") return query(args);
   if (name === "component_data") return query({ ...args, detail: true });
   if (name === "semantic_inspect") {
     const component = doc.manifest.components[args.componentId];

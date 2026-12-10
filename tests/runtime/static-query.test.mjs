@@ -56,7 +56,7 @@ test('prepared and partition options need no files, while scoped cards load only
  delete doc.staticPartitions;
  doc.manifest.filters=[
   {id:'office',field:'month',op:'in',componentIds:['card'],values:['2026-09']},
-  {id:'agent',field:'agent',op:'in',componentIds:['card'],values:[]},
+  {id:'agent',field:'agent',op:'in',optionScope:'all',componentIds:['card'],values:[]},
  ];
  doc.staticFilterOptions={agent:['A','B']};
  doc.staticPartitionIndexes={sales:{field:'month',entries:[
@@ -74,6 +74,25 @@ test('prepared and partition options need no files, while scoped cards load only
  const result=await query.query({componentIds:['card']});
  assert.equal(result.computed.components.card.value,'3');
  assert.deepEqual(calls,['sep']);
+});
+// @wu-test type=integration | scope=static filter options matching | protects=浏览器预览从全量索引显示当前条件下无数据的选项
+test('matching choices use current consumer filters before search and paging',async()=>{
+ const doc=make();
+ doc.manifest.filters=[
+  {id:'period',field:'month',op:'in',componentIds:['table'],values:['2026-09']},
+  {id:'agent',field:'agent',op:'in',componentIds:['table'],values:['A']},
+ ];
+ doc.staticFilterOptions={agent:['A','B','C']};
+ const reads=[];
+ const query=createStaticQuery(doc,async file=>{
+  reads.push(file);
+  return file==='sep'?[{month:'2026-09',agent:'B'},{month:'2026-09',agent:'C'}]:[{month:'2026-08',agent:'A'}];
+ });
+ assert.deepEqual(await query.query({filterId:'agent',limit:1}),{values:['B'],offset:0,totalValues:2,hasMore:true});
+ assert.deepEqual((await query.query({filterId:'agent',search:'a'})).values,[]);
+ assert.deepEqual((await query.query({filterId:'agent',allowedValues:['A','C']})).values,['C']);
+ assert.deepEqual(reads,['sep']);
+ assert.deepEqual((await query.query({filterId:'agent',filters:[]})).values,['A','B','C']);
 });
 // @wu-test type=integration | scope=static table query | protects=分页排序搜索与导出使用不同数据范围
 test('table grouping, sort, paging, search and full CSV export use same scope',async()=>{

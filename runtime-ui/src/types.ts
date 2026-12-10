@@ -38,6 +38,7 @@ export type Filter = {
   scope?: "report" | "table";
   hiddenOptions?: (string | number | boolean | null)[];
   optionOrder?: (string | number | boolean | null)[];
+  optionScope?: "matching" | "all";
   defaultExpression?: string;
   values: any[];
   componentIds: string[];

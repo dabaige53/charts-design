@@ -166,6 +166,8 @@ impl QueryCache {
     }
 }
 
+pub(super) type OptionSource = (Value, Vec<Value>);
+
 pub fn semantic_filters(filters: &[Value]) -> Result<Value> {
     let mut result = Vec::new();
     for f in filters {
@@ -1170,18 +1172,23 @@ impl LocalData {
         offset: u64,
         limit: usize,
     ) -> Result<Value> {
-        self.cached_option_page(refs, field, search, offset, limit, &Value::Null)
+        let sources: Vec<_> = refs
+            .iter()
+            .cloned()
+            .map(|reference| (reference, vec![]))
+            .collect();
+        self.cached_option_page(&sources, field, search, offset, limit, &Value::Null)
     }
-    pub(crate) fn filter_option_page(
+    pub(super) fn filter_option_page(
         &self,
-        refs: &[Value],
+        sources: &[OptionSource],
         filter: &Value,
         search: &str,
         offset: u64,
         limit: usize,
     ) -> Result<Value> {
         self.cached_option_page(
-            refs,
+            sources,
             super::service::string(filter, "field")?,
             search,
             offset,
@@ -1191,27 +1198,25 @@ impl LocalData {
     }
     fn cached_option_page(
         &self,
-        refs: &[Value],
+        sources: &[OptionSource],
         field: &str,
         search: &str,
         offset: u64,
         limit: usize,
         filter: &Value,
     ) -> Result<Value> {
-        for r in refs {
-            self.validate_reference(r)?;
+        let mut keys = Vec::new();
+        for (reference, filters) in sources {
+            self.validate_reference(reference)?;
+            keys.push(json!([reference["version"], semantic_filters(filters)?]));
         }
-        let mut versions = refs
-            .iter()
-            .map(|r| r["version"].clone())
-            .collect::<Vec<_>>();
-        versions.sort_by_key(Value::to_string);
-        versions.dedup();
+        keys.sort_by_key(Value::to_string);
+        keys.dedup();
         self.cache
             .get(
                 canonical_json(&json!([
                     "options",
-                    versions,
+                    keys,
                     field,
                     search.to_lowercase(),
                     offset,
@@ -1219,7 +1224,7 @@ impl LocalData {
                     filter["hiddenOptions"],
                     filter["optionOrder"]
                 ]))?,
-                || self.query_option_page(refs, field, search, offset, limit, None, filter),
+                || self.query_option_page(sources, field, search, offset, limit, None, filter),
             )
             .map(|p| p.0)
     }
@@ -1232,12 +1237,17 @@ impl LocalData {
         limit: usize,
         extra: Option<(&str, &[Value])>,
     ) -> Result<Value> {
-        self.query_option_page(refs, field, search, offset, limit, extra, &Value::Null)
+        let sources: Vec<_> = refs
+            .iter()
+            .cloned()
+            .map(|reference| (reference, vec![]))
+            .collect();
+        self.query_option_page(&sources, field, search, offset, limit, extra, &Value::Null)
     }
     #[allow(clippy::too_many_arguments)]
     fn query_option_page(
         &self,
-        refs: &[Value],
+        sources: &[OptionSource],
         field: &str,
         search: &str,
         offset: u64,
@@ -1253,37 +1263,39 @@ impl LocalData {
             "INVALID_ARGUMENT",
         )?;
         if extra.is_none()
-            && !refs.is_empty()
-            && refs
+            && !sources.is_empty()
+            && sources
                 .iter()
-                .all(|reference| reference.get("table").is_some())
+                .all(|(reference, _)| reference.get("table").is_some())
         {
-            if let Some(query) = self.query_data(&refs[0])? {
-                return query.option_page(refs, field, search, offset, limit, filter);
+            if let Some(query) = self.query_data(&sources[0].0)? {
+                return query.option_page(sources, field, search, offset, limit, filter);
             }
         }
         self.with_connection(|db| {
             let mut selects = Vec::new();
             let mut versions = HashSet::new();
+            let mut parameters = Vec::new();
             let mut kind = String::new();
             // SQLite permits only a small number of attached databases. Merge
             // each source in a short-lived connection instead of attaching an
             // unbounded number of immutable cloud query files.
             if self.path.is_some()
-                && refs.iter().map(|r| r["version"].to_string()).collect::<HashSet<_>>().len() > 8
+                && sources.iter().map(|(r, _)| r["version"].to_string()).collect::<HashSet<_>>().len() > 8
             {
                 db.execute_batch("PRAGMA temp_store=MEMORY; CREATE TEMP TABLE IF NOT EXISTS option_values(value); DELETE FROM option_values")?;
                 let mut insert = db.prepare("INSERT INTO option_values VALUES (?)")?;
-                for reference in refs {
-                    if !versions.insert(reference["version"].clone()) {
+                for (reference, filters) in sources {
+                    if !versions.insert(json!([reference["version"], semantic_filters(filters)?])) {
                         continue;
                     }
                     self.with_connection(|source| {
                         let (table, metadata) = self.version(source, reference)?;
                         let column = column(&metadata["fields"], field)?;
                         kind = metadata["fields"][field]["type"].as_str().unwrap_or("").to_string();
-                        let mut statement = source.prepare(&format!("SELECT {column} FROM {table} GROUP BY {column}"))?;
-                        let mut rows = statement.query([])?;
+                        let (scope, bound) = where_clause(&metadata["fields"], filters, "")?;
+                        let mut statement = source.prepare(&format!("SELECT {column} FROM {table}{scope} GROUP BY {column}"))?;
+                        let mut rows = statement.query(params_from_iter(bound.iter()))?;
                         while let Some(row) = rows.next()? {
                             insert.execute([sql_value(&json_sql(row.get_ref(0)?)?)?])?;
                         }
@@ -1292,14 +1304,16 @@ impl LocalData {
                 }
                 selects.push("SELECT value FROM option_values".into());
             } else {
-                for reference in refs {
+                for (reference, filters) in sources {
                     let (table, metadata) = self.version(db, reference)?;
-                    if !versions.insert(metadata["version"].clone()) {
+                    if !versions.insert(json!([metadata["version"], semantic_filters(filters)?])) {
                         continue;
                     }
                     let column = column(&metadata["fields"], field)?;
                     kind = metadata["fields"][field]["type"].as_str().unwrap_or("").into();
-                    selects.push(format!("SELECT {column} AS value FROM {table}"));
+                    let (scope, bound) = where_clause(&metadata["fields"], filters, "")?;
+                    selects.push(format!("SELECT {column} AS value FROM {table}{scope}"));
+                    parameters.extend(bound);
                 }
             }
             if let Some((field_type, values)) = extra {
@@ -1318,7 +1332,7 @@ impl LocalData {
             let mut repeated = false;
             if !search.is_empty() {
                 let mut statement = db.prepare(&format!("SELECT value FROM {source} LIMIT {OPTION_PROBE_ROWS}"))?;
-                let mut rows = statement.query([])?;
+                let mut rows = statement.query(params_from_iter(parameters.iter()))?;
                 let (mut seen, mut count, mut bytes) = (HashSet::new(), 0usize, 0usize);
                 while let Some(row) = rows.next()? {
                     let value = json_sql(row.get_ref(0)?)?;
@@ -1341,9 +1355,9 @@ impl LocalData {
             } else {
                 format!("SELECT value FROM {source}{where_clause} GROUP BY value")
             };
-            let mut parameters = if search.is_empty() { Vec::new() } else {
-                vec![SqlValue::Text(search.into()), SqlValue::Text(kind.clone())]
-            };
+            if !search.is_empty() {
+                parameters.extend([SqlValue::Text(search.into()), SqlValue::Text(kind.clone())]);
+            }
             let query = if filter["hiddenOptions"].as_array().is_some_and(|values| !values.is_empty()) {
                 parameters.push(SqlValue::Text(filter["hiddenOptions"].to_string()));
                 format!("SELECT candidate.value FROM ({query}) AS candidate WHERE NOT EXISTS (SELECT 1 FROM json_each(?) AS hidden WHERE hidden.atom IS candidate.value)")

@@ -888,6 +888,18 @@ impl LocalView {
         offset: u64,
         limit: usize,
     ) -> Result<Value> {
+        self.filter_options_with_values(document, id, search, offset, limit, None)
+    }
+
+    pub(super) fn filter_options_with_values(
+        &self,
+        document: &Value,
+        id: &str,
+        search: &str,
+        offset: u64,
+        limit: usize,
+        allowed: Option<&[Value]>,
+    ) -> Result<Value> {
         let m = &document["manifest"];
         let filter = m["filters"]
             .as_array()
@@ -898,12 +910,41 @@ impl LocalView {
             .ok_or_else(|| Error::new("INVALID_DOCUMENT", "Filter consumers must be declared"))?;
         let refs = &document["snapshot"]["datasetRefs"];
         let mut consumers = Vec::new();
-        for id in ids {
-            let c = &m["components"][id.as_str().unwrap_or("")];
-            if let Some(ds) = c["datasetId"].as_str() {
-                if let Some(r) = refs.get(ds) {
-                    consumers.push(r.clone());
+        let filters = m["filters"].as_array().unwrap();
+        for component_id in ids {
+            let c = &m["components"][component_id.as_str().unwrap_or("")];
+            if let Some(reference) = c["datasetId"].as_str().and_then(|ds| refs.get(ds)) {
+                let mut scope: Vec<_> = filters
+                    .iter()
+                    .filter(|other| {
+                        filter["optionScope"] != "all"
+                            && other["id"] != id
+                            && other["values"]
+                                .as_array()
+                                .is_some_and(|values| !values.is_empty())
+                            && other["componentIds"]
+                                .as_array()
+                                .is_some_and(|ids| ids.contains(component_id))
+                    })
+                    .cloned()
+                    .collect();
+                if let Some(values) = allowed {
+                    if values.is_empty() {
+                        continue;
+                    }
+                    let kind = reference["fields"][filter["field"].as_str().unwrap_or("")]["type"]
+                        .as_str()
+                        .unwrap_or("");
+                    require(
+                        values
+                            .iter()
+                            .all(|value| super::validation::filter_value_matches(value, kind)),
+                        "Allowed option type differs from its field",
+                        "INVALID_ARGUMENT",
+                    )?;
+                    scope.push(json!({"field":filter["field"],"op":"in","values":values}));
                 }
+                consumers.push((reference.clone(), scope));
             }
         }
         self.data

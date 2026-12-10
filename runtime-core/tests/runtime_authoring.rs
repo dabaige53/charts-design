@@ -13,6 +13,117 @@ fn service(temp: &TempDir) -> Service {
     .unwrap()
 }
 
+// @wu-test type=integration | scope=dashboard_filter_options and inspect-filters | protects=候选分页出现不匹配值，或联动排查只读声明而漏报图表与明细的实际变化
+#[test]
+fn scopes_filter_candidates_and_inspects_their_consumers() {
+    let temp = TempDir::new().unwrap();
+    let service = service(&temp);
+    let filters = json!([
+        {"id":"period","field":"period","op":"in","values":["Dec"],"componentIds":["detail","trend"]},
+        {"id":"region","field":"region","op":"in","values":["West"],"componentIds":["detail","trend"],"optionOrder":["South"]},
+        {"id":"allRegions","field":"region","op":"in","values":[],"componentIds":["detail"],"optionScope":"all"},
+        {"id":"elsewhere","field":"region","op":"in","values":["West"],"componentIds":["other"]}
+    ]);
+    service.call("dashboard_submit", &json!({
+        "dashboardId":"sales","createTitle":"Sales","operations":[
+            {"op":"put_source","id":"fixture","value":{"kind":"fixture","name":"Sales"}},
+            {"op":"put_dataset","id":"orders","meta":{"sourceId":"fixture","fields":{"period":{"type":"string"},"region":{"type":"string"}}},
+             "rows":[{"period":"Nov","region":"West"},{"period":"Dec","region":"East"},{"period":"Dec","region":"South"}]},
+            {"op":"put_component","id":"detail","value":{"kind":"table","title":"Details","datasetId":"orders"}},
+            {"op":"put_component","id":"other","value":{"kind":"table","title":"Other","datasetId":"orders"}},
+            {"op":"put_metric","id":"orders","value":{"datasetId":"orders","aggregation":"count","label":"Orders","unit":"","definition":"Order count"}},
+            {"op":"put_component","id":"trend","value":{"kind":"legacy","family":"chart","title":"Orders by region","datasetId":"orders",
+                "config":{"code":"c01","data":{"categories":["East","South"],"values":[1,1]},
+                    "presentation":{"axisLabels":{"x":"Region","y":"Orders"},"seriesLabels":["Orders"],
+                        "tooltipValueLabels":["Orders"],"units":["orders"],"tableHeaders":["Region","Orders"]}},
+                "binding":{"datasetId":"orders","categoryField":"region","categoryTarget":"categories","measures":{"values":"orders"}}}},
+            {"op":"set_filters","value":filters}
+        ]
+    })).unwrap();
+    let page = |args: Value| service.call("dashboard_filter_options", &args).unwrap();
+    assert_eq!(
+        page(json!({"dashboardId":"sales","filterId":"region","limit":1}))["values"],
+        json!(["South"])
+    );
+    let second = page(json!({"dashboardId":"sales","filterId":"region","offset":1,"limit":1}));
+    assert_eq!(second["values"], json!(["East"]));
+    assert_eq!(second["totalValues"], 2);
+    assert_eq!(
+        page(json!({"dashboardId":"sales","filterId":"region","search":"west"}))["values"],
+        json!([])
+    );
+    assert_eq!(
+        page(json!({"dashboardId":"sales","filterId":"region","allowedValues":["East","West"]}))
+            ["values"],
+        json!(["East"])
+    );
+    assert_eq!(
+        page(json!({"dashboardId":"sales","filterId":"allRegions"}))["values"],
+        json!(["East", "South", "West"])
+    );
+    let mut current = filters.clone();
+    current[0]["values"] = json!(["Nov"]);
+    assert_eq!(
+        page(json!({"dashboardId":"sales","filterId":"region","filters":current}))["values"],
+        json!(["West"])
+    );
+
+    let inspect = |flags: &[&str]| -> Value {
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_charts-design-core"))
+            .arg("--project-root")
+            .arg(temp.path().join("project"))
+            .arg("--runtime-root")
+            .arg(temp.path().join("runtime"))
+            .args(["inspect-filters", "sales"])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        serde_json::from_slice(&result.stdout).unwrap()
+    };
+    let receipt = inspect(&["--component", "detail"]);
+    assert_eq!(receipt["filters"].as_array().unwrap().len(), 3);
+    let components = &receipt["filters"][1]["components"];
+    assert_eq!(components[0]["id"], "detail");
+    assert_eq!(components[1]["id"], "trend");
+    assert_eq!(components[1]["filterField"]["type"], "string");
+    assert_eq!(components[1]["categoryField"], "region");
+    assert_eq!(receipt["filters"][1]["optionScope"], "matching");
+    drop(service);
+
+    let result = inspect(&["--filter", "region", "--check", "--values", r#"["East"]"#]);
+    let checked = &result["check"]["components"];
+    assert_eq!(checked[0]["status"], "changed");
+    assert_eq!(checked[0]["before"]["rowCount"], 2);
+    assert_eq!(checked[0]["after"]["rowCount"], 1);
+    assert_eq!(checked[1]["status"], "changed");
+    assert_eq!(checked[1]["before"]["pointCount"], 2);
+    assert_eq!(checked[1]["after"]["pointCount"], 1);
+
+    let no_rows = inspect(&["--filter", "region", "--component", "trend", "--check"]);
+    assert_eq!(no_rows["check"]["values"], json!(["West"]));
+    assert_eq!(
+        no_rows["check"]["components"][0]["status"],
+        "noMatchingRows"
+    );
+    let unchanged = inspect(&[
+        "--filter",
+        "region",
+        "--component",
+        "trend",
+        "--check",
+        "--values",
+        r#"["East","South"]"#,
+    ]);
+    assert_eq!(unchanged["check"]["components"][0]["status"], "unchanged");
+    let unbound = inspect(&["--filter", "region", "--component", "other", "--check"]);
+    assert_eq!(unbound["check"]["status"], "notBound");
+}
+
 // @wu-test type=integration | scope=dashboard_submit 和 dashboard_filter_options | protects=候选配置绕过保存校验、跨分页顺序错误或隐藏选项改变数据范围
 #[test]
 fn saves_filter_presentation_and_validates_date_expressions() {

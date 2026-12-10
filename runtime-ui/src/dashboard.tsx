@@ -457,16 +457,17 @@ export function DashboardApp({
           key={doc.id}
           document={doc}
           filters={doc.manifest.viewMode === "filtered-report" ? runtime.view.filters.filter((f) => f.scope !== "table") : runtime.view.filters}
+          activeFilters={runtime.view.filters}
           call={filterCall}
           onChange={runtime.setFilter}
           onApply={runtime.setFilters}
-          onClear={doc.manifest.viewMode === "filtered-report" ? () => runtime.view.filters.filter((f) => f.scope !== "table").forEach((f) => runtime.setFilter(f.id, [])) : runtime.clear}
+          onReset={runtime.resetFilters}
           primaryFilterIds={primaryFilterIds}
         />
         {doc.manifest.viewMode === "filtered-report" ? (
           <ReportView document={doc} component={component} tableFilters={(id) => {
             const filters = runtime.view.filters.filter((f) => f.scope === "table" && f.componentIds[0] === id);
-            return <FilterBar tableId={id} key={`${doc.id}:${id}`} document={doc} filters={filters} call={filterCall} onChange={runtime.setFilter} onApply={runtime.setFilters} onClear={() => filters.forEach((f) => runtime.setFilter(f.id, []))} />;
+            return <FilterBar tableId={id} key={`${doc.id}:${id}`} document={doc} filters={filters} activeFilters={runtime.view.filters} call={filterCall} onChange={runtime.setFilter} onApply={runtime.setFilters} onReset={runtime.resetFilters} />;
           }} />
         ) : (
           <DashboardGrid

@@ -1240,7 +1240,7 @@ fn validate_date_expression(mut expression: &str, range: bool) -> Option<()> {
     expression.trim().is_empty().then_some(())
 }
 
-fn filter_value_matches(value: &Value, kind: &str) -> bool {
+pub(super) fn filter_value_matches(value: &Value, kind: &str) -> bool {
     value.is_null()
         || match kind {
             "number" => is_finite_number(value),
@@ -1270,6 +1270,12 @@ pub(crate) fn validate_filters(m: &Value, filters: &Value) -> Result<()> {
             .as_array()
             .ok_or_else(|| Error::new("INVALID_DOCUMENT", "Filter values must be an array"))?;
         let mut option_lists = Vec::new();
+        if f.get("optionScope").is_some() {
+            need(
+                op == "in" && matches!(f["optionScope"].as_str(), Some("matching" | "all")),
+                "optionScope must be matching or all on a selection filter",
+            )?;
+        }
         for key in ["hiddenOptions", "optionOrder"] {
             if let Some(list) = f.get(key) {
                 let list = list

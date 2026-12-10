@@ -115,10 +115,20 @@ export function createStaticQuery(document,read){
     }
     return entry.values;
   }
-  async function optionsFor(filter,search){
-    const prepared=document.staticFilterOptions?.[filter.id];
-    const consumers=Array.isArray(prepared)?new Map():new Map(filter.componentIds.map(id=>[datasetFor(id),id]));
-    const groups=Array.isArray(prepared)?[[{rows:prepared,field:null}]]:await Promise.all([...consumers].map(async ([dataset,id])=>{
+  async function optionsFor(filter,search,filters,allowedValues){
+    const other=filter.optionScope==='all'?[]:filters.filter(f=>f.id!==filter.id&&f.values?.length);
+    const consumers=new Map();
+    for(const id of filter.componentIds){
+      const dataset=datasetFor(id),scope=other.filter(activeComponentFilter(id));
+      consumers.set(JSON.stringify([dataset,filterSignature(scope)]),{dataset,id,scope});
+    }
+    const isScoped=[...consumers.values()].some(({scope})=>scope.length);
+    const prepared=isScoped?undefined:document.staticFilterOptions?.[filter.id];
+    const groups=Array.isArray(prepared)?[[{rows:prepared,field:null}]]:await Promise.all([...consumers.values()].map(async ({dataset,id,scope})=>{
+      if(scope.length){
+        const rows=await rowsFor(id,scope);
+        return [{rows:visibleRows(scopedDocument(id,rows,scope),id),field:filter.field}];
+      }
       const index=document.staticPartitionIndexes?.[dataset];
       if(index?.field===filter.field)return [{rows:index.entries,field:'value',missingAsNull:false}];
       const source=document.staticOptions?.[dataset]?.[filter.field];
@@ -129,14 +139,15 @@ export function createStaticQuery(document,read){
       }
       return [{rows:await rowsFor(id,[]),field:filter.field}];
     }));
-    const hidden=new Set(filter.hiddenOptions),order=new Map();
+    const hidden=new Set(filter.hiddenOptions),order=new Map(),allowed=allowedValues?new Set(allowedValues):null;
+    const visible=value=>!hidden.has(value)&&(!allowed||allowed.has(value));
     for(const value of filter.optionOrder??[])if(!order.has(value))order.set(value,order.size);
-    const inputs=groups.flat(),key=JSON.stringify([Array.isArray(prepared),inputs.map(({rows,field,missingAsNull=true})=>[sourceId(rows),field,missingAsNull]),filter.hiddenOptions,filter.optionOrder]);
+    const inputs=groups.flat(),key=JSON.stringify([Array.isArray(prepared),inputs.map(({rows,field,missingAsNull=true})=>[sourceId(rows),field,missingAsNull]),filter.hiddenOptions,filter.optionOrder,allowedValues]);
     return cachedOptions(key,search,order,()=>{
-      if(Array.isArray(prepared))return prepared.filter(value=>!hidden.has(value));
+      if(Array.isArray(prepared))return prepared.filter(visible);
       const values=new Map();
       for(const {rows,field,missingAsNull=true}of inputs)for(const row of rows){
-        const value=field===null?row:missingAsNull?row[field]??null:row[field];if(!hidden.has(value))values.set(JSON.stringify(value),value);
+        const value=field===null?row:missingAsNull?row[field]??null:row[field];if(visible(value))values.set(JSON.stringify(value),value);
       }
       return [...values.values()];
     });
@@ -172,8 +183,9 @@ export function createStaticQuery(document,read){
       const rawSearch=args.search??'',offset=args.offset??0,limit=args.limit??100;
       if(typeof rawSearch!=='string'||rawSearch.length>1000)throw Error('候选项搜索最多 1000 个字符');
       if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>1000)throw Error('候选项分页范围无效');
+      if(args.allowedValues!==undefined&&!Array.isArray(args.allowedValues))throw Error('允许的候选项必须为数组');
       const search=rawSearch.toLocaleLowerCase();
-      const matches=await optionsFor(filter,search);
+      const matches=await optionsFor(filter,search,filters,args.allowedValues);
       return {values:matches.slice(offset,offset+limit),offset,totalValues:matches.length,hasMore:offset+limit<matches.length};
     }
     if(args.detail){

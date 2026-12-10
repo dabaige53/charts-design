@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRequestQueue } from "../../runtime-ui/shared/request-queue.mjs";
 import { applyFilterAccess, restrictFilterValues } from "./filter-access";
+import { resolveResetValues } from "./filter-defaults";
 import { hasLiveData } from "./types";
 import type {
   Config,
@@ -408,16 +409,12 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
       ...reader.current,
       grains: { ...reader.current.grains, [id]: grain },
     }, [id]);
-  const clear = () =>
-    invalidate({
-      ...reader.current,
-      linkageSource: undefined,
-      linkageValue: undefined,
-      filters: reader.current.filters
-        .filter((f) => f.id !== "runtime-linkage")
-        .map((f) => ({ ...f, values: [] })),
-      tables: {},
-    });
+  const resetFilters = async (ids: readonly string[]) => {
+    const doc = current.current;
+    const filters = reader.current.filters;
+    const updates = await resolveResetValues(doc, filters, ids, call);
+    if (live.current && current.current === doc && reader.current.filters === filters) setFilters(updates);
+  };
   const link = (filter: Filter, sourceId: string, selectedValue?: string | number | boolean) => {
     const previous = reader.current.filters.find((item) => item.id === "runtime-linkage");
     const targets = [...new Set([...(previous?.componentIds ?? []), ...filter.componentIds])];
@@ -589,7 +586,7 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
     setFilters,
     setTable,
     setGrain,
-    clear,
+    resetFilters,
     link,
     selectPoint,
     reload,

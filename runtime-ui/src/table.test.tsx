@@ -60,6 +60,15 @@ it("uses sticky headers by default and accepts an explicit opt-out", () => {
   expect(container.classList.contains("overflow-x-auto")).toBe(true);
 });
 
+// @wu-test type=behavior | scope=DataTable column content | protects=长字段绕过列宽限制或渲染时丢失完整值
+it("puts long cell text inside the wrapping column content", () => {
+  Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
+  const value = Array.from({ length: 60 }, (_, index) => 20000000 + index).join(", ");
+  render(<DataTable config={{ columns: [{ key: "iata", title: "IATA" }], rows: [{ iata: value }] }}
+    state={{ page: 1, pageSize: 10 }} />);
+  expect(screen.getByRole("cell", { name: value }).querySelector(".data-table-content")?.textContent).toBe(value);
+});
+
 // @wu-test type=behavior | scope=PivotTable | protects=filtering leaves stale merged-cell spans or removes subtotal rows and linked column headers
 it("recalculates merged group cells when filtered results change", () => {
   const result: PivotResult = {

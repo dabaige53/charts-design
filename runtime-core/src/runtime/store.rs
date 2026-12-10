@@ -674,7 +674,10 @@ impl Store {
             })
             .optional()?)
     }
-    fn read_board_document(db: &Connection, board: &str) -> Result<Option<(i64, String)>> {
+    pub(super) fn read_board_document(
+        db: &Connection,
+        board: &str,
+    ) -> Result<Option<(i64, String)>> {
         Ok(db
             .query_row(
                 "SELECT revision,document FROM boards WHERE id=?",

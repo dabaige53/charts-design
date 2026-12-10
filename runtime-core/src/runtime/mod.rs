@@ -15,6 +15,7 @@ mod duck_query;
 pub mod encoding;
 pub mod error;
 pub mod exports;
+mod filter_inspection;
 pub mod layouts;
 mod live_data;
 pub mod local_shares;

@@ -20,6 +20,7 @@ const COMMANDS: &[&str] = &[
     "migrate-query-data",
     "list",
     "get",
+    "inspect-filters",
     "validate",
     "history",
     "patch",
@@ -50,6 +51,7 @@ Publication workspace service:
 Authoring:
   init ID [--title TITLE] [--mode dashboard|report] [--demo]
   list | get ID | validate ID | history ID
+  inspect-filters ID [--filter FILTER_ID] [--component COMPONENT_ID] [--check [--values JSON_ARRAY]]
   validate --file DOCUMENT.json
   patch ID --expected REVISION --file OPERATIONS.json
   submit ID --file OPERATIONS.json (--title TITLE | --expected REVISION)
@@ -105,6 +107,7 @@ pub fn parse(args: &[String]) -> Result<Value> {
                 "insecure-no-auth",
                 "legacy",
                 "check-only",
+                "check",
             ]
             .contains(&name)
             {
@@ -197,6 +200,7 @@ pub fn parse(args: &[String]) -> Result<Value> {
         "export" => &["output", "format", "dataset", "component"],
         "import" => &["file"],
         "validate" => &["file"],
+        "inspect-filters" => &["filter", "component", "check", "values"],
         "import-workspace" => &["path"],
         "call" => &["json_file"],
         "mcp" => &["idle_timeout"],
@@ -250,7 +254,7 @@ pub fn parse(args: &[String]) -> Result<Value> {
     }
     let count = match command.as_str() {
         "init" | "get" | "validate" | "history" | "patch" | "submit" | "restore" | "export"
-        | "import" | "import-workspace" | "call" | "remote" => 1,
+        | "import" | "import-workspace" | "call" | "remote" | "inspect-filters" => 1,
         "share" => 2,
         "migrate-query-data" => 2,
         _ => 0,
@@ -376,6 +380,50 @@ pub fn run(args: &[String]) -> Result<()> {
             .unwrap_or(options["root"].as_str().unwrap_or(".charts-runtime")),
     )?;
     let project = options["project_root"].as_str().map(path).transpose()?;
+    let id = options["id"].as_str().unwrap_or("");
+    if command == "inspect-filters" {
+        model::check_identifier(id)?;
+        if options["check"] == true {
+            string(&options, "filter")?;
+            let service = Service::new(&root, project.as_deref())?;
+            let document = service.store.get(id, false)?;
+            let mut receipt = super::filter_inspection::describe(&document, &options)?;
+            receipt["check"] =
+                super::filter_inspection::check(&service, document, &receipt["filters"], &options)?;
+            println!("{receipt}");
+            return Ok(());
+        }
+        require(
+            options.get("values").is_none(),
+            "--values requires --check",
+            "INVALID_ARGUMENT",
+        )?;
+        let document = if super::cloud::cloud_enabled()? {
+            Service::new(&root, project.as_deref())?
+                .store
+                .get(id, false)?
+        } else {
+            let directory = project.as_deref().unwrap_or(&root);
+            super::publication::check_draft_path(directory)?;
+            let database = if project.is_some() {
+                directory.join("dashboards")
+            } else {
+                directory.to_path_buf()
+            };
+            let db = rusqlite::Connection::open_with_flags(
+                database.join("dashboards.sqlite3"),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )?;
+            let (_, raw) = store::Store::read_board_document(&db, id)?
+                .ok_or_else(|| Error::new("NOT_FOUND", "Dashboard not found"))?;
+            serde_json::from_str(&raw)?
+        };
+        println!(
+            "{}",
+            super::filter_inspection::describe(&document, &options)?
+        );
+        return Ok(());
+    }
     let service = Service::new(&root, project.as_deref())?;
     if project.is_none() && command != "mcp" {
         require(
@@ -384,7 +432,6 @@ pub fn run(args: &[String]) -> Result<()> {
             "PROJECT_REQUIRED",
         )?;
     }
-    let id = options["id"].as_str().unwrap_or("");
     let result = match command {
         "init" => {
             let mode = options["mode"].as_str().unwrap_or("dashboard");

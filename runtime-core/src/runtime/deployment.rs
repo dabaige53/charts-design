@@ -494,10 +494,13 @@ fn static_options(data: &LocalData, manifest: &Value, refs: &Value) -> Result<Va
             continue;
         }
         let field = super::service::string(filter, "field")?;
-        let sources: Vec<Value> = datasets.iter().map(|id| refs[id].clone()).collect();
+        let sources: Vec<_> = datasets
+            .iter()
+            .map(|id| (refs[id].clone(), vec![]))
+            .collect();
         let kinds: BTreeSet<String> = sources
             .iter()
-            .map(|s| s["fields"][field]["type"].to_string())
+            .map(|(reference, _)| reference["fields"][field]["type"].to_string())
             .collect();
         if kinds.len() != 1 {
             continue;
