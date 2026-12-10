@@ -6,6 +6,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "./components/ui/in
 import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover";
 import { ActiveFilters, DateRangeFilter, IconAction, MultiSelect, RangeFilter, type ChoiceLoader } from "./controls";
 import { FilterParameters } from "./filter-parameters";
+import { filterAccessOptions } from "./filter-access";
 import { Button } from "./ui";
 import type { Document, Filter, ToolCall } from "./types";
 
@@ -31,6 +32,7 @@ function SelectionFilter({
   revision: number;
   dataVersion?: string;
 }) {
+  const allowedOptions = filterAccessOptions(dashboardId, filter);
   const load: ChoiceLoader = React.useCallback(
     async (search, offset) => {
       const result = await call("dashboard_filter_options", {
@@ -55,11 +57,12 @@ function SelectionFilter({
       label={filter.label}
       labelHidden
       single={filter.selectionMode === "single"}
-      emptyLabel={filter.required ? "请选择" : undefined}
-      options={[...options, ...filter.values].map(choiceFromValue)}
+      emptyLabel={allowedOptions?.length === 0 ? "无可用选项" : filter.required ? "请选择" : undefined}
+      disabled={allowedOptions?.length === 0}
+      options={(allowedOptions ?? [...options, ...filter.values]).map(choiceFromValue)}
       value={filter.values.map((v) => JSON.stringify(v))}
       onChange={(values) => onChange(values.map((v) => JSON.parse(v)))}
-      loadOptions={load}
+      loadOptions={allowedOptions === undefined ? load : undefined}
     />
   );
 }

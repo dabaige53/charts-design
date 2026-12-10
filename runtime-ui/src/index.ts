@@ -48,6 +48,8 @@ export type {
   Config,
   Position,
   Filter,
+  FilterAccess,
+  FilterValue,
   TableState,
   ToolCall,
 } from "./types";

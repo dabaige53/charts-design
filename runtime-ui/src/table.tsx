@@ -75,6 +75,7 @@ export function DataTable({
   toolbarTarget?: HTMLElement | null;
 }) {
   const [columnsOpen, setColumnsOpen] = useState(false);
+  const freezeHeader = config.freezeHeader !== false;
   const [mobile, setMobile] = useState(
     () => window.matchMedia("(max-width:600px)").matches,
   );
@@ -179,8 +180,8 @@ export function DataTable({
         </Alert>
       )}
       <div className="min-h-0 flex-1 overflow-auto">
-        <Table containerClassName={config.freezeHeader === true ? "overflow-visible" : undefined}>
-          <TableHeader className={config.freezeHeader === true ? "sticky top-0 z-10 bg-card" : undefined}>
+        <Table containerClassName={freezeHeader ? "overflow-visible" : undefined}>
+          <TableHeader className={freezeHeader ? "sticky top-0 z-10 bg-card" : undefined}>
             {table.getHeaderGroups().map((group) => (
               <TableRow key={group.id}>
                 {group.headers.map((header) => (

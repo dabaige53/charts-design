@@ -1,4 +1,5 @@
-import type { Config, Document, Filter, ToolCall } from "./types";
+import { filterAccessOptions, withRuntimeFilters } from "./filter-access";
+import type { Document, Filter, ToolCall } from "./types";
 
 const periodMonths = { month: 1, quarter: 3, year: 12 } as const;
 type Period = keyof typeof periodMonths | "week";
@@ -103,6 +104,8 @@ async function dateDefault(doc: Document, filter: Filter, call: ToolCall, now: D
     const values = evaluate(filter.defaultExpression!, filter.op === "range", doc.manifest.meta?.timeZone ?? "UTC", now);
     if (filter.op === "range" || !values.length) return values;
     if (filter.hiddenOptions?.includes(values[0])) return [];
+    const allowedOptions = filterAccessOptions(doc.id, filter);
+    if (allowedOptions) return allowedOptions.includes(values[0]) ? values : [];
     let offset = 0;
     while (true) {
       const page = await call("dashboard_filter_options", {
@@ -120,27 +123,11 @@ async function dateDefault(doc: Document, filter: Filter, call: ToolCall, now: D
 }
 
 export async function resolveFilterDefaults(doc: Document, call: ToolCall, now = new Date()): Promise<Document> {
-  const changed = new Set<string>();
   const filters = await Promise.all(doc.manifest.filters.map(async filter => {
     if (filter.defaultExpression === undefined) return filter;
     const values = await dateDefault(doc, filter, call, now);
     if (values.length === filter.values.length && values.every((value, i) => value === filter.values[i])) return filter;
-    filter.componentIds.forEach(id => changed.add(id));
     return { ...filter, values };
   }));
-  if (!changed.size) return doc;
-  const unaffected = (values: Config | undefined) =>
-    values && Object.fromEntries(Object.entries(values).filter(([id]) => !changed.has(id)));
-  const computed = doc.computed;
-  return {
-    ...doc,
-    manifest: { ...doc.manifest, filters },
-    computed: computed && {
-      ...computed,
-      components: unaffected(computed.components)!,
-      tables: unaffected(computed.tables)!,
-      grouped: unaffected(computed.grouped),
-      filterUnavailable: unaffected(computed.filterUnavailable),
-    },
-  };
+  return withRuntimeFilters(doc, filters);
 }

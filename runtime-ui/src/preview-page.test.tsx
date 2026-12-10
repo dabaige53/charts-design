@@ -148,6 +148,50 @@ const dateDashboard: Document = {
   snapshot: { datasets: { sales: ["06", "07", "08", "09"].map(day => ({ day: `2026-12-${day}` })) } },
 };
 
+// @wu-test type=integration | scope=PreviewPage 筛选选项权限 | protects=未启用时丢失原选项或启用后显示其他用户的选项与默认值
+it("uses host-supplied options only when filter access is enabled", async () => {
+  const previous = window.__chartsFilterAccess;
+  const resizeObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+  Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: ResizeObserverStub });
+  const doc = { ...dateDashboard, manifest: { ...dateDashboard.manifest, components: {} } };
+  const read = mock(async () => ({ values: ["2026-12-06", "2026-12-07", "2026-12-08"], hasMore: false }));
+  const open = () => render(<TooltipProvider><PreviewPage document={doc} dataCall={read} /></TooltipProvider>);
+  const picker = () => screen.findByRole("combobox", { name: /业务日期/ });
+  try {
+    setSystemTime(new Date("2026-12-07T16:30:00Z"));
+    window.__chartsFilterAccess = { allowedValues: { sales: { day: [] } } };
+    const unrestricted = open();
+    fireEvent.click(await picker());
+    expect(await screen.findByRole("option", { name: "2026-12-06" })).toBeTruthy();
+    expect(read).toHaveBeenCalled();
+    unrestricted.unmount();
+    read.mockClear();
+
+    window.__chartsFilterAccess = {
+      enabled: true, allowedValues: { sales: { day: ["2026-12-08", "2026-12-09", "2026-12-08"] } },
+    };
+    const restricted = open();
+    const control = await picker();
+    expect(control.textContent).toContain("全部");
+    fireEvent.click(control);
+    expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["2026-12-08"]);
+    fireEvent.change(screen.getByPlaceholderText("搜索选项"), { target: { value: "2026-12-07" } });
+    expect(screen.queryByRole("option")).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+    restricted.unmount();
+
+    window.__chartsFilterAccess = { enabled: true, allowedValues: { sales: { day: [] } } };
+    open();
+    expect(await picker()).toHaveProperty("disabled", true);
+  } finally {
+    cleanup();
+    setSystemTime();
+    window.__chartsFilterAccess = previous;
+    if (resizeObserver) Object.defineProperty(globalThis, "ResizeObserver", resizeObserver);
+    else Reflect.deleteProperty(globalThis, "ResizeObserver");
+  }
+});
+
 // @wu-test type=integration | scope=PreviewPage 发布读者筛选 | protects=跨时区重开时沿用旧默认值、隐藏项仍可选择或读者无法手动覆盖默认值
 it("applies yesterday in dashboard time, orders visible choices and allows a reader override", async () => {
   const observer = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver");

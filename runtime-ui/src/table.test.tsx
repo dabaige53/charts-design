@@ -43,21 +43,21 @@ it("keeps existing table content mounted while state and data update", () => {
   expect(onChange).toHaveBeenCalled();
 });
 
-// @wu-test type=behavior | scope=DataTable.freezeHeader | protects=开启时表头未跟随明细滚动区冻结或缺省时意外冻结
-it("uses the row scroller for sticky headers only when requested", () => {
+// @wu-test type=behavior | scope=DataTable.freezeHeader | protects=默认表头未在明细滚动区冻结或显式关闭后仍冻结
+it("uses sticky headers by default and accepts an explicit opt-out", () => {
   Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
   const config = { columns: [{ key: "name", title: "名称" }], rows: [{ name: "华东" }] };
   const state = { page: 1, pageSize: 10 };
   const { rerender } = render(<DataTable config={config} state={state} />);
   const header = screen.getByRole("columnheader").closest("thead")!;
   const container = header.closest('[data-slot="table-container"]')!;
-  expect(header.classList.contains("sticky")).toBe(false);
-  expect(container.classList.contains("overflow-x-auto")).toBe(true);
-
-  rerender(<DataTable config={{ ...config, freezeHeader: true }} state={state} />);
   expect(header.classList.contains("sticky")).toBe(true);
   expect(container.classList.contains("overflow-x-auto")).toBe(false);
   expect(container.parentElement?.classList.contains("overflow-auto")).toBe(true);
+
+  rerender(<DataTable config={{ ...config, freezeHeader: false }} state={state} />);
+  expect(header.classList.contains("sticky")).toBe(false);
+  expect(container.classList.contains("overflow-x-auto")).toBe(true);
 });
 
 // @wu-test type=behavior | scope=PivotTable | protects=filtering leaves stale merged-cell spans or removes subtotal rows and linked column headers

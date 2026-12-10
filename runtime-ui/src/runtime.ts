@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRequestQueue } from "../../runtime-ui/shared/request-queue.mjs";
+import { applyFilterAccess, restrictFilterValues } from "./filter-access";
 import { hasLiveData } from "./types";
 import type {
   Config,
@@ -119,9 +120,9 @@ function mergeView(document: Document, patch: Config, currentIds?: ReadonlySet<s
 }
 
 export function useDashboardRuntime(initial: Document, call: ToolCall, usePreparedView = false) {
-  const [document, setDocument] = useState(initial),
+  const [document, setDocument] = useState(() => applyFilterAccess(initial)),
     [view, setView] = useState<View>({
-      filters: initial.manifest.filters,
+      filters: document.manifest.filters,
       tables: {},
       grains: {},
     });
@@ -131,7 +132,7 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
     [saving, setSaving] = useState(false),
     [saveRecoveryEpoch, setSaveRecoveryEpoch] = useState(0),
     [dataEpoch, setDataEpoch] = useState(0);
-  const current = useRef(initial),
+  const current = useRef(document),
     reader = useRef(view),
     generation = useRef(0),
     active = useRef(new Set<string>()),
@@ -267,6 +268,7 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
   );
   const accept = useCallback(
     (doc: Document, preserveView = false) => {
+      doc = applyFilterAccess(doc);
       if (doc.id === current.current.id && doc.publicationAvailable === undefined &&
           current.current.publicationAvailable !== undefined) {
         doc = { ...doc, publicationAvailable: current.current.publicationAvailable };
@@ -297,14 +299,12 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
       const previous = reader.current;
       const next: View = preserveView && sameDashboard
         ? {
-            filters: doc.manifest.filters.map((f) => ({
-              ...f,
-              values:
-                previous.filters.find(
-                  (old) =>
-                    old.id === f.id && old.field === f.field && old.op === f.op,
-                )?.values ?? f.values,
-            })),
+            filters: doc.manifest.filters.map((filter) => {
+              const values = previous.filters.find(
+                (old) => old.id === filter.id && old.field === filter.field && old.op === filter.op,
+              )?.values ?? filter.values;
+              return { ...filter, values: restrictFilterValues(doc.id, filter, values) };
+            }),
             tables: Object.fromEntries(
               Object.entries(previous.tables).filter(
                 ([id]) => !!doc.manifest.components[id],
@@ -361,7 +361,8 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
     const targets = new Set<string>();
     let changed = false;
     const filters = reader.current.filters.map((filter) => {
-      const values = updates.get(filter.id);
+      const update = updates.get(filter.id);
+      const values = update && restrictFilterValues(current.current.id, filter, update);
       if (!values || (filter.values.length === values.length && filter.values.every((value, index) => value === values[index]))) return filter;
       changed = true;
       filter.componentIds.forEach((id) => targets.add(id));

@@ -10,6 +10,7 @@ export type AnnotationAccess = {
 declare global {
   interface Window {
     __chartsBoot: Config;
+    __chartsFilterAccess?: FilterAccess;
     __chartsInitialPreview?: Promise<Config | null>;
     __chartsReady: () => Promise<void>;
   }
@@ -20,6 +21,11 @@ export type Position = {
   y: number;
   w: number;
   h: number;
+};
+export type FilterValue = string | number | boolean | null;
+export type FilterAccess = {
+  enabled?: boolean;
+  allowedValues: Record<string, Record<string, readonly FilterValue[]>>;
 };
 export type Filter = {
   id: string;
