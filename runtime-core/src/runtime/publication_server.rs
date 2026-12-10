@@ -335,7 +335,7 @@ impl Workspace {
                 "PUBLICATION_CHANGED",
             )?;
         }
-        let receipt = self.write_publication(&tx, id, bundle, prepared)?;
+        let receipt = self.write_publication(&tx, id, bundle, prepared, expected.is_some())?;
         tx.commit()?;
         Ok(receipt)
     }
@@ -359,7 +359,7 @@ impl Workspace {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut dashboards = Vec::with_capacity(bundles.len());
         for ((id, bundle), item) in ids.iter().zip(bundles).zip(items) {
-            let mut receipt = self.write_publication(&tx, id, bundle, item)?;
+            let mut receipt = self.write_publication(&tx, id, bundle, item, false)?;
             receipt["sourceDashboardId"] = bundle.document["id"].clone();
             receipt["title"] = bundle.document["manifest"]["title"].clone();
             dashboards.push(receipt);
@@ -488,6 +488,7 @@ impl Workspace {
         id: &str,
         bundle: &Bundle,
         prepared: PreparedPublication,
+        collecting: bool,
     ) -> Result<Value> {
         let PreparedPublication {
             preview,
@@ -499,12 +500,6 @@ impl Workspace {
         if bundle.collector.is_none() {
             tx.execute("DELETE FROM refresh_schedules WHERE board=?", [id])?;
         }
-        let schedule = Self::effective_schedule(tx, id, bundle.collector.as_ref())?;
-        let due = schedule
-            .as_ref()
-            .map(|rule| rule.next_due(unix_seconds()))
-            .transpose()?
-            .flatten();
         let previous_group: Option<String> = tx
             .query_row(
                 "SELECT audience FROM board_navigation WHERE board=?",
@@ -513,12 +508,29 @@ impl Workspace {
             )
             .optional()?;
         let rotate_key = previous_group != bundle.navigation_group;
+        let preserve_due = bundle.navigation_group.is_some()
+            && !rotate_key
+            && (collecting
+                || tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM refresh_schedules WHERE board=?)",
+                    [id],
+                    |row| row.get::<_, bool>(0),
+                )?);
+        let due = if preserve_due {
+            None
+        } else {
+            Self::effective_schedule(tx, id, bundle.collector.as_ref())?
+                .map(|rule| rule.next_due(unix_seconds()))
+                .transpose()?
+                .flatten()
+        };
         let key:String=tx.query_row("INSERT INTO current_boards(id,access_key,generation,product,title,preview,updated,bundle,page,due)
             VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET generation=excluded.generation,product=excluded.product,
-            title=excluded.title,preview=excluded.preview,updated=excluded.updated,bundle=excluded.bundle,page=excluded.page,due=excluded.due,
+            title=excluded.title,preview=excluded.preview,updated=excluded.updated,bundle=excluded.bundle,page=excluded.page,
+            due=CASE WHEN ? THEN current_boards.due ELSE excluded.due END,
             access_key=CASE WHEN ? THEN excluded.access_key ELSE current_boards.access_key END
             RETURNING access_key",params![id,Uuid::new_v4().simple().to_string(),generation,bundle.product,
-            string(&bundle.document["manifest"],"title")?,preview,updated,packed,page,due,rotate_key],|r|r.get(0))?;
+            string(&bundle.document["manifest"],"title")?,preview,updated,packed,page,due,preserve_due,rotate_key],|r|r.get(0))?;
         if let Some(group) = &bundle.navigation_group {
             tx.execute(
                 "INSERT INTO board_navigation VALUES(?,?,?)
@@ -882,33 +894,71 @@ impl Workspace {
         let setting: ScheduleUpdate = serde_json::from_slice(body)?;
         let mut db = self.db()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let spec: String = tx.query_row("SELECT COALESCE(json_extract(CAST(bundle AS TEXT),'$.collector'),'null') FROM current_boards WHERE id=?", [id], |r| r.get(0)).optional()?.ok_or_else(not_found)?;
-        let collector = serde_json::from_str::<Option<collector::CollectorSpec>>(&spec)?
-            .ok_or_else(|| Error::new("NO_COLLECTOR", "此看板未配置采集脚本"))?;
-        let legacy = matches!(setting, ScheduleUpdate::Interval { .. });
-        let rule = match setting {
-            ScheduleUpdate::Rule { schedule } => schedule,
-            ScheduleUpdate::Interval {
-                interval_seconds: 0,
-            } => Self::effective_schedule(&tx, id, Some(&collector))?
-                .unwrap_or_else(|| Schedule::interval(3600))
-                .disabled(),
-            ScheduleUpdate::Interval { interval_seconds } => Schedule::interval(interval_seconds),
+        let pages = {
+            let mut stmt = tx.prepare(
+                "SELECT b.id,COALESCE(json_extract(CAST(b.bundle AS TEXT),'$.collector'),'null')
+                 FROM current_boards b
+                 WHERE b.id=?1 OR b.id IN (
+                     SELECT peer.board FROM board_navigation source
+                     JOIN board_navigation peer ON peer.origin=source.origin AND peer.audience=source.audience
+                     WHERE source.board=?1
+                 )
+                 ORDER BY b.id<>?1,b.id",
+            )?;
+            let rows = stmt.query_map([id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
         };
-        let due = rule.next_due(unix_seconds())?;
-        let seconds = rule.interval_seconds();
-        tx.execute("INSERT INTO refresh_schedules(board,seconds,rule) VALUES(?,?,?) ON CONFLICT(board) DO UPDATE SET seconds=excluded.seconds,rule=excluded.rule",
-            params![id,seconds as i64,serde_json::to_string(&rule)?])?;
-        tx.execute(
-            "UPDATE current_boards SET due=? WHERE id=?",
-            params![due, id],
-        )?;
-        tx.commit()?;
-        if legacy {
-            Ok(json!({"intervalSeconds":seconds}))
-        } else {
-            Ok(json!({"schedule":rule,"intervalSeconds":seconds,"nextRunAt":next_run_at(due)}))
+        if pages.is_empty() {
+            return Err(not_found());
         }
+        let grouped = pages.len() > 1;
+        let legacy = matches!(setting, ScheduleUpdate::Interval { .. });
+        let now = unix_seconds();
+        let mut dashboards = Vec::new();
+        let mut skipped = Vec::new();
+        for (page, spec) in pages {
+            let Some(collector) = serde_json::from_str::<Option<collector::CollectorSpec>>(&spec)?
+            else {
+                skipped.push(page);
+                continue;
+            };
+            let rule = match &setting {
+                ScheduleUpdate::Rule { schedule } => schedule.clone(),
+                ScheduleUpdate::Interval {
+                    interval_seconds: 0,
+                } => Self::effective_schedule(&tx, &page, Some(&collector))?
+                    .unwrap_or_else(|| Schedule::interval(3600))
+                    .disabled(),
+                ScheduleUpdate::Interval { interval_seconds } => {
+                    Schedule::interval(*interval_seconds)
+                }
+            };
+            let due = rule.next_due(now)?;
+            let seconds = rule.interval_seconds();
+            tx.execute("INSERT INTO refresh_schedules(board,seconds,rule) VALUES(?,?,?) ON CONFLICT(board) DO UPDATE SET seconds=excluded.seconds,rule=excluded.rule",
+                params![page,seconds as i64,serde_json::to_string(&rule)?])?;
+            tx.execute(
+                "UPDATE current_boards SET due=? WHERE id=?",
+                params![due, page],
+            )?;
+            dashboards.push(json!({"dashboardId":page,"schedule":rule,"intervalSeconds":seconds,"nextRunAt":next_run_at(due)}));
+        }
+        let first = dashboards
+            .first()
+            .ok_or_else(|| Error::new("NO_COLLECTOR", "没有配置采集脚本的发布看板"))?;
+        let mut result = if legacy {
+            json!({"intervalSeconds":first["intervalSeconds"]})
+        } else {
+            json!({"schedule":first["schedule"],"intervalSeconds":first["intervalSeconds"],"nextRunAt":first["nextRunAt"]})
+        };
+        if grouped {
+            result["dashboards"] = json!(dashboards);
+            result["skippedDashboardIds"] = json!(skipped);
+        }
+        tx.commit()?;
+        Ok(result)
     }
     fn history(&self, id: &str) -> Result<Vec<Value>> {
         let db = self.logs()?;
@@ -1115,7 +1165,7 @@ impl Workspace {
             json!({"schedule":schedule,"intervalSeconds":interval,"dataUpdatedAt":bundle.document["snapshot"]["updatedAt"],"files":bundle.files,"collector":bundle.collector,"sources":bundle.document["manifest"]["sources"],"logs":logs}),
         )
     }
-    fn collect(&self, id: &str, scheduled: bool) -> Result<Value> {
+    fn collect(&self, id: &str, scheduled_at: Option<i64>) -> Result<Value> {
         {
             let mut running = self
                 .collecting
@@ -1138,22 +1188,27 @@ impl Workspace {
             {
                 let mut db = self.db()?;
                 let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                if scheduled {
-                    let due:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM current_boards WHERE id=? AND generation=? AND due<=?)",params![id,generation,unix_seconds()],|r|r.get(0))?;
+                if let Some(at) = scheduled_at {
+                    let due:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM current_boards WHERE id=? AND generation=? AND due<=?)",params![id,generation,at],|r|r.get(0))?;
                     if !due {
                         return Ok(json!({"skipped":true}));
                     }
                 }
-                let schedule = Self::effective_schedule(&tx, id, bundle.collector.as_ref())?;
-                let due = schedule
-                    .as_ref()
-                    .map(|rule| rule.next_due(unix_seconds()))
-                    .transpose()?
-                    .flatten();
-                tx.execute(
-                    "UPDATE current_boards SET due=? WHERE id=? AND generation=?",
-                    params![due, id, generation],
-                )?;
+                let after = if bundle.navigation_group.is_some() {
+                    scheduled_at
+                } else {
+                    Some(unix_seconds())
+                };
+                if let Some(after) = after {
+                    let due = Self::effective_schedule(&tx, id, Some(spec))?
+                        .map(|rule| rule.next_due(after))
+                        .transpose()?
+                        .flatten();
+                    tx.execute(
+                        "UPDATE current_boards SET due=? WHERE id=? AND generation=?",
+                        params![due, id, generation],
+                    )?;
+                }
                 tx.commit()?;
             }
             let data = collector::collect(
@@ -1199,16 +1254,16 @@ impl Workspace {
                 start.elapsed().as_millis() as i64,
                 if result.is_ok() { "success" } else { "failed" },
                 result.as_ref().err().map(|e| &e.code),
-                if scheduled { "scheduled" } else { "manual" }
+                if scheduled_at.is_some() { "scheduled" } else { "manual" }
             ],
         )?;
         result
     }
-    fn due(&self) -> Result<Vec<String>> {
+    fn due(&self, at: i64) -> Result<Vec<String>> {
         let db = self.db()?;
         let mut stmt = db.prepare("SELECT id FROM current_boards WHERE due<=? ORDER BY due")?;
         let rows = stmt
-            .query_map([unix_seconds()], |r| r.get(0))?
+            .query_map([at], |r| r.get(0))?
             .collect::<std::result::Result<_, _>>()?;
         Ok(rows)
     }
@@ -1303,7 +1358,7 @@ fn route(
                 ))),
                 Method::POST => {
                     require_view_origin(ws, headers, "立即更新需要同源访问")?;
-                    ws.collect(id, false)?;
+                    ws.collect(id, None)?;
                     Ok(json_response(json!({"ok": true})))
                 }
                 _ => Err(not_found()),
@@ -1382,7 +1437,7 @@ fn route(
         (Method::GET, ["api", "boards", id, "collection"]) => ws.collection_status(id)?,
         (Method::GET, ["api", "boards", id, "management"]) => ws.inspect(id)?,
         (Method::PUT, ["api", "boards", id, "schedule"]) => ws.schedule(id, body)?,
-        (Method::POST, ["api", "boards", id, "collect"]) => ws.collect(id, false)?,
+        (Method::POST, ["api", "boards", id, "collect"]) => ws.collect(id, None)?,
         _ => return Err(not_found()),
     };
     Ok(json_response(answer))
@@ -1622,8 +1677,9 @@ pub fn serve(config: &Path) -> Result<()> {
             loop {
                 let workspace = scheduler.clone();
                 let result = tokio::task::spawn_blocking(move || {
-                    for id in workspace.due()? {
-                        if let Err(e) = workspace.collect(&id, true) {
+                    let at = unix_seconds();
+                    for id in workspace.due(at)? {
+                        if let Err(e) = workspace.collect(&id, Some(at)) {
                             eprintln!("scheduled collection: {}", e.code);
                         }
                     }

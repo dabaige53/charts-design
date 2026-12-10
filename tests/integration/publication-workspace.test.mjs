@@ -344,6 +344,107 @@ test('publish, replace and collect through two independent publication services'
   }
 },120000);
 
+// @wu-test type=integration | scope=workspace_schedule | protects=合并看板只刷新入口页、更新组外页面或在采集后错开下次刷新时间
+test('scheduled refresh follows the published navigation group', async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'charts-group-schedule-'));
+  const project = path.join(folder, 'author');
+  const targets = path.join(folder, 'targets.json');
+  const env = {...process.env, CHARTS_STORAGE_BACKEND:'local', CHARTS_PUBLICATION_TARGETS:targets,
+    TEST_PUBLISH:randomUUID(), TEST_READ:randomUUID()};
+  const call = (tool, args, root = project) => JSON.parse(execFileSync(binary,
+    ['--runtime-root', path.join(folder, 'runtime'), '--project-root', root, 'call', tool, '--json-file', '-'],
+    {env, input:JSON.stringify(args), encoding:'utf8'}));
+  const draft = (id, group, collect, root = project) => {
+    const {revision} = call('dashboard_submit', {dashboardId:id, createTitle:id, operations:[
+      {op:'put_source', id:'input', value:{kind:'fixture', name:'Sales'}},
+      {op:'put_dataset', id:'sales', meta:{sourceId:'input', fields:{amount:{type:'number'}}}, rows:[{amount:7}]},
+      {op:'put_component', id:'table', value:{kind:'table', title:'Sales', datasetId:'sales'}},
+    ]}, root);
+    const dir = path.join(root, 'publication', id);
+    mkdirSync(dir, {recursive:true});
+    const config = {navigationGroup:group};
+    if (collect) {
+      config.files = ['collect.sh'];
+      config.collector = {entry:'collect.sh', interpreter:'sh'};
+      writeFileSync(path.join(dir, 'collect.sh'),
+        'sleep 1\nprintf \'%s\\n\' \'{"amount":23}\' > "${CHARTS_TEST_OUTPUT:-/output}/dataset-sales.ndjson"\n');
+    }
+    put(path.join(dir, 'publication.json'), config);
+    return {dashboardId:id, expectedRevision:revision};
+  };
+  const publish = (selection, root = project) => {
+    const {previewToken} = call('workspace_preview', {...selection, summaryOnly:true}, root);
+    return call('workspace_publish', {...selection, previewToken, targetWorkspace:'readers'}, root);
+  };
+  let workspace;
+  try {
+    workspace = await start(folder, 'readers', {...env, ...collectorEnvironment(folder)});
+    put(targets, {defaultWorkspace:'readers', workspaces:{readers:{url:workspace.url, tokenEnv:'TEST_PUBLISH'}}});
+    const salesDraft = draft('sales', 'finance', true);
+    const {dashboards:[sales, costs, overview]} = publish({dashboards:[
+      salesDraft, draft('costs', 'finance', true), draft('overview', 'finance', false),
+    ]});
+    const outside = publish(draft('outside', 'private', true));
+    const otherRoot = path.join(folder, 'another-author');
+    const other = publish(draft('other', 'finance', true, otherRoot), otherRoot);
+    draft('unpublished', 'finance', true);
+    put(path.join(project, 'publication', 'costs', 'publication.json'), {navigationGroup:'changed-draft'});
+
+    const target = {dashboardId:overview.dashboardId, targetWorkspace:'readers'};
+    const schedule = {mode:'interval', enabled:true, intervalSeconds:3600};
+    const receipt = call('workspace_schedule', {...target, schedule});
+    expect(receipt.skippedDashboardIds).toEqual([overview.dashboardId]);
+    expect(receipt.dashboards.map(page => page.dashboardId).sort()).toEqual([sales.dashboardId, costs.dashboardId].sort());
+    for (const page of receipt.dashboards) {
+      expect(page).toMatchObject({schedule, nextRunAt:receipt.nextRunAt});
+    }
+    const status = async page => {
+      const response = await fetch(workspace.url + '/api/boards/' + page.dashboardId + '/collection', {
+        headers:{Authorization:'Bearer ' + env.TEST_PUBLISH},
+      });
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    expect((await status(outside)).schedule).toBeNull();
+    expect((await status(other)).schedule).toBeNull();
+    const database = new Database(path.join(workspace.root, 'current.sqlite3'));
+    try {
+      database.query('UPDATE current_boards SET due=? WHERE id IN (?,?)')
+        .run(Math.floor(Date.now()/1000) - 1, sales.dashboardId, costs.dashboardId);
+    } finally {
+      database.close();
+    }
+    let statuses;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      statuses = await Promise.all([status(sales), status(costs)]);
+      if (statuses.every(page => page.logs.length)) break;
+      await delay(200);
+    }
+    for (const [index, page] of [sales, costs].entries()) {
+      expect(statuses[index].logs).toMatchObject([{trigger:'scheduled', status:'success'}]);
+      const document = await (await fetch(page.viewUrl + 'document.json')).json();
+      const response = await fetch(new URL(document.dataQueryEndpoint + '/component_data', page.viewUrl), {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({componentId:'table', expectedRevision:document.revision, limit:1}),
+      });
+      expect(response.status).toBe(200);
+      expect((await response.json()).rows).toEqual([{amount:23}]);
+    }
+    expect(statuses[0].nextRunAt).toBe(statuses[1].nextRunAt);
+    publish(salesDraft);
+    expect((await status(sales)).nextRunAt).toBe(statuses[1].nextRunAt);
+
+    const paused = call('workspace_schedule', {...target, dashboardId:sales.dashboardId, intervalSeconds:0});
+    expect(paused.intervalSeconds).toBe(0);
+    for (const page of [sales, costs]) {
+      expect(await status(page)).toMatchObject({schedule:{...schedule, enabled:false}, nextRunAt:null});
+    }
+  } finally {
+    if (workspace) await workspace.stop();
+    rmSync(folder, {recursive:true, force:true});
+  }
+}, 120000);
+
 // @wu-test type=integration | scope=工作区读者协作与分组 | protects=批注并发覆盖、查询或列设置写入其他看板、重新发布丢失配置或误用旧筛选条件
 test('signed publication links switch within their audience and retain scoped queries', async () => {
   const folder = mkdtempSync(path.join(tmpdir(), 'charts-reader-'));
