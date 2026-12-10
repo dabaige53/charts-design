@@ -70,7 +70,7 @@ Services and transfer:
   transfer --manifest FILE --project NAME --state FILE [--check-only]
 
 Maintenance commands:
-  migrate-query-data author|publication SOURCE_ROOT OUTPUT_ROOT
+  migrate-query-data author|publication ROOT [OUTPUT_ROOT]
   cleanup                                      Process configured cloud cleanup jobs
   cleanup-server                               Serve scheduled cleanup events using CHARTS_PORT
   healthcheck [--wait-seconds 60]               Check the local CHARTS_PORT endpoint
@@ -252,12 +252,14 @@ pub fn parse(args: &[String]) -> Result<Value> {
         "init" | "get" | "validate" | "history" | "patch" | "submit" | "restore" | "export"
         | "import" | "import-workspace" | "call" | "remote" => 1,
         "share" => 2,
-        "migrate-query-data" => 3,
+        "migrate-query-data" => 2,
         _ => 0,
     };
     let file_validation = command == "validate" && options.get("file").is_some();
     require(
-        positionals.len() == count || file_validation && positionals.is_empty(),
+        positionals.len() == count
+            || command == "migrate-query-data" && positionals.len() == 3
+            || file_validation && positionals.is_empty(),
         format!("{command} expects {count} positional arguments"),
         "INVALID_ARGUMENT",
     )?;
@@ -276,14 +278,16 @@ pub fn parse(args: &[String]) -> Result<Value> {
             "INVALID_ARGUMENT",
         )?;
     }
-    if count == 2 {
+    if command == "share" {
         options["project"] = json!(positionals[0]);
         options["dashboard"] = json!(positionals[1]);
     }
     if command == "migrate-query-data" {
         options["kind"] = json!(positionals[0]);
         options["source"] = json!(positionals[1]);
-        options["output"] = json!(positionals[2]);
+        if let Some(output) = positionals.get(2) {
+            options["output"] = json!(output);
+        }
     }
     Ok(options)
 }
@@ -335,7 +339,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let receipt = super::query_migration::migrate(
             string(&options, "kind")?,
             &path(string(&options, "source")?)?,
-            &path(string(&options, "output")?)?,
+            options["output"].as_str().map(path).transpose()?.as_deref(),
         )?;
         println!("{receipt}");
         return Ok(());

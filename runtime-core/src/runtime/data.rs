@@ -370,6 +370,12 @@ impl LocalData {
         Ok(data)
     }
 
+    pub(super) fn with_query_catalog(&self, root: &Path) -> Result<Self> {
+        let mut data = Self::new(Some(root))?;
+        data.query = self.query.clone();
+        Ok(data)
+    }
+
     pub(super) fn publication_database(&self) -> Result<&DuckData> {
         self.query
             .as_deref()

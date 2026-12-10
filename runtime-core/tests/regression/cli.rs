@@ -17,7 +17,7 @@ fn invoke(root: &Path, values: &[&str]) -> charts_design_core::runtime::error::R
     cli::run(&arguments)
 }
 
-// @wu-test type=integration | scope=migrate-query-data author and publication | protects=迁移丢失查询行、既有读者密钥和筛选记录，或覆盖原目录和已有目标
+// @wu-test type=integration | scope=migrate-query-data author and publication | protects=升级改动路径、丢失历史查询数据与读者权限，或失败后留下不一致的查询引用
 #[test]
 fn cli_migrates_legacy_query_data() {
     use charts_design_core::runtime::data::LocalData;
@@ -38,12 +38,12 @@ fn cli_migrates_legacy_query_data() {
     )
     .unwrap();
     document["revision"] = json!(1);
-    let migrate = |kind: &str, source: &Path, target: &Path| {
+    let migrate = |kind: &str, source: &Path, target: Option<&Path>| {
         Command::new(env!("CARGO_BIN_EXE_charts-design-core"))
             .current_dir(root)
             .args(["migrate-query-data", kind])
             .arg(source)
-            .arg(target)
+            .args(target)
             .output()
             .unwrap()
     };
@@ -54,11 +54,28 @@ fn cli_migrates_legacy_query_data() {
     author_document["snapshot"]["datasetRefs"]["sales"] =
         legacy.import_rows(&rows, &fields).unwrap();
     author_document["snapshot"]["datasets"] = json!({});
+    let history_rows = vec![json!({"amount":3})];
+    let mut saved_document = author_document.clone();
+    saved_document["revision"] = json!(2);
+    saved_document["snapshot"]["datasetRefs"]["sales"] =
+        legacy.import_rows(&history_rows, &fields).unwrap();
     let author_db = author.join("dashboards/dashboards.sqlite3");
     {
         let db = Connection::open(&author_db).unwrap();
         db.execute_batch(
-            "CREATE TABLE boards(id TEXT PRIMARY KEY,revision INTEGER,document TEXT);",
+            "CREATE TABLE boards(id TEXT PRIMARY KEY,revision INTEGER,document TEXT);
+             CREATE TABLE revisions(board_id TEXT,revision INTEGER,created_at TEXT,action TEXT,document TEXT);
+             CREATE TABLE releases(id INTEGER PRIMARY KEY,board_id TEXT,revision INTEGER,created_at TEXT,document TEXT);",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO revisions VALUES ('sales',2,'2026-12-01','save',?)",
+            [saved_document.to_string()],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO releases VALUES (1,'sales',2,'2026-12-01',?)",
+            [saved_document.to_string()],
         )
         .unwrap();
         db.execute(
@@ -67,7 +84,7 @@ fn cli_migrates_legacy_query_data() {
         )
         .unwrap();
     }
-    assert!(!migrate("author", &author, &author.join("nested"))
+    assert!(!migrate("author", &author, Some(&author.join("nested")))
         .status
         .success());
     assert!(!author.join("nested").exists());
@@ -103,7 +120,7 @@ fn cli_migrates_legacy_query_data() {
         ),
     ] {
         let original = fs::read(source_db).unwrap();
-        let outcome = migrate(kind, source, target);
+        let outcome = migrate(kind, source, Some(target));
         assert!(
             outcome.status.success(),
             "{}",
@@ -115,9 +132,53 @@ fn cli_migrates_legacy_query_data() {
         assert_eq!(receipt["rows"], 2);
         assert_eq!(receipt["output"], json!(target.canonicalize().unwrap()));
         assert_eq!(fs::read(source_db).unwrap(), original);
-        assert!(!migrate(kind, source, target).status.success());
+        assert!(!migrate(kind, source, Some(target)).status.success());
+        if kind == "author" {
+            let mut broken = saved_document.clone();
+            broken["snapshot"]["datasetRefs"]["sales"]["version"] = json!("0".repeat(64));
+            let db = Connection::open(source_db).unwrap();
+            db.execute(
+                "INSERT INTO revisions VALUES ('sales',3,'2026-12-01','save',?)",
+                [broken.to_string()],
+            )
+            .unwrap();
+            assert!(!migrate(kind, source, None).status.success());
+            let reference = &author_document["snapshot"]["datasetRefs"]["sales"];
+            assert_eq!(
+                legacy
+                    .describe(reference["version"].as_str().unwrap())
+                    .unwrap(),
+                *reference
+            );
+            assert_eq!(
+                db.query_row("SELECT document FROM boards WHERE id='sales'", [], |row| {
+                    row.get::<_, String>(0)
+                })
+                .unwrap(),
+                author_document.to_string()
+            );
+            db.execute("DELETE FROM revisions WHERE revision=3", [])
+                .unwrap();
+        }
+        let outcome = migrate(kind, source, None);
+        assert!(
+            outcome.status.success(),
+            "{}",
+            String::from_utf8_lossy(&outcome.stderr)
+        );
+        let receipt: Value = serde_json::from_slice(&outcome.stdout).unwrap();
+        assert_eq!(receipt["output"], json!(source.canonicalize().unwrap()));
+        assert!(source.join("data/data.duckdb").is_file());
+        let repeated = migrate(kind, source, None);
+        assert!(
+            repeated.status.success(),
+            "{}",
+            String::from_utf8_lossy(&repeated.stderr)
+        );
+        let receipt: Value = serde_json::from_slice(&repeated.stdout).unwrap();
+        assert_eq!(receipt["rows"], 0);
     }
-    let service = Service::new(&root.join("runtime"), Some(&author_out)).unwrap();
+    let service = Service::new(&root.join("runtime"), Some(&author)).unwrap();
     let result = service
         .call(
             "component_data",
@@ -125,8 +186,34 @@ fn cli_migrates_legacy_query_data() {
         )
         .unwrap();
     assert_eq!(result["rows"], json!(rows));
+    let history_db = Connection::open(&author_db).unwrap();
+    for table in ["revisions", "releases"] {
+        let raw: String = history_db
+            .query_row(
+                &format!("SELECT document FROM {table} WHERE board_id='sales' AND revision=2"),
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let doc: Value = serde_json::from_str(&raw).unwrap();
+        let reference = &doc["snapshot"]["datasetRefs"]["sales"];
+        assert_eq!(
+            service
+                .store
+                .data
+                .describe(reference["version"].as_str().unwrap())
+                .unwrap(),
+            *reference
+        );
+        let result = service
+            .store
+            .data
+            .rows(reference, &[], None, &[], 0, 10, "")
+            .unwrap();
+        assert_eq!(result["rows"], json!(history_rows));
+    }
 
-    let db = Connection::open(publication_out.join("current.sqlite3")).unwrap();
+    let db = Connection::open(&publication_db).unwrap();
     let (key, bundle, page): (String, Vec<u8>, Vec<u8>) = db
         .query_row(
             "SELECT access_key,bundle,page FROM current_boards WHERE id='sales'",
@@ -145,7 +232,7 @@ fn cli_migrates_legacy_query_data() {
     assert_eq!(page["dataQueryEndpoint"], "read/generation");
     assert!(page["snapshot"].get("datasets").is_none());
     let bundle: Value = serde_json::from_slice(&bundle).unwrap();
-    let migrated = LocalData::new_query_store(&publication_out.join("data")).unwrap();
+    let migrated = LocalData::new_query_store(&publication.join("data")).unwrap();
     let mut publication_rows = Vec::new();
     migrated
         .for_each_row(

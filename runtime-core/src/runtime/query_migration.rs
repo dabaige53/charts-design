@@ -1,4 +1,4 @@
-//! Copy legacy SQLite and embedded query data into a new DuckDB-backed directory.
+//! Upgrade legacy SQLite and embedded query data to DuckDB.
 use super::{
     data::LocalData,
     doctor::data_version,
@@ -6,11 +6,11 @@ use super::{
     exports::private_directory,
     model::inferred_fields,
 };
-use rusqlite::{params, types::ValueRef, Connection, OpenFlags};
+use rusqlite::{params, types::ValueRef, Connection, OpenFlags, TransactionBehavior};
 use serde_json::{json, Map, Value};
 use std::{collections::HashMap, fs, path::Path};
 
-pub(super) fn migrate(kind: &str, source: &Path, target: &Path) -> Result<Value> {
+pub(super) fn migrate(kind: &str, source: &Path, target: Option<&Path>) -> Result<Value> {
     let migrate = match kind {
         "author" => author,
         "publication" => publication,
@@ -21,12 +21,17 @@ pub(super) fn migrate(kind: &str, source: &Path, target: &Path) -> Result<Value>
             ))
         }
     };
+    let source = source.canonicalize()?;
+    let Some(target) = target else {
+        let mut summary = migrate(&source, &source)?;
+        summary["output"] = json!(source);
+        return Ok(summary);
+    };
     require(
         !target.try_exists()?,
         "Output directory must not exist",
         "INVALID_PATH",
     )?;
-    let source = source.canonicalize()?;
     let parent = target
         .parent()
         .ok_or_else(|| invalid("missing output parent"))?
@@ -97,90 +102,176 @@ fn source_table(reference: &Value) -> Result<String> {
 }
 
 fn author(source: &Path, target: &Path) -> Result<Value> {
-    fs::create_dir(target.join("dashboards"))?;
-    fs::create_dir(target.join("data"))?;
-    if source.join("charts-project.json").is_file() {
-        fs::copy(
-            source.join("charts-project.json"),
-            target.join("charts-project.json"),
-        )?;
-    }
-    let mut metadata = copy_sqlite(
-        &source.join("dashboards/dashboards.sqlite3"),
-        &target.join("dashboards/dashboards.sqlite3"),
-    )?;
-    let data = LocalData::new_query_store(&target.join("data"))?;
+    let in_place = source == target;
+    let relative = "dashboards/dashboards.sqlite3";
+    let mut metadata = if in_place {
+        Connection::open_with_flags(source.join(relative), OpenFlags::SQLITE_OPEN_READ_WRITE)?
+    } else {
+        fs::create_dir(target.join("dashboards"))?;
+        if source.join("charts-project.json").is_file() {
+            fs::copy(
+                source.join("charts-project.json"),
+                target.join("charts-project.json"),
+            )?;
+        }
+        copy_sqlite(&source.join(relative), &target.join(relative))?
+    };
+    let tx = metadata.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let legacy_path = source.join("data/data.sqlite3");
+    let data = LocalData::new_query_store(&target.join("data"))?;
+    let staging = in_place.then(tempfile::tempdir).transpose()?;
+    let staged_data = if let Some(staging) = &staging {
+        private_directory(staging.path())?;
+        let staged = data.with_query_catalog(staging.path())?;
+        // Keep the original SQLite references usable until all documents have migrated.
+        let db = Connection::open(staging.path().join("data.sqlite3"))?;
+        db.execute(
+            "ATTACH DATABASE ? AS original",
+            [sqlite_path(&legacy_path)?],
+        )?;
+        db.execute_batch(
+            "INSERT INTO versions SELECT version,metadata FROM original.versions
+             WHERE json_type(metadata,'$.table')='text'",
+        )?;
+        Some(staged)
+    } else {
+        None
+    };
+    let imports = staged_data.as_ref().unwrap_or(&data);
     let mut imported = HashMap::new();
-    let tx = metadata.transaction()?;
-    let boards = ids(&tx, "SELECT id FROM boards ORDER BY id")?;
+    let mut boards = 0;
     let mut embedded_rows = 0_u64;
     let mut embedded_datasets = 0_u64;
-    for id in &boards {
-        let raw: String = tx.query_row("SELECT document FROM boards WHERE id=?", [id], |row| {
-            row.get(0)
-        })?;
-        let mut document: Value = serde_json::from_str(&raw)?;
-        let mut query_data = json!({"datasets":{},"components":{}});
-        for (legacy, target) in [
-            ("datasetRefs", "datasets"),
-            ("componentDataRefs", "components"),
-        ] {
-            for (key, reference) in document["snapshot"][legacy]
-                .as_object()
-                .into_iter()
-                .flatten()
-            {
-                require(
-                    reference["table"].is_null(),
-                    "Project already references DuckDB data",
-                    "QUERY_MIGRATION_UNSUPPORTED",
-                )?;
-                let source_table = source_table(reference)?;
-                let current = if let Some(current) = imported.get(&source_table) {
-                    current
-                } else {
-                    let legacy_data = read_only(&legacy_path)?;
-                    let current =
-                        import_sqlite_rows(&data, &legacy_data, &source_table, reference)?;
-                    imported.entry(source_table).or_insert(current)
-                };
-                query_data[target][key] = Value::clone(current);
+    // These table names are fixed by the local project schema.
+    for table in ["boards", "revisions", "releases"] {
+        if table != "boards"
+            && (!in_place
+                || !tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)",
+                    [table],
+                    |row| row.get::<_, bool>(0),
+                )?)
+        {
+            continue;
+        }
+        let rowids = tx
+            .prepare(&format!("SELECT rowid FROM {table} ORDER BY rowid"))?
+            .query_map([], |row| row.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if table == "boards" {
+            boards = rowids.len();
+        }
+        let mut read = tx.prepare(&format!("SELECT document FROM {table} WHERE rowid=?"))?;
+        let mut write = tx.prepare(&format!("UPDATE {table} SET document=? WHERE rowid=?"))?;
+        for rowid in rowids {
+            let raw: String = read.query_row([rowid], |row| row.get(0))?;
+            let mut document: Value = serde_json::from_str(&raw)?;
+            let mut query_data = json!({"datasets":{},"components":{}});
+            for (legacy, destination) in [
+                ("datasetRefs", "datasets"),
+                ("componentDataRefs", "components"),
+            ] {
+                for (key, reference) in document["snapshot"][legacy]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                {
+                    if reference["table"].is_string() {
+                        require(
+                            in_place,
+                            "Project already references DuckDB data",
+                            "QUERY_MIGRATION_UNSUPPORTED",
+                        )?;
+                        data.validate_reference(reference)?;
+                        query_data[destination][key] = reference.clone();
+                        continue;
+                    }
+                    let table = source_table(reference)?;
+                    let current = if let Some(current) = imported.get(&table) {
+                        current
+                    } else {
+                        let legacy_data = read_only(&legacy_path)?;
+                        let current = import_sqlite_rows(imports, &legacy_data, &table, reference)?;
+                        imported.entry(table).or_insert(current)
+                    };
+                    query_data[destination][key] = Value::clone(current);
+                }
+            }
+            let (datasets, rows) = import_embedded(imports, &mut document, &mut query_data)?;
+            embedded_datasets += datasets;
+            embedded_rows += rows;
+            set_query_data(&mut document, query_data)?;
+            let upgraded = document.to_string();
+            if upgraded != raw {
+                write.execute(params![upgraded, rowid])?;
             }
         }
-        let (datasets, rows) = import_embedded(&data, &mut document, &mut query_data)?;
-        embedded_datasets += datasets;
-        embedded_rows += rows;
-        set_query_data(&mut document, query_data)?;
+    }
+    if let Some(staging) = &staging {
+        tx.execute("ATTACH DATABASE ? AS catalog", [sqlite_path(&legacy_path)?])?;
         tx.execute(
-            "UPDATE boards SET document=? WHERE id=?",
-            params![document.to_string(), id],
+            "ATTACH DATABASE ? AS migrated",
+            [sqlite_path(&staging.path().join("data.sqlite3"))?],
+        )?;
+        tx.execute_batch(
+            "INSERT INTO catalog.versions SELECT version,metadata FROM migrated.versions WHERE true
+             ON CONFLICT(version) DO UPDATE SET metadata=excluded.metadata
+             WHERE versions.metadata<>excluded.metadata",
+        )?;
+    } else {
+        tx.execute_batch(
+            "DROP TABLE IF EXISTS revisions; DROP TABLE IF EXISTS checkpoint_meta;
+             DROP TABLE IF EXISTS releases; DROP TABLE IF EXISTS version_heads;
+             DROP TABLE IF EXISTS version_delete_plans; DROP TABLE IF EXISTS batches;",
         )?;
     }
-    tx.execute_batch(
-        "DROP TABLE IF EXISTS revisions; DROP TABLE IF EXISTS checkpoint_meta;
-         DROP TABLE IF EXISTS releases; DROP TABLE IF EXISTS version_heads;
-         DROP TABLE IF EXISTS version_delete_plans; DROP TABLE IF EXISTS batches;",
-    )?;
     tx.commit()?;
-    metadata.execute_batch("VACUUM")?;
     let rows: u64 = imported
         .values()
         .filter_map(|item| item["rowCount"].as_u64())
         .sum();
     Ok(
-        json!({"kind":"author","boards":boards.len(),"datasets":imported.len() as u64+embedded_datasets,"rows":rows+embedded_rows}),
+        json!({"kind":"author","boards":boards,"datasets":imported.len() as u64+embedded_datasets,"rows":rows+embedded_rows}),
     )
 }
 
+fn sqlite_path(path: &Path) -> Result<&str> {
+    path.to_str()
+        .ok_or_else(|| invalid("SQLite path must be valid UTF-8"))
+}
+
 fn publication(source: &Path, target: &Path) -> Result<Value> {
-    fs::write(target.join(".charts-publication"), b"")?;
-    let mut metadata = copy_sqlite(
-        &source.join("current.sqlite3"),
-        &target.join("current.sqlite3"),
-    )?;
+    let in_place = source == target;
+    let mut metadata = if in_place {
+        Connection::open_with_flags(
+            source.join("current.sqlite3"),
+            OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )?
+    } else {
+        fs::write(target.join(super::publication::MARKER), b"")?;
+        copy_sqlite(
+            &source.join("current.sqlite3"),
+            &target.join("current.sqlite3"),
+        )?
+    };
+    let _lock = if in_place {
+        let lock = fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(source.join("service.lock"))?;
+        lock.try_lock().map_err(|_| {
+            Error::new(
+                "WORKSPACE_BUSY",
+                "Stop the publication service before upgrading its data",
+            )
+        })?;
+        Some(lock)
+    } else {
+        None
+    };
+    let tx = metadata.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let data = LocalData::new_query_store(&target.join("data"))?;
-    let tx = metadata.transaction()?;
     let boards = ids(&tx, "SELECT id FROM current_boards ORDER BY id")?;
     let mut row_count = 0_u64;
     let mut dataset_count = 0_u64;
@@ -193,6 +284,22 @@ fn publication(source: &Path, target: &Path) -> Result<Value> {
         let mut bundle: Value = serde_json::from_slice(&packed)?;
         let mut page: Value = serde_json::from_slice(&page)?;
         let document = &mut bundle["document"];
+        let endpoint = format!("read/{generation}");
+        if in_place
+            && page["dataQueryEndpoint"] == endpoint
+            && document["snapshot"]["datasets"]
+                .as_object()
+                .is_some_and(Map::is_empty)
+            && ["datasetRefs", "componentDataRefs"].iter().all(|key| {
+                document["snapshot"][key]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .all(|(_, reference)| reference["table"].is_string())
+            })
+        {
+            continue;
+        }
         require(
             ["datasetRefs", "componentDataRefs"].iter().all(|key| {
                 document["snapshot"][key]
@@ -215,14 +322,13 @@ fn publication(source: &Path, target: &Path) -> Result<Value> {
         page.as_object_mut().unwrap().remove("computed");
         page["progressive"] = json!(true);
         page["dataVersion"] = json!(data_version(document)?);
-        page["dataQueryEndpoint"] = json!(format!("read/{generation}"));
+        page["dataQueryEndpoint"] = json!(endpoint);
         tx.execute(
             "UPDATE current_boards SET bundle=?, page=? WHERE id=?",
             params![serde_json::to_vec(&bundle)?, serde_json::to_vec(&page)?, id],
         )?;
     }
     tx.commit()?;
-    metadata.execute_batch("VACUUM")?;
     Ok(
         json!({"kind":"publication","boards":boards.len(),"datasets":dataset_count,"rows":row_count}),
     )

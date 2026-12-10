@@ -26,12 +26,12 @@ description: 查询 Charts Design 发布工作区地址、已发布看板、固�
 
 ## 迁移旧发布工作区
 
-旧版本的本机或服务器发布工作区使用 `current.sqlite3` 保存内嵌数据。确认工作区已停止写入后，用随产品安装的 CLI 迁移到独立的新目录。输出目录须尚未存在，父目录须已存在。直接安装原生程序时，将命令名换成 `charts-design-core`。
+旧版本的发布工作区在 `current.sqlite3` 保存内嵌数据。先停止发布服务，再用随产品安装的 CLI 原地升级。命令只需现有工作区路径。直接安装原生程序时，将命令名换成 `charts-design-core`。
 
 ```sh
-charts-design-runtime migrate-query-data publication "/absolute/old/workspace" "/absolute/new/workspace"
+charts-design-runtime migrate-query-data publication "/absolute/workspace"
 ```
 
-命令保留固定读者链接的访问密钥、批注、已保存筛选、列设置和采集计划。返回看板数、数据集数、行数及输出路径。用目标版本的服务在隔离环境打开新目录，核对固定链接、筛选和导出，再按用户指定的范围切换服务目录。服务的运行目录和采集凭据仍由部署配置提供。
+命令保留工作区路径、固定读者链接及其访问密钥、批注、已保存筛选、列设置和采集计划。完成后用原配置启动新版发布服务，核对固定链接、筛选和导出。
 
-迁移原项目时使用同一命令的 `author` 模式。该模式迁移当前看板，不迁移旧修订和检查点。
+升级原项目时使用同一命令的 `author` 模式，并传入原项目路径。当前看板、修订和发布历史中的查询数据一并升级。

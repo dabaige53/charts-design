@@ -152,16 +152,16 @@ python3 bin/measure-repository.py 44df93b HEAD
 
 ### DuckDB 查询数据迁移
 
-在原项目或发布工作区停止写入后，用已安装的 CLI 执行。输出目录须位于原目录之外，其父目录须已存在。直接安装原生程序时，将命令名换成 `charts-design-core`。
+在原项目或发布工作区停止写入后，用已安装的 CLI 原地升级。命令只需现有目录路径。直接安装原生程序时，将命令名换成 `charts-design-core`。
 
 ```sh
-charts-design-runtime migrate-query-data author "/absolute/old/project" "/absolute/new/project"
-charts-design-runtime migrate-query-data publication "/absolute/old/workspace" "/absolute/new/workspace"
+charts-design-runtime migrate-query-data author "/absolute/project"
+charts-design-runtime migrate-query-data publication "/absolute/workspace"
 ```
 
-作者模式读取 `dashboards/dashboards.sqlite3` 和当前看板引用的 `data/data.sqlite3`。它迁移当前看板，并将历史修订和检查点留在原目录。发布模式从 `current.sqlite3` 迁移内嵌数据，保留发布 ID、访问密钥、批注、已保存筛选、列设置和采集计划。
+作者模式升级当前看板、修订和发布历史中的查询数据。发布模式从 `current.sqlite3` 迁移内嵌数据，保留发布 ID、访问密钥、批注、已保存筛选、列设置和采集计划。
 
-原目录保留。命令在新目录写入 SQLite 配置和 `data/data.duckdb`，并返回新目录路径、看板数、数据集数和行数。作者项目可在新版本中核对看板和明细分页。发布工作区的检查和切换步骤见[工作区运维 Skill](skills/workspace-operations/SKILL.md#迁移旧发布工作区)。
+升级后继续使用原目录、服务配置和固定预览链接。命令在现有目录内写入 DuckDB 查询数据，并返回目录路径、看板数、数据集数和行数。发布工作区的操作步骤见[工作区运维 Skill](skills/workspace-operations/SKILL.md#迁移旧发布工作区)。
 
 ## 开源协议
 
