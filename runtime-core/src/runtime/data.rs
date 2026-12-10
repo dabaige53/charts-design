@@ -14,7 +14,7 @@ use rusqlite::{
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -333,6 +333,14 @@ pub fn time_grain(v: &Value, grain: &str) -> Result<Value> {
 
 type PageCursorCache = (HashMap<String, (i64, Value)>, VecDeque<String>);
 
+pub(super) fn query_references(document: &Value) -> Vec<Value> {
+    ["datasetRefs", "componentDataRefs"]
+        .into_iter()
+        .filter_map(|group| document["snapshot"][group].as_object())
+        .flat_map(|group| group.values().cloned())
+        .collect()
+}
+
 #[derive(Clone)]
 pub struct LocalData {
     pub root: Option<PathBuf>,
@@ -343,6 +351,7 @@ pub struct LocalData {
     memory: Option<Arc<Mutex<Connection>>>,
     mounts: Arc<Mutex<HashMap<String, PathBuf>>>,
     cursors: Arc<Mutex<PageCursorCache>>,
+    _scratch: Option<Arc<tempfile::TempDir>>,
 }
 impl LocalData {
     pub fn new(root: Option<&Path>) -> Result<Self> {
@@ -362,6 +371,7 @@ impl LocalData {
             },
             mounts: Arc::new(Mutex::new(HashMap::new())),
             cursors: Arc::new(Mutex::new((HashMap::new(), VecDeque::new()))),
+            _scratch: None,
         };
         this.with_connection(|db|{db.execute_batch("CREATE TABLE IF NOT EXISTS versions(version TEXT PRIMARY KEY, metadata TEXT NOT NULL)")?;Ok(())})?;
         Ok(this)
@@ -370,6 +380,60 @@ impl LocalData {
         let mut data = Self::new(Some(root))?;
         data.query = Some(Arc::new(DuckData::open(&root.join("data.duckdb"))?));
         Ok(data)
+    }
+
+    pub(super) fn temporary_query_store(root: &Path) -> Result<Self> {
+        let scratch = tempfile::Builder::new()
+            .prefix(".page-data-")
+            .tempdir_in(root)?;
+        let mut data = Self::new_query_store(scratch.path())?;
+        data._scratch = Some(Arc::new(scratch));
+        Ok(data)
+    }
+
+    pub(super) fn mount_query_tables(
+        &self,
+        database: &Path,
+        tables: &BTreeSet<String>,
+    ) -> Result<()> {
+        if !tables.is_empty() {
+            self.publication_database()?
+                .mount_tables(database, tables)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn mount_query_references(
+        &self,
+        database: &Path,
+        references: &[Value],
+    ) -> Result<()> {
+        if references.is_empty() {
+            return Ok(());
+        }
+        let tables = references
+            .iter()
+            .map(|reference| {
+                super::duck_data::table_name(super::service::string(reference, "table")?)
+            })
+            .collect::<Result<_>>()?;
+        self.mount_query_tables(database, &tables)?;
+        self.register_publication_data(references)
+    }
+
+    pub(super) fn mount_dashboard_package(&self, directory: &Path, document: &Value) -> Result<()> {
+        self.mount_query_references(&directory.join("data.duckdb"), &query_references(document))
+    }
+
+    pub(super) fn dashboard_package(database: &Path, document: &Value) -> Result<Self> {
+        let mut data = Self::new(None)?;
+        data.query = Some(Arc::new(DuckData::open_read_only(database)?));
+        data.register_package_references(document)?;
+        Ok(data)
+    }
+
+    pub(super) fn register_package_references(&self, document: &Value) -> Result<()> {
+        self.register_publication_data(&query_references(document))
     }
 
     pub(super) fn with_query_catalog(&self, root: &Path) -> Result<Self> {

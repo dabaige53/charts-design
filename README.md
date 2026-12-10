@@ -120,6 +120,8 @@ charts-design-core --project-root /absolute/path/project export overview --forma
 
 `call` 支持 `--json-file -` 从标准输入读取参数；所有原子操作以 `contract` 或连接中的 `charts://contract` 为准。外部工作区导入和文件修改见[声明文件](skills/executive-charts/SKILL.md#声明文件与-cli)。
 
+历史项目可以逐个迁移为独立页面目录，或生成附有项目审计的重设计提示词。见[页面包迁移与独立预览](docs/migrations/dashboard-packages.md)。
+
 ### 检查项目文件和数据来源
 
 ```sh

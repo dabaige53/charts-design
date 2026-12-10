@@ -106,8 +106,29 @@ impl Service {
             doctor_reports: Mutex::new(BTreeMap::new()),
         })
     }
-    pub(super) fn new_for_publication(root: &Path, data_root: &Path) -> Result<Self> {
-        Self::with_store(Store::new_with_data_root(root, None, Some(data_root))?)
+    pub(super) fn new_for_publication(root: &Path, legacy_data: Option<&Path>) -> Result<Self> {
+        let data = match legacy_data {
+            Some(directory) => super::data::LocalData::new_query_store(directory)?,
+            None => super::data::LocalData::new(None)?,
+        };
+        Self::with_store(Store::new_with_data(root, None, Some(data))?)
+    }
+    pub(super) fn with_dashboard_package_data(&self, data: super::data::LocalData) -> Result<Self> {
+        let mut store = self.store.clone();
+        store.data = data;
+        Self::with_store(store)
+    }
+    pub(super) fn for_dashboard_package(&self, directory: &Path, document: &Value) -> Result<Self> {
+        self.with_dashboard_package_data(super::data::LocalData::dashboard_package(
+            &directory.join("data.duckdb"),
+            document,
+        )?)
+    }
+    fn package_for_document(&self, document: &Value) -> Result<Option<PathBuf>> {
+        self.store.dashboard_package(
+            string(document, "id")?,
+            Some(integer(document, "revision")?),
+        )
     }
     pub fn call(&self, tool: &str, args: &Value) -> Result<Value> {
         let response_id = match tool {
@@ -192,7 +213,12 @@ impl Service {
         } else {
             None
         };
-        let report = doctor::diagnose(self, doc, mode, previous.as_ref())?;
+        let scope = self
+            .package_for_document(doc)?
+            .map(|directory| self.for_dashboard_package(&directory, doc))
+            .transpose()?;
+        let report =
+            doctor::diagnose(scope.as_ref().unwrap_or(self), doc, mode, previous.as_ref())?;
         let mut reports = self
             .doctor_reports
             .lock()
@@ -240,7 +266,15 @@ impl Service {
                 }
             }
         }
-        let page = self.views.filter_options(doc, id, "", 0, 100)?;
+        let scope = self
+            .package_for_document(doc)?
+            .map(|directory| self.for_dashboard_package(&directory, doc))
+            .transpose()?;
+        let page = scope
+            .as_ref()
+            .unwrap_or(self)
+            .views
+            .filter_options(doc, id, "", 0, 100)?;
         let temporary = directory.join(format!("{key}.{}.tmp", Uuid::new_v4().simple()));
         fs::write(&temporary, serde_json::to_vec(&page)?)?;
         exports::private_file(&temporary)?;
@@ -297,10 +331,45 @@ impl Service {
             "Tool arguments must be an object",
             "INVALID_ARGUMENT",
         )?;
-        let start = Instant::now();
         if super::publication::TOOLS.contains(&tool) {
             return super::publication::call(self, tool, args);
         }
+        if self.store.needs_authoring_data() {
+            if tool == "dashboard_submit" && args.get("operations").is_some() {
+                let store = self.store.with_authoring_data()?;
+                if args.get("expectedRevision").is_some() {
+                    let document = self.store.get(string(args, "dashboardId")?, false)?;
+                    let directory = self.package_for_document(&document)?;
+                    store.mount_authoring_package(directory.as_deref(), &document)?;
+                }
+                return Self::with_store(store)?.execute_scoped(tool, args, pinned);
+            }
+            if matches!(
+                tool,
+                "statistical_render"
+                    | "dataset_preview"
+                    | "dashboard_export"
+                    | "dashboard_data_inspect"
+                    | "legacy_render"
+            ) {
+                let board = string(args, "dashboardId")?;
+                let document = if tool == "dashboard_export" {
+                    self.reading_document(board, args, pinned)?
+                } else {
+                    self.document(board, pinned)?
+                };
+                if let Some(directory) = self.package_for_document(&document)? {
+                    return self
+                        .for_dashboard_package(&directory, &document)?
+                        .execute_scoped(tool, args, Some(&document));
+                }
+            }
+        }
+        self.execute_scoped(tool, args, pinned)
+    }
+
+    fn execute_scoped(&self, tool: &str, args: &Value, pinned: Option<&Value>) -> Result<Value> {
+        let start = Instant::now();
         let mut result = self.call_current_query(tool, args, pinned)?;
         if self.store.database.is_some() {
             if let Some(exported) = result.get("export").and_then(Value::as_object) {
@@ -439,14 +508,30 @@ impl Service {
         }
         let board = string(args, "dashboardId")?;
         let original = self.reading_document(board, args, pinned)?;
+        let package = self.package_for_document(&original)?;
         if !has_live(&original) {
+            if let Some(directory) = package {
+                return self.for_dashboard_package(&directory, &original)?.call_raw(
+                    tool,
+                    args,
+                    Some(&original),
+                );
+            }
             return self.call_raw(tool, args, Some(&original));
         }
         let mut request = args.clone();
         request.as_object_mut().unwrap().remove("dataVersion");
         let mut document = original.clone();
-        let _rows = super::live_data::materialize(&mut document, &self.store.data)?;
-        let mut result = self.call_raw(tool, &request, Some(&document))?;
+        let scope = if let Some(directory) = package {
+            let data = super::data::LocalData::temporary_query_store(&self.store.runtime_root)?;
+            data.mount_dashboard_package(&directory, &original)?;
+            Some(self.with_dashboard_package_data(data)?)
+        } else {
+            None
+        };
+        let service = scope.as_ref().unwrap_or(self);
+        let _rows = super::live_data::materialize(&mut document, &service.store.data)?;
+        let mut result = service.call_raw(tool, &request, Some(&document))?;
         result["transient"] = json!(true);
         if let Some(document) = result.get_mut("document").filter(|doc| doc.is_object()) {
             document["snapshot"] = original["snapshot"].clone();
@@ -1017,8 +1102,19 @@ impl Service {
                         .or_default()
                         .push(key.clone());
                 }
+                let database = self
+                    .package_for_document(&doc)?
+                    .map(|directory| directory.join("data.duckdb"))
+                    .or_else(|| self.store.data.path.clone());
+                let data_bytes = database
+                    .map(fs::metadata)
+                    .transpose()?
+                    .map_or(0, |metadata| metadata.len());
                 Ok(
-                    json!({"datasets":refs,"componentData":doc["snapshot"]["componentDataRefs"],"sharedVersions":shared.values().filter(|v|v.len()>1).collect::<Vec<_>>(),"configBytes":super::serialization::python_json(&doc,false,true)?.len(),"dataFileBytes":self.store.data.path.as_ref().map(fs::metadata).transpose()?.map_or(0,|m|m.len())}),
+                    json!({"datasets":refs,"componentData":doc["snapshot"]["componentDataRefs"],
+                    "sharedVersions":shared.values().filter(|v|v.len()>1).collect::<Vec<_>>(),
+                    "configBytes":super::serialization::python_json(&doc,false,true)?.len(),
+                    "dataFileBytes":data_bytes}),
                 )
             }
             "dashboard_migrate" => {

@@ -2,7 +2,7 @@ import {test, expect} from 'bun:test';
 import {Database} from 'bun:sqlite';
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {chmodSync, mkdtempSync, mkdirSync, realpathSync, renameSync, writeFileSync, rmSync} from 'node:fs';
+import {chmodSync, cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync, rmSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -33,13 +33,13 @@ function collectorEnvironment(folder) {
     CHARTS_TEST_CONTAINER_FIXTURE: fileURLToPath(new URL('./fixtures/publication-container.mjs', import.meta.url)),
   };
 }
-async function start(folder, name, env, credentials = {managerTokenEnv:'TEST_PUBLISH'}) {
+async function start(folder, name, env, credentials = {managerTokenEnv:'TEST_PUBLISH'}, publicUrl) {
   const port = await freePort();
   const url = 'http://127.0.0.1:' + port;
   const file = path.join(folder, name + '.json');
   const root = path.join(folder, name);
   const runRoot = root + '-run';
-  put(file, {listen:'127.0.0.1:' + port, publicUrl:url, root, runRoot, serviceUid:process.getuid(),
+  put(file, {listen:'127.0.0.1:' + port, publicUrl:publicUrl ?? url, root, runRoot, serviceUid:process.getuid(),
     ...credentials, readerTokenEnv:'TEST_READ', runner:{
       image:'busybox:1.37.0', interpreters:{sh:['/bin/sh']}, environment:[], runRoot, timeoutSeconds:30
     }});
@@ -59,7 +59,57 @@ async function start(folder, name, env, credentials = {managerTokenEnv:'TEST_PUB
   } catch(error) {await stop(); throw error;}
 }
 
-// @wu-test type=integration | scope=author and publication live SQL | protects=publishing a live dataset freezes results or leaks its saved SQL to the fixed reader document
+// @wu-test type=integration | scope=project package migration with missing source data | protects=author history blocks migration or a missing current snapshot becomes a misleading empty package
+test('migrates available current pages and skips author history', () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'charts-partial-migration-'));
+  const project = path.join(directory, 'author');
+  const env = {...process.env, CHARTS_STORAGE_BACKEND: 'local'};
+  const open = (args, input) => {
+    const out = execFileSync(binary, ['--runtime-root', path.join(directory, 'runtime'), '--project-root', project, ...args],
+      {env, input: input && JSON.stringify(input), encoding: 'utf8'});
+    return JSON.parse(out);
+  };
+  try {
+    for (const id of ['healthy', 'missing']) {
+      open(['call', 'dashboard_submit', '--json-file', '-'], {dashboardId: id, createTitle: id, operations: [
+        {op: 'put_source', id: 'input', value: {kind: 'fixture', name: 'Input'}},
+        {op: 'put_dataset', id: 'totals', meta: {sourceId: 'input', fields: {value: {type: 'number'}}}, rows: [{value: 4}]},
+        {op: 'put_component', id: 'table', value: {kind: 'table', title: 'Totals', datasetId: 'totals'}},
+      ]});
+    }
+    const database = new Database(path.join(project, 'dashboards', 'dashboards.sqlite3'));
+    try {
+      database.exec('DROP TABLE dashboard_packages');
+      const source = JSON.parse(database.query('SELECT document FROM boards WHERE id=?').get('healthy').document);
+      const current = structuredClone(source);
+      current.snapshot.datasets.totals = [{value: 4}];
+      current.snapshot.datasetRefs = {};
+      database.query('UPDATE boards SET document=? WHERE id=?').run(JSON.stringify(current), 'healthy');
+      const reference = source.snapshot.datasetRefs.totals;
+      delete reference.table;
+      reference.version = '1'.repeat(64);
+      database.query('UPDATE revisions SET document=? WHERE board_id=? AND revision=?')
+        .run(JSON.stringify(source), 'healthy', source.revision);
+      source.id = 'missing';
+      reference.version = '2'.repeat(64);
+      database.query('UPDATE boards SET document=? WHERE id=?').run(JSON.stringify(source), 'missing');
+    } finally {
+      database.close();
+    }
+    const migrated = open(['migrate-dashboard-packages', '--apply', '--available-only']);
+    expect(migrated.dashboards.map(page => [page.dashboardId, page.status]))
+      .toEqual([['healthy', 'migrated'], ['missing', 'source-data-missing']]);
+    expect(migrated.blockedDocuments.map(row => [row.store, row.pageId]))
+      .toEqual([['boards', 'missing']]);
+    const page = path.join(project, migrated.dashboards[0].packageDirectory);
+    expect(open(['verify-dashboard-package', '--path', page]).tables[0].rowCount).toBe(1);
+    expect(migrated.dashboards[1].packageDirectory).toBeNull();
+  } finally {
+    rmSync(directory, {recursive: true, force: true});
+  }
+});
+
+// @wu-test type=integration | scope=author and publication live SQL | protects=packaging loses the saved SQL, freezes live results, or exposes SQL to readers
 test('author and published reader execute the saved live SQL after the source changes', async () => {
   const folder = mkdtempSync(path.join(tmpdir(), 'charts-live-publication-'));
   const sourceFile = path.join(folder, 'inventory.sqlite3');
@@ -88,6 +138,8 @@ test('author and published reader execute the saved live SQL after the source ch
     const args = {dashboardId:'inventory',componentId:'detail',limit:1};
     const preview = call('workspace_preview',{...draft,summaryOnly:true});
     const receipt = call('workspace_publish',{...draft,previewToken:preview.previewToken});
+    expect(readFileSync(path.join(receipt.packageDirectory, 'queries', 'sources', 'inventory.sql'), 'utf8'))
+      .toBe('SELECT amount FROM inventory');
     const document = await (await fetch(new URL('document.json',receipt.viewUrl))).json();
     expect(document.manifest.sources).toBeUndefined();
     const reader = async () => {
@@ -110,7 +162,7 @@ test('author and published reader execute the saved live SQL after the source ch
   }
 });
 
-// @wu-test type=integration | scope=双工作区发布、读者查询及采集 | protects=配置响应泄露整包明细、作者和读者查询结果不一致、工作区互相覆盖或采集失败覆盖数据
+// @wu-test type=integration | scope=双工作区发布、读者查询及采集 | protects=重发留旧包、配置响应泄露明细、工作区互相覆盖或采集失败覆盖当前数据
 test('publish, replace and collect through two independent publication services',async()=>{
   const folder=mkdtempSync(path.join(tmpdir(),'charts-publication-'));
   const project=path.join(folder,'author'), runtime=path.join(folder,'author-runtime');
@@ -238,6 +290,7 @@ test('publish, replace and collect through two independent publication services'
     expect((await fetch(manage+'/management',{headers:auth(env.TEST_READ)})).status).toBe(403);
     const receipt=publish(call('workspace_preview',draft).previewToken,'east');
     expect(receipt.viewUrl).toBe(east.viewUrl);
+    expect(existsSync(east.packageDirectory)).toBe(false);
     const republished=call('workspace_catalog',{targetWorkspace:'east'}).dashboards
       .find(board=>board.dashboardId===east.dashboardId);
     expect(republished).toMatchObject({contentUpdatedAt:receipt.updatedAt,updatedAt:before.snapshot.updatedAt});
@@ -602,6 +655,155 @@ test('signed publication links switch within their audience and retain scoped qu
   }
 }, 30_000);
 
+// @wu-test type=integration | scope=author and publication dashboard directories | protects=author saves accumulate superseded packages, mix-address publication fails, or a published dashboard depends on its author's live package
+test('migrates and runs a portable two-page dashboard through the real CLI and reader', async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'charts-portable-dashboard-'));
+  const project = path.join(directory, 'author');
+  const runtime = path.join(directory, 'runtime');
+  const targets = path.join(directory, 'targets.json');
+  const env = {...process.env, CHARTS_STORAGE_BACKEND: 'local', CHARTS_PUBLICATION_TARGETS: targets,
+    TEST_PUBLISH: randomUUID(), TEST_READ: randomUUID()};
+  const run = (args, input) => execFileSync(binary, args, {
+    env, encoding: 'utf8', input: input === undefined ? undefined : JSON.stringify(input),
+  });
+  const cli = (command, ...args) => JSON.parse(run([
+    '--project-root', project, '--runtime-root', runtime, command, ...args,
+  ]));
+  const call = (tool, input) => JSON.parse(run([
+    '--project-root', project, '--runtime-root', runtime, 'call', tool, '--json-file', '-',
+  ], input));
+  const board = (dashboardId, title, value) => {
+    const config = path.join(project, 'publication', dashboardId, 'publication.json');
+    mkdirSync(path.dirname(config), {recursive: true});
+    put(config, {navigationGroup: 'finance'});
+    return call('dashboard_submit', {dashboardId, createTitle: title, operations: [
+      {op: 'put_source', id: 'input', value: {kind: 'fixture', name: 'Sales fixture'}},
+      {op: 'put_dataset', id: 'totals', meta: {sourceId: 'input', fields: {value: {type: 'number'}}}, rows: [{value}]},
+      {op: 'put_component', id: 'table', value: {kind: 'table', title, datasetId: 'totals'}},
+    ]});
+  };
+  const readerRows = async url => {
+    const response = await fetch(url);
+    expect(response.ok).toBe(true);
+    const doc = await (await fetch(new URL('document.json', response.url))).json();
+    const query = await fetch(new URL(doc.dataQueryEndpoint + '/component_data', response.url), {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({dashboardId: doc.id, componentId: 'table', expectedRevision: doc.revision, limit: 5}),
+    });
+    if (!query.ok) throw Error(await query.text());
+    return {doc, rows: (await query.json()).rows};
+  };
+  let workspace;
+  let standalone;
+  let standaloneExited;
+  try {
+    board('sales', 'Sales', 42);
+    board('costs', 'Costs', 17);
+    expect(existsSync(path.join(project, 'data', 'data.duckdb'))).toBe(false);
+    const tracked = cli('migrate-dashboard-packages').dashboards;
+    expect(new Set(tracked.map(page => page.packageDirectory)).size).toBe(2);
+    expect(tracked.map(page => cli('verify-dashboard-package', '--path', path.join(project, page.packageDirectory)).pageId))
+      .toEqual(['costs', 'sales']);
+    const legacy = new Database(path.join(project, 'dashboards', 'dashboards.sqlite3'));
+    try {
+      legacy.exec('DROP TABLE dashboard_packages');
+      for (const [id, value] of [['sales', 42], ['costs', 17]]) {
+        const row = legacy.query('SELECT revision,document FROM boards WHERE id=?').get(id);
+        const doc = JSON.parse(row.document);
+        doc.snapshot.datasets.totals = [{value}];
+        doc.snapshot.datasetRefs = {};
+        const embedded = JSON.stringify(doc);
+        legacy.query('UPDATE boards SET document=? WHERE id=?').run(embedded, id);
+        legacy.query('UPDATE revisions SET document=? WHERE board_id=? AND revision=?').run(embedded, id, row.revision);
+      }
+    } finally { legacy.close(); }
+    expect(cli('migrate-dashboard-packages').dashboards.map(page => page.packageDirectory)).toEqual([null, null]);
+    const migration = cli('migrate-dashboard-packages', '--apply');
+    expect(migration.dashboards.map(page => page.status)).toEqual(['migrated', 'migrated']);
+    expect(cli('migrate-dashboard-packages', '--apply').dashboards.map(page => page.status))
+      .toEqual(['already-migrated', 'already-migrated']);
+    const authored = path.join(project, migration.dashboards[0].packageDirectory);
+    const checked = cli('verify-dashboard-package', '--path', authored);
+    expect(checked.pageId).toBe('costs');
+    expect(checked.tables).toHaveLength(1);
+    expect(readdirSync(authored).sort()).toEqual(['dashboard.json', 'data.duckdb', 'datasets.json', 'publication.json']);
+    renameSync(path.join(project, 'data'), path.join(directory, 'legacy-data'));
+    const read = call('component_data', {dashboardId: 'sales', componentId: 'table', limit: 2});
+    expect(read.rows).toEqual([{value: 42}]);
+    const prompt = run(['redesign-dashboard-project', '--project-root', project]);
+    expect(prompt).toContain('audit-project');
+    expect(prompt).toContain(project);
+
+    workspace = await start(directory, 'publication', env, {
+      managerTokenEnv: 'TEST_PUBLISH', publicUrl: 'https://charts.example.test',
+    });
+    put(targets, {defaultWorkspace: 'readers', workspaces: {readers: {url: workspace.url, tokenEnv: 'TEST_PUBLISH'}}});
+    const draft = {dashboardId: 'sales', expectedRevision: migration.dashboards.find(page => page.dashboardId === 'sales').revision,
+      wholeDashboard: true};
+    const preview = call('workspace_preview', {...draft, summaryOnly: true});
+    const receipt = call('workspace_publish', {...draft, previewToken: preview.previewToken});
+    expect(new URL(receipt.viewUrl).origin).toBe('https://charts.example.test');
+    expect(existsSync(path.join(workspace.root, 'data', 'data.duckdb'))).toBe(false);
+    const published = receipt.packageDirectory;
+    expect(readdirSync(published).sort()).toEqual(['pages', 'publication.json']);
+    expect(readFileSync(path.join(published, 'pages', 'costs', 'publication.json'), 'utf8'))
+      .toBe(readFileSync(path.join(authored, 'publication.json'), 'utf8'));
+    const group = cli('verify-dashboard-package', '--path', published);
+    expect(group.pages).toEqual(['costs', 'sales']);
+    expect(group.tables.map(table => table.pageId)).toEqual(['costs', 'sales']);
+    const migratedWorkspace = path.join(directory, 'workspace-copy');
+    cli('migrate-query-data', 'publication', workspace.root, migratedWorkspace);
+    const copiedGroup = path.join(migratedWorkspace, path.relative(workspace.root, published));
+    expect(cli('verify-dashboard-package', '--path', copiedGroup).tables).toEqual(group.tables);
+    const entry = await fetch(new URL(new URL(receipt.viewUrl).pathname, workspace.url), {redirect: 'manual'});
+    expect(entry.status).toBe(303);
+    const reader = await readerRows(new URL(new URL(entry.headers.get('location')).pathname, workspace.url));
+    expect(reader.rows).toEqual([{value: 17}]);
+    expect(reader.doc.publishedPeers.map(page => page.title)).toEqual(['Sales']);
+    const salesUrl = new URL(new URL(reader.doc.publishedPeers[0].viewUrl).pathname, workspace.url);
+
+    const copied = path.join(directory, 'moved-to-another-location');
+    cpSync(path.join(published, 'pages', 'sales'), copied, {recursive: true});
+    standalone = spawn(binary, ['serve-dashboard-package', '--path', copied, '--port', '0'],
+      {env: {...env, CHARTS_PUBLICATION_TARGETS: ''}, stdio: ['ignore', 'pipe', 'pipe']});
+    standaloneExited = new Promise(resolve => standalone.once('exit', resolve));
+    const standaloneUrl = await new Promise((resolve, reject) => {
+      let stdout = '';
+      let errors = '';
+      standalone.stdout.setEncoding('utf8').on('data', chunk => {
+        stdout += chunk;
+        if (stdout.includes('\n')) resolve(stdout.trim());
+      });
+      standalone.stderr.setEncoding('utf8').on('data', chunk => { errors += chunk; });
+      standalone.once('error', reject);
+      standalone.once('exit', () => reject(Error(errors || 'Standalone reader exited before listening')));
+    });
+    const portable = await readerRows(standaloneUrl);
+    expect(portable.rows).toEqual([{value: 42}]);
+    expect(portable.doc.publishedPeers).toBeUndefined();
+    rmSync(path.join(published, 'pages', 'costs', 'data.duckdb'));
+    expect((await readerRows(salesUrl)).rows).toEqual([{value: 42}]);
+    const draftPage = call('dashboard_patch', {
+      dashboardId: 'sales', expectedRevision: draft.expectedRevision,
+      operations: [{op: 'set_title', value: 'New sales draft'}],
+    }).document;
+    expect(call('dashboard_preview', {dashboardId: 'sales'}).document.revision).toBe(draft.expectedRevision);
+    expect(call('dashboard_checkpoint', {
+      dashboardId: 'sales', expectedRevision: draftPage.revision,
+    }).ok).toBe(true);
+    const active = cli('migrate-dashboard-packages').dashboards.find(page => page.dashboardId === 'sales');
+    expect(readdirSync(path.join(project, 'dashboards', 'sales', 'packages')))
+      .toEqual([path.basename(active.packageDirectory)]);
+    const previousPublication = await readerRows(salesUrl);
+    expect(previousPublication.doc.manifest.title).toBe('Sales');
+    expect(previousPublication.rows).toEqual([{value: 42}]);
+  } finally {
+    if (standalone) { standalone.kill('SIGTERM'); await standaloneExited; }
+    await workspace?.stop();
+    rmSync(directory, {recursive: true, force: true});
+  }
+}, 30_000);
+
 // @wu-test type=integration | scope=同组看板批量预览与发布 | protects=本地暂存目录被越权读取、无效压缩包被接受、错误选集获批或中途失败留下部分看板
 test('confirms and publishes one same-group batch atomically', async () => {
   const folder = mkdtempSync(path.join(tmpdir(), 'charts-batch-'));
@@ -719,7 +921,7 @@ test('confirms and publishes one same-group batch atomically', async () => {
   }
 }, 30_000);
 
-// @wu-test type=integration | scope=云端整组发布与固定链接 | protects=JSON 凭据无法发布、从不同页面发布会更换链接或导航保留已移出的页面
+// @wu-test type=integration | scope=workspace_preview,workspace_publish | protects=重发留旧包、入口失效或从标准目录分享时误发其他页面
 test('publishes and replaces every dashboard page at one link', async () => {
   const folder = mkdtempSync(path.join(tmpdir(), 'charts-dashboard-publication-'));
   const project = path.join(folder, 'author');
@@ -750,7 +952,7 @@ test('publishes and replaces every dashboard page at one link', async () => {
     expect(response.ok).toBe(true);
     return (await fetch(new URL('document.json',response.url))).json();
   };
-  let workspace;
+  let workspace, forwarded;
   try {
     workspace = await start(folder, 'cloud', env, {managerToken:token});
     put(targets, {defaultWorkspace:'cloud', workspaces:{cloud:{url:workspace.url,token,wholeDashboard:true}}});
@@ -760,17 +962,72 @@ test('publishes and replaces every dashboard page at one link', async () => {
     const costs = draft('costs', 'Costs');
     const updated = publish(costs);
     expect(updated.viewUrl).toBe(initial.viewUrl);
+    expect(existsSync(initial.packageDirectory)).toBe(false);
+    expect(JSON.parse(readFileSync(path.join(updated.packageDirectory, 'publication.json'), 'utf8')).entryPageId)
+      .toBe('sales');
+    const index = new Database(path.join(workspace.root, 'current.sqlite3'), {readonly:true});
+    try {
+      const document = JSON.parse(index.query(
+        "SELECT json_extract(CAST(bundle AS TEXT), '$.document') AS document FROM current_boards WHERE title=?",
+      ).get('Sales').document);
+      expect(document.manifest.title).toBe('Sales');
+      expect(document.snapshot.datasets).toEqual({});
+    } finally {
+      index.close();
+    }
     const page = await read(updated.viewUrl);
     expect(page.manifest.title).toBe('Sales');
     expect(page.publishedPeers.map(peer => peer.title)).toEqual(['Costs']);
+    const packagePath = 'standard/finance';
+    const standard = path.join(project, packagePath);
+    mkdirSync(path.dirname(standard), {recursive:true});
+    cpSync(updated.packageDirectory, standard, {recursive:true});
     put(groupConfig('sales'), {});
     const removed = publish(costs);
     expect(removed.viewUrl).toBe(initial.viewUrl);
+    expect(existsSync(updated.packageDirectory)).toBe(false);
     const current = await read(removed.viewUrl);
     expect(current.manifest.title).toBe('Costs');
     expect(current.publishedPeers).toBeUndefined();
+    const salesLink = updated.dashboards.find(page => page.sourceDashboardId === 'sales').viewUrl;
+    expect((await read(salesLink)).manifest.title).toBe('Sales');
+    expect(readdirSync(path.join(workspace.root, 'packages'))).toHaveLength(2);
+
+    const preview = call('workspace_preview', {packagePath, summaryOnly:true});
+    expect(preview.entryPageId).toBe('sales');
+    expect(preview.dashboards.map(page => page.dashboardId)).toEqual(['sales','costs']);
+    const manifestPath = path.join(standard, 'publication.json');
+    const manifest = JSON.parse(readFileSync(manifestPath,'utf8'));
+    put(manifestPath, {...manifest, entryPageId:'costs'});
+    const stale = spawnSync(binary, ['--runtime-root',path.join(folder,'author-runtime'),
+      '--project-root',project,'call','workspace_publish','--json-file','-'],
+      {env, input:JSON.stringify({packagePath,previewToken:preview.previewToken}), encoding:'utf8'});
+    expect(stale.status).not.toBe(0);
+    expect(stale.stderr + stale.stdout).toContain('发布包已变更');
+    put(manifestPath, manifest);
+    const fromDirectory = publish({packagePath});
+    expect(fromDirectory.viewUrl).toBe(initial.viewUrl);
+    expect(existsSync(removed.packageDirectory)).toBe(false);
+    expect(fromDirectory.dashboards.map(page => page.sourceDashboardId)).toEqual(['sales','costs']);
+    const single = publish({packagePath, pageId:'sales'});
+    expect(single.viewUrl).toBe(fromDirectory.dashboards[0].viewUrl);
+    expect((await read(single.viewUrl)).manifest.title).toBe('Sales');
+
+    const named = publish({packagePath,shareName:'review'});
+    expect(named.viewUrl).not.toBe(fromDirectory.viewUrl);
+    expect((await read(named.viewUrl)).manifest.title).toBe('Sales');
+    expect(publish({packagePath,shareName:'review'}).viewUrl).toBe(named.viewUrl);
+    expect((await read(fromDirectory.viewUrl)).manifest.title).toBe('Sales');
+
+    forwarded = await start(folder, 'forwarded', env, {managerToken:token}, 'https://charts.example.test');
+    put(targets, {defaultWorkspace:'forwarded',workspaces:{forwarded:{url:forwarded.url,token}}});
+    const uploaded = publish({packagePath, encoding:'gzip'});
+    expect(new URL(uploaded.viewUrl).origin).toBe('https://charts.example.test');
+    expect((await read(forwarded.url + new URL(uploaded.dashboards[0].viewUrl).pathname)).manifest.title)
+      .toBe('Sales');
   } finally {
+    await forwarded?.stop();
     await workspace?.stop();
     rmSync(folder,{recursive:true,force:true});
   }
-}, 30_000);
+}, 45_000);

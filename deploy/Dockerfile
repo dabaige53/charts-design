@@ -13,6 +13,7 @@ COPY runtime-core/rust-toolchain.toml ./
 # Export the compiled dependencies as a BuildKit layer reusable across source edits.
 RUN cargo chef cook --release --locked --no-default-features --bin charts-design-core --recipe-path /build/recipe.json
 COPY runtime-core/ ./
+COPY docs/migrations/redesign-dashboard-project-prompt.md /build/docs/migrations/
 RUN cargo build --release --locked --no-default-features --bin charts-design-core
 
 FROM oven/bun:1.3.8 AS preview

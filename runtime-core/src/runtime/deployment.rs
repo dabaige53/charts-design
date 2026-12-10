@@ -557,6 +557,16 @@ pub fn export_site(
         },
         Ok,
     )?;
+    let packaged_store = store
+        .dashboard_package(board, original["revision"].as_i64())?
+        .map(|directory| {
+            let mut scoped = store.clone();
+            scoped.data = super::data::LocalData::temporary_query_store(&store.runtime_root)?;
+            scoped.data.mount_dashboard_package(&directory, &original)?;
+            Ok::<_, Error>(scoped)
+        })
+        .transpose()?;
+    let store = packaged_store.as_ref().unwrap_or(store);
     let mut doc = store.compact(&original)?;
     require(
         !super::service::has_live(&doc),
