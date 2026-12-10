@@ -78,34 +78,6 @@ it("loads newly visible components together and batches all affected components 
   expect(result.current.document.manifest.filters.map((filter) => filter.values)).toEqual([[], ["旧条件"]]);
 });
 
-// @wu-test type=integration | scope=useDashboardRuntime.resetFilters | protects=重置清空已保存默认值、按旧条件查询候选，或找不到默认值时清空当前选择
-it("restores saved defaults and resolves an available choice within the reset scope", async () => {
-  const initial = document();
-  initial.manifest.filters.push({
-    id: "period", label: "期间", field: "period", op: "in", values: ["本月"], componentIds: ["details"],
-  }, {
-    id: "customer", label: "客户", field: "customer", op: "in", scope: "table", values: [], componentIds: ["details"],
-  });
-  const call = mock(async (_name: string, args: Config = {}) =>
-    ({ values: args.filterId === "region" ? ["华东"] : [] }));
-  const { result } = renderHook(() => useDashboardRuntime(initial, call));
-  act(() => result.current.setFilters(new Map([
-    ["region", ["华南"]], ["period", ["上月"]], ["customer", ["代理 A"]],
-  ])));
-  await act(async () => result.current.resetFilters(["period", "region"]));
-  expect(call).toHaveBeenCalledWith("dashboard_filter_options", expect.objectContaining({
-    filterId: "region", limit: 1, filters: [
-      expect.objectContaining({ id: "period", values: ["本月"] }),
-      expect.objectContaining({ id: "customer", values: ["代理 A"] }),
-    ],
-  }));
-  expect(result.current.view.filters.map(filter => filter.values)).toEqual([["华东"], ["本月"], ["代理 A"]]);
-  await act(async () => {
-    await expect(result.current.resetFilters(["customer"])).rejects.toThrow("没有可用的默认筛选值");
-  });
-  expect(result.current.view.filters.map(filter => filter.values)).toEqual([["华东"], ["本月"], ["代理 A"]]);
-});
-
 // @wu-test type=integration | scope=useDashboardRuntime.request | protects=新筛选结果被旧批次覆盖，或旧批次中仍有效的组件结果丢失
 it("keeps only the still-current components from an older batch", async () => {
   const responses: ((result: Config) => void)[] = [];

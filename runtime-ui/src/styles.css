@@ -429,7 +429,6 @@ article.prose-report > h3 {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.data-table-content > button { height: auto; white-space: inherit; }
 
 .semantic-nav { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 20px; background: var(--background); border-bottom: 1px solid var(--border); }
 .semantic-nav a { position: relative; padding: 14px 0; color: var(--muted-foreground); text-decoration: none; }

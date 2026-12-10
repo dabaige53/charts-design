@@ -417,12 +417,27 @@ impl Targets {
     }
 }
 pub(super) fn validate_workspace_url(address: &str) -> Result<()> {
-    super::local_shares::validate_service_url(address).map_err(|_| {
+    let invalid = || {
         Error::new(
             "INVALID_CONFIG",
-            "工作区地址须使用 HTTPS，本机回环地址可以使用 HTTP",
+            "工作区地址须使用 HTTPS，本机回环地址和局域网私有 IPv4 地址可以使用 HTTP",
         )
-    })
+    };
+    let address = url::Url::parse(address).map_err(|_| invalid())?;
+    let private_ipv4 = matches!(address.host(), Some(url::Host::Ipv4(ip)) if ip.is_private());
+    if address.host().is_some()
+        && address.username().is_empty()
+        && address.password().is_none()
+        && address.query().is_none()
+        && address.fragment().is_none()
+        && (address.scheme() == "https"
+            || address.scheme() == "http"
+                && (private_ipv4 || local_publication_url(address.as_str())))
+    {
+        Ok(())
+    } else {
+        Err(invalid())
+    }
 }
 
 impl Target {
@@ -531,7 +546,7 @@ impl Target {
         let client = Client::builder()
             .timeout(Duration::from_secs(300))
             .redirect(reqwest::redirect::Policy::none());
-        let client = if local_publication_url(&self.url) {
+        let client = if url::Url::parse(&self.url).is_ok_and(|url| url.scheme() == "http") {
             client.no_proxy()
         } else {
             client

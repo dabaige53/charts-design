@@ -1,13 +1,13 @@
 import React, { useState } from "react";
 import { cn } from "cn";
-import { RotateCcw, Search, SlidersHorizontal } from "lucide-react";
+import { Search, SlidersHorizontal } from "lucide-react";
 import { Badge } from "./components/ui/badge";
 import { Field, FieldLabel } from "./components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "./components/ui/input-group";
 import { Popover, PopoverContent, PopoverTrigger } from "./components/ui/popover";
-import { ActiveFilters, DateRangeFilter, IconAction, MultiSelect, RangeFilter, type ChoiceLoader } from "./controls";
+import { ActiveFilters, DateRangeFilter, MultiSelect, RangeFilter, type ChoiceLoader } from "./controls";
 import { FilterParameters } from "./filter-parameters";
-import { filterAccessOptions } from "./filter-access";
+import { filterAccessOptions, restrictFilterValues } from "./filter-access";
 import { Button } from "./ui";
 import type { Document, Filter, ToolCall } from "./types";
 
@@ -67,7 +67,7 @@ function SelectionFilter({
       label={filter.label}
       labelHidden
       single={filter.selectionMode === "single"}
-      emptyLabel={allowedOptions?.length === 0 ? "无可用选项" : filter.required ? "请选择" : "未筛选"}
+      emptyLabel={allowedOptions?.length === 0 ? "无可用选项" : filter.required ? "请选择" : ""}
       disabled={allowedOptions?.length === 0}
       options={(allowedOptions ?? [...options, ...filter.values]).map(choiceFromValue)}
       value={filter.values.map((v) => JSON.stringify(v))}
@@ -126,7 +126,7 @@ function FilterControl({
       <DateRangeFilter
         label={f.label}
         labelHidden
-        emptyLabel={f.required ? "请选择" : undefined}
+        emptyLabel={f.required ? "请选择" : ""}
         value={range}
         onApply={(from, to) => onChange(f.id, from && to ? [from, to] : [])}
       />
@@ -136,7 +136,7 @@ function FilterControl({
       <PopoverTrigger asChild>
         <Button variant="outline" aria-label={`${f.label}范围`}>
           <span className="text-muted-foreground">{f.label}</span>
-          {f.values.length ? f.values.join(" — ") : f.required ? "请选择" : "不限"}
+          {f.values.length ? f.values.join(" — ") : f.required ? "请选择" : null}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-96 max-w-[calc(100vw-2rem)]">
@@ -161,7 +161,7 @@ export function FilterBar({
   call,
   onChange,
   onApply,
-  onReset,
+  fixedDefaults = doc.manifest.filters,
   primaryFilterIds,
   tableId,
   readOnly = false,
@@ -177,12 +177,10 @@ export function FilterBar({
   queryCall?: ToolCall;
   onChange: (id: string, values: any[]) => void;
   onApply: (updates: ReadonlyMap<string, any[]>) => void;
-  onReset: (ids: string[]) => Promise<void>;
+  fixedDefaults?: Filter[];
   primaryFilterIds?: string[];
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [resetting, setResetting] = useState(false);
-  const [resetError, setResetError] = useState("");
   const advancedId = React.useId();
   if (!filters.length) return null;
   const declared = filters.filter((f) => f.id !== "runtime-linkage");
@@ -206,17 +204,11 @@ export function FilterBar({
   const renderFilter = (filter: Filter) => (
     <FilterControl key={filter.id} filter={filter} document={doc} call={call} onChange={onChange} activeFilters={activeFilters} />
   );
-  const reset = async () => {
-    setResetting(true);
-    setResetError("");
-    try {
-      await onReset(filters.map(filter => filter.id));
-    } catch (error) {
-      setResetError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setResetting(false);
-    }
-  };
+  const configuredValues = new Map(fixedDefaults.map(filter => [filter.id, filter.values]));
+  const resetValues = new Map(filters.map(filter => [filter.id,
+    restrictFilterValues(doc.id, filter, configuredValues.get(filter.id) ?? []),
+  ]));
+  const canReset = declared.some(filter => resetValues.get(filter.id)?.length);
   return (
     <section
       aria-label="看板筛选"
@@ -241,14 +233,13 @@ export function FilterBar({
         </div>
         {!!declared.length && (
           <div role="group" aria-label="筛选操作" className="row-start-1 flex flex-nowrap items-center gap-2 justify-self-end sm:col-start-2">
-            <IconAction label="恢复默认筛选" onClick={reset} disabled={resetting} unavailable="正在恢复默认筛选" size="icon-sm">
-              <RotateCcw />
-            </IconAction>
+            {canReset && <Button variant="ghost" size="sm" aria-label="恢复默认筛选" onClick={() => onApply(resetValues)}>
+              恢复默认
+            </Button>}
             <FilterParameters call={readOnly ? queryCall : call} tableId={tableId} document={doc} filters={declared} onApply={onApply} />
           </div>
         )}
       </div>
-      {resetError && <p role="alert" className="text-xs text-destructive">{resetError}</p>}
       {!!advanced.length && (
         <div className="filter-advanced-row" data-expanded={expanded} inert={!expanded}>
           <div className="min-h-0 overflow-hidden">
@@ -271,7 +262,6 @@ export function FilterBar({
             index < 0 ? [] : filter.values.filter((_, i) => i !== index),
           );
         }}
-        onClear={reset}
       />
       </div>
       </div>

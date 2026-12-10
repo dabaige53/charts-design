@@ -197,10 +197,10 @@ export function DataTable({
                         : "none"
                     }
                   >
-                    <div className="data-table-content">{flexRender(
+                    {flexRender(
                       header.column.columnDef.header,
                       header.getContext(),
-                    )}</div>
+                    )}
                   </TableHead>
                 ))}
               </TableRow>

@@ -30,6 +30,11 @@ type NotesSnapshot = { revision: number; annotations: Config[]; independentSave:
 type Submission = Omit<Draft, "editing" | "original"> & { createdAt: string; authorName?: string; view: { revision: number; filters: Filter[] } };
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 
+function commentId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 function CommentAction({ label, children, disabled, destructive = false, onClick }: {
   label: string;
   children: ReactNode;
@@ -369,7 +374,7 @@ export function PositionComments({
       const previous = draftRef.current;
       const existing = reanchor.current || previous?.original;
       reanchor.current = null;
-      setDraft({ ...selection, id: existing?.id || draftRef.current?.id || `note-${crypto.randomUUID()}`,
+      setDraft({ ...selection, id: existing?.id || draftRef.current?.id || `note-${commentId()}`,
         text: previous?.text ?? existing?.text ?? "",
         ...(existing ? { editing: existing.id, original: existing } : {}) });
       setListOpen(false); setOpenId(null); setError(""); setHover(null);
@@ -507,7 +512,7 @@ export function PositionComments({
   const submitReply = async () => {
     if (!current || !reply.trim()) return;
     if (replyIds.current[current.id]?.text !== reply.trim())
-      replyIds.current[current.id] = { text: reply.trim(), id: crypto.randomUUID() };
+      replyIds.current[current.id] = { text: reply.trim(), id: commentId() };
     const response = replyIds.current[current.id];
     const saved = await write((items) => {
       if (!items.some((note) => note.id === current.id))

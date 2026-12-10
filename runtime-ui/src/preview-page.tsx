@@ -44,13 +44,14 @@ export function PreviewPage(props: PreviewPageProps) {
     return <p role="status" className="p-6">正在应用默认筛选…</p>;
   }
   const page = hasDefaults && resolved ? resolved : { document: initial, read };
-  return <PreviewContent {...props} {...page} />;
+  return <PreviewContent {...props} {...page} fixedDefaults={initial.manifest.filters} />;
 }
 
 function PreviewContent({
   document: initial, access = initial.annotationAccess, call, headers, initiallyOpen = false, error, primaryFilterIds, navigation,
   onFullscreen, pageFullscreen, published = false, collectionCall, queryCall, tableSettingsCall, exportData, download = browserDownload, read,
-}: PreviewPageProps & { read: ToolCall }) {
+  fixedDefaults,
+}: PreviewPageProps & { read: ToolCall; fixedDefaults: Filter[] }) {
   const runtime = useDashboardRuntime(initial, read);
   const doc = runtime.document;
   const fullscreen = onFullscreen ?? (published && document.fullscreenEnabled ? () => {
@@ -72,7 +73,7 @@ function PreviewContent({
   const filters = runtime.view.filters;
   const renderFilters = (items: Filter[], tableId?: string) => <FilterBar document={doc} filters={items}
     activeFilters={filters} call={read} readOnly queryCall={queryCall} tableId={tableId} primaryFilterIds={tableId ? undefined : primaryFilterIds}
-    onChange={runtime.setFilter} onApply={runtime.setFilters} onReset={runtime.resetFilters} />;
+    onChange={runtime.setFilter} onApply={runtime.setFilters} fixedDefaults={fixedDefaults} />;
   const exportTable = async (id: string, state: TableState | undefined) => {
     const component = doc.manifest.components[id];
     const config = doc.computed?.components[id] ?? component.config ?? component.presentation ?? {};

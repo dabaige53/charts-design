@@ -172,7 +172,7 @@ it("uses host-supplied options only when filter access is enabled", async () => 
     };
     const restricted = open();
     const control = await picker();
-    expect(control.textContent).toContain("未筛选");
+    expect(control.textContent).toBe("业务日期");
     fireEvent.click(control);
     expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["2026-12-08"]);
     fireEvent.change(screen.getByPlaceholderText("搜索选项"), { target: { value: "2026-12-07" } });
@@ -192,7 +192,7 @@ it("uses host-supplied options only when filter access is enabled", async () => 
   }
 });
 
-// @wu-test type=integration | scope=PreviewPage 发布读者筛选 | protects=跨时区重开时沿用旧默认值、隐藏项仍可选择或重置后丢失动态日期
+// @wu-test type=integration | scope=PreviewPage 发布读者筛选 | protects=跨时区重开时沿用旧默认值、隐藏项仍可选择或重置把动态日期当作固定默认值
 it("applies yesterday in dashboard time, orders visible choices and allows a reader override", async () => {
   const observer = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver");
   const resizeObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
@@ -200,7 +200,10 @@ it("applies yesterday in dashboard time, orders visible choices and allows a rea
   Object.defineProperty(globalThis, "IntersectionObserver", { configurable: true, value: VisibleObserver });
   Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: ResizeObserverStub });
   Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) });
-  const open = () => render(<TooltipProvider><PreviewPage document={dateDashboard} dataCall={createVersionReader(dateDashboard, "").call} published /></TooltipProvider>);
+  const open = (document = dateDashboard) => render(<TooltipProvider><PreviewPage document={document} dataCall={createVersionReader(document, "").call} published /></TooltipProvider>);
+  const withoutFixedDefault: Document = { ...dateDashboard, manifest: { ...dateDashboard.manifest,
+    filters: dateDashboard.manifest.filters.map(filter => ({ ...filter, values: [] })),
+  } };
   try {
     setSystemTime(new Date("2026-12-07T16:30:00Z"));
     const first = open();
@@ -208,27 +211,24 @@ it("applies yesterday in dashboard time, orders visible choices and allows a rea
     fireEvent.click(screen.getByRole("combobox", { name: /业务日期/ }));
     await screen.findByRole("option", { name: "2026-12-08" });
     expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["2026-12-08", "2026-12-07", "2026-12-06"]);
-    fireEvent.click(screen.getByRole("option", { name: "2026-12-06" }));
-    expect(await screen.findByRole("cell", { name: "2026-12-06" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("option", { name: "2026-12-08" }));
+    expect(await screen.findByRole("cell", { name: "2026-12-08" })).toBeTruthy();
     expect(screen.queryByRole("cell", { name: "2026-12-07" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "恢复默认筛选" }));
-    expect(await screen.findByRole("cell", { name: "2026-12-07" })).toBeTruthy();
+    expect(await screen.findByRole("cell", { name: "2026-12-06" })).toBeTruthy();
     first.unmount();
 
     setSystemTime(new Date("2026-12-08T16:30:00Z"));
-    const second = open();
+    const second = open(withoutFixedDefault);
     expect(await screen.findByRole("cell", { name: "2026-12-08" })).toBeTruthy();
     expect(screen.queryByRole("cell", { name: "2026-12-06" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "恢复默认筛选" })).toBeNull();
     second.unmount();
 
     setSystemTime(new Date("2026-12-09T16:30:00Z"));
-    open();
-    expect((await screen.findByRole("combobox", { name: /业务日期/ })).textContent).toContain("未筛选");
+    open(withoutFixedDefault);
+    expect((await screen.findByRole("combobox", { name: /业务日期/ })).textContent).toBe("业务日期");
     expect(await screen.findByRole("cell", { name: "2026-12-09" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "恢复默认筛选" }));
-    await waitFor(() => expect(screen.getByRole("combobox", { name: /业务日期/ }).textContent).toContain("2026-12-08"));
-    await waitFor(() => expect(Boolean(screen.queryByRole("cell", { name: "2026-12-09" }))).toBe(false));
-    expect(screen.getByRole("cell", { name: "2026-12-08" })).toBeTruthy();
   } finally {
     cleanup();
     setSystemTime();
