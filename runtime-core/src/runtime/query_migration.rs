@@ -1,50 +1,58 @@
-use charts_design_core::runtime::{
+//! Copy legacy SQLite and embedded query data into a new DuckDB-backed directory.
+use super::{
     data::LocalData,
     doctor::data_version,
-    error::{Error, Result},
+    error::{require, Error, Result},
+    exports::private_directory,
     model::inferred_fields,
 };
 use rusqlite::{params, types::ValueRef, Connection, OpenFlags};
 use serde_json::{json, Map, Value};
-use std::{
-    collections::HashMap,
-    env, fs,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashMap, fs, path::Path};
 
-const USAGE: &str =
-    "Usage: migrate_query_data <author|publication> <source-root> <new-output-root>";
-
-fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let mut args = env::args_os().skip(1);
-    let kind = args.next().ok_or(USAGE)?;
-    let source = PathBuf::from(args.next().ok_or(USAGE)?).canonicalize()?;
-    let target = PathBuf::from(args.next().ok_or(USAGE)?);
-    if args.next().is_some()
-        || target.exists()
-        || !["author", "publication"].iter().any(|v| kind == *v)
-    {
-        return Err(USAGE.into());
-    }
+pub(super) fn migrate(kind: &str, source: &Path, target: &Path) -> Result<Value> {
+    let migrate = match kind {
+        "author" => author,
+        "publication" => publication,
+        _ => {
+            return Err(Error::new(
+                "INVALID_ARGUMENT",
+                "Expected author or publication",
+            ))
+        }
+    };
+    require(
+        !target.try_exists()?,
+        "Output directory must not exist",
+        "INVALID_PATH",
+    )?;
+    let source = source.canonicalize()?;
     let parent = target
         .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+        .ok_or_else(|| invalid("missing output parent"))?
+        .canonicalize()?;
+    require(
+        !parent.starts_with(&source),
+        "Output directory must be outside the source",
+        "INVALID_PATH",
+    )?;
+    let target = parent.join(
+        target
+            .file_name()
+            .ok_or_else(|| invalid("missing output directory name"))?,
+    );
     let staging = tempfile::Builder::new()
         .prefix(".charts-migration-")
-        .tempdir_in(parent)?;
-    let summary = if kind == "author" {
-        author(&source, staging.path())?
-    } else {
-        publication(&source, staging.path())?
-    };
+        .tempdir_in(&parent)?;
+    private_directory(staging.path())?;
+    let mut summary = migrate(&source, staging.path())?;
+    summary["output"] = json!(target);
     fs::create_dir(&target)?;
     if let Err(error) = fs::rename(staging.path(), &target) {
         fs::remove_dir(&target)?;
         return Err(error.into());
     }
-    println!("{}", serde_json::to_string(&summary)?);
-    Ok(())
+    Ok(summary)
 }
 
 fn read_only(path: &Path) -> Result<Connection> {
@@ -123,6 +131,11 @@ fn author(source: &Path, target: &Path) -> Result<Value> {
                 .into_iter()
                 .flatten()
             {
+                require(
+                    reference["table"].is_null(),
+                    "Project already references DuckDB data",
+                    "QUERY_MIGRATION_UNSUPPORTED",
+                )?;
                 let source_table = source_table(reference)?;
                 let current = if let Some(current) = imported.get(&source_table) {
                     current
@@ -179,19 +192,29 @@ fn publication(source: &Path, target: &Path) -> Result<Value> {
         )?;
         let mut bundle: Value = serde_json::from_slice(&packed)?;
         let mut page: Value = serde_json::from_slice(&page)?;
+        let document = &mut bundle["document"];
+        require(
+            ["datasetRefs", "componentDataRefs"].iter().all(|key| {
+                document["snapshot"][key]
+                    .as_object()
+                    .is_none_or(Map::is_empty)
+            }),
+            "Workspaces with external query references cannot be migrated from embedded data",
+            "QUERY_MIGRATION_UNSUPPORTED",
+        )?;
         let mut query_data = json!({"datasets":{},"components":{}});
-        let (datasets, rows) = import_embedded(&data, &mut bundle["document"], &mut query_data)?;
+        let (datasets, rows) = import_embedded(&data, document, &mut query_data)?;
         dataset_count += datasets;
         row_count += rows;
         clear_component_rows(&mut page);
-        set_query_data(&mut bundle["document"], query_data)?;
+        set_query_data(document, query_data)?;
         page["snapshot"]
             .as_object_mut()
             .ok_or_else(|| invalid("invalid reader snapshot"))?
             .remove("datasets");
         page.as_object_mut().unwrap().remove("computed");
         page["progressive"] = json!(true);
-        page["dataVersion"] = json!(data_version(&bundle["document"])?);
+        page["dataVersion"] = json!(data_version(document)?);
         page["dataQueryEndpoint"] = json!(format!("read/{generation}"));
         tx.execute(
             "UPDATE current_boards SET bundle=?, page=? WHERE id=?",

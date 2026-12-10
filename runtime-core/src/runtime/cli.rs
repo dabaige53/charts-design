@@ -17,6 +17,7 @@ use std::{
 const COMMANDS: &[&str] = &[
     "init",
     "migrate-project",
+    "migrate-query-data",
     "list",
     "get",
     "validate",
@@ -69,6 +70,7 @@ Services and transfer:
   transfer --manifest FILE --project NAME --state FILE [--check-only]
 
 Maintenance commands:
+  migrate-query-data author|publication SOURCE_ROOT OUTPUT_ROOT
   cleanup                                      Process configured cloud cleanup jobs
   cleanup-server                               Serve scheduled cleanup events using CHARTS_PORT
   healthcheck [--wait-seconds 60]               Check the local CHARTS_PORT endpoint
@@ -250,6 +252,7 @@ pub fn parse(args: &[String]) -> Result<Value> {
         "init" | "get" | "validate" | "history" | "patch" | "submit" | "restore" | "export"
         | "import" | "import-workspace" | "call" | "remote" => 1,
         "share" => 2,
+        "migrate-query-data" => 3,
         _ => 0,
     };
     let file_validation = command == "validate" && options.get("file").is_some();
@@ -276,6 +279,11 @@ pub fn parse(args: &[String]) -> Result<Value> {
     if count == 2 {
         options["project"] = json!(positionals[0]);
         options["dashboard"] = json!(positionals[1]);
+    }
+    if command == "migrate-query-data" {
+        options["kind"] = json!(positionals[0]);
+        options["source"] = json!(positionals[1]);
+        options["output"] = json!(positionals[2]);
     }
     Ok(options)
 }
@@ -323,6 +331,15 @@ pub fn run(args: &[String]) -> Result<()> {
     }
     let options = parse(args)?;
     let command = string(&options, "command")?;
+    if command == "migrate-query-data" {
+        let receipt = super::query_migration::migrate(
+            string(&options, "kind")?,
+            &path(string(&options, "source")?)?,
+            &path(string(&options, "output")?)?,
+        )?;
+        println!("{receipt}");
+        return Ok(());
+    }
     if command == "validate" && options.get("file").is_some() {
         let value = json_input(string(&options, "file")?)?;
         model::validate(value.get("document").unwrap_or(&value))?;

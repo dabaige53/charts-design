@@ -6,10 +6,6 @@ rust-version = "1.91.1"
 publish = false
 
 [[example]]
-name = "migrate_query_data"
-path = "../docs/migrations/duckdb/migrate.rs"
-
-[[example]]
 name = "workspace_duckdb_fixture"
 path = "../tests/integration/fixtures/workspace-duckdb.rs"
 

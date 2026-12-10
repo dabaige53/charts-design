@@ -17,6 +17,152 @@ fn invoke(root: &Path, values: &[&str]) -> charts_design_core::runtime::error::R
     cli::run(&arguments)
 }
 
+// @wu-test type=integration | scope=migrate-query-data author and publication | protects=迁移丢失查询行、既有读者密钥和筛选记录，或覆盖原目录和已有目标
+#[test]
+fn cli_migrates_legacy_query_data() {
+    use charts_design_core::runtime::data::LocalData;
+    use rusqlite::{params, Connection};
+    use std::process::Command;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let rows = vec![json!({"amount":4,"region":null}), json!({"amount":7})];
+    let fields = json!({"amount":{"type":"number"},"region":{"type":"string"}});
+    let mut document = model::apply_operations(
+        &model::new_document("sales", "Sales").unwrap(),
+        &[
+            json!({"op":"put_source","id":"fixture","value":{"kind":"fixture","name":"Sales"}}),
+            json!({"op":"put_dataset","id":"sales","meta":{"sourceId":"fixture","fields":fields},"rows":rows}),
+            json!({"op":"put_component","id":"detail","value":{"kind":"table","title":"Sales","datasetId":"sales"}}),
+        ],
+    )
+    .unwrap();
+    document["revision"] = json!(1);
+    let migrate = |kind: &str, source: &Path, target: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_charts-design-core"))
+            .current_dir(root)
+            .args(["migrate-query-data", kind])
+            .arg(source)
+            .arg(target)
+            .output()
+            .unwrap()
+    };
+    let author = root.join("author");
+    fs::create_dir_all(author.join("dashboards")).unwrap();
+    let legacy = LocalData::new(Some(&author.join("data"))).unwrap();
+    let mut author_document = document.clone();
+    author_document["snapshot"]["datasetRefs"]["sales"] =
+        legacy.import_rows(&rows, &fields).unwrap();
+    author_document["snapshot"]["datasets"] = json!({});
+    let author_db = author.join("dashboards/dashboards.sqlite3");
+    {
+        let db = Connection::open(&author_db).unwrap();
+        db.execute_batch(
+            "CREATE TABLE boards(id TEXT PRIMARY KEY,revision INTEGER,document TEXT);",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO boards VALUES ('sales',1,?)",
+            [author_document.to_string()],
+        )
+        .unwrap();
+    }
+    assert!(!migrate("author", &author, &author.join("nested"))
+        .status
+        .success());
+    assert!(!author.join("nested").exists());
+    let author_out = root.join("author-updated");
+    let publication = root.join("publication");
+    fs::create_dir(&publication).unwrap();
+    let publication_db = publication.join("current.sqlite3");
+    {
+        let db = Connection::open(&publication_db).unwrap();
+        db.execute_batch(
+            "CREATE TABLE current_boards(id TEXT,access_key TEXT,bundle BLOB,page BLOB,generation TEXT);
+             CREATE TABLE saved_queries(id TEXT);
+             INSERT INTO saved_queries VALUES ('saved-filter');",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO current_boards VALUES ('sales','fixture-key',?,?,'generation')",
+            params![
+                serde_json::to_vec(&json!({ "document": document })).unwrap(),
+                serde_json::to_vec(&document).unwrap()
+            ],
+        )
+        .unwrap();
+    }
+    let publication_out = root.join("publication-updated");
+    for (kind, source, target, source_db) in [
+        ("author", &author, &author_out, &author_db),
+        (
+            "publication",
+            &publication,
+            &publication_out,
+            &publication_db,
+        ),
+    ] {
+        let original = fs::read(source_db).unwrap();
+        let outcome = migrate(kind, source, target);
+        assert!(
+            outcome.status.success(),
+            "{}",
+            String::from_utf8_lossy(&outcome.stderr)
+        );
+        let receipt: Value = serde_json::from_slice(&outcome.stdout).unwrap();
+        assert_eq!(receipt["boards"], 1);
+        assert_eq!(receipt["datasets"], 1);
+        assert_eq!(receipt["rows"], 2);
+        assert_eq!(receipt["output"], json!(target.canonicalize().unwrap()));
+        assert_eq!(fs::read(source_db).unwrap(), original);
+        assert!(!migrate(kind, source, target).status.success());
+    }
+    let service = Service::new(&root.join("runtime"), Some(&author_out)).unwrap();
+    let result = service
+        .call(
+            "component_data",
+            &json!({"dashboardId":"sales","componentId":"detail"}),
+        )
+        .unwrap();
+    assert_eq!(result["rows"], json!(rows));
+
+    let db = Connection::open(publication_out.join("current.sqlite3")).unwrap();
+    let (key, bundle, page): (String, Vec<u8>, Vec<u8>) = db
+        .query_row(
+            "SELECT access_key,bundle,page FROM current_boards WHERE id='sales'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(key, "fixture-key");
+    assert_eq!(
+        db.query_row("SELECT id FROM saved_queries", [], |row| row
+            .get::<_, String>(0))
+            .unwrap(),
+        "saved-filter"
+    );
+    let page: Value = serde_json::from_slice(&page).unwrap();
+    assert_eq!(page["dataQueryEndpoint"], "read/generation");
+    assert!(page["snapshot"].get("datasets").is_none());
+    let bundle: Value = serde_json::from_slice(&bundle).unwrap();
+    let migrated = LocalData::new_query_store(&publication_out.join("data")).unwrap();
+    let mut publication_rows = Vec::new();
+    migrated
+        .for_each_row(
+            &bundle["document"]["snapshot"]["datasetRefs"]["sales"],
+            &[],
+            None,
+            &[],
+            "",
+            |row| {
+                publication_rows.push(row);
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(publication_rows, rows);
+}
+
 // @wu-test type=boundary | scope=native CLI parsing | protects=invalid numeric arguments or command-specific options reach stateful operations
 #[test]
 fn cli_rejects_invalid_flags_and_preserves_repeated_and_literal_arguments() {

@@ -1,6 +1,6 @@
 ---
 name: workspace-operations
-description: 通过 Charts Design MCP 查找已配置的发布工作区地址、默认目标、已发布项目、看板固定预览链接和采集状态。适用于工作区运维查询及更新已知的连接地址。
+description: 查询 Charts Design 发布工作区地址、已发布看板、固定预览链接和采集状态，更新已知连接地址，或用 CLI 迁移旧发布工作区。
 ---
 
 # Charts Design 工作区运维
@@ -23,3 +23,15 @@ description: 通过 Charts Design MCP 查找已配置的发布工作区地址、
 用户明确要求修改地址时，先从 `workspace_targets` 核对目标名称。仅当当前环境能访问 **MCP 进程实际使用**、且获授权修改的 `CHARTS_PUBLICATION_TARGETS` 配置文件时，更新对应 `workspaces.<名称>.url`，保留其他目标、`defaultWorkspace` 和 `tokenEnv`。远端用 HTTPS，回环地址可用 HTTP。重新调用 `workspace_targets` 确认新地址。无法访问该配置时，报告工作区名称和需要由部署者更新的字段。
 
 如果用户要更改**读者预览链接的域名**，需要更新发布服务的 `publicUrl`，并让新域名的 HTTPS 代理指向该服务。配置生效后，用 `workspace_catalog` 查询对应看板的 `viewUrl`，核对返回的域名。
+
+## 迁移旧发布工作区
+
+旧版本的本机或服务器发布工作区使用 `current.sqlite3` 保存内嵌数据。确认工作区已停止写入后，用随产品安装的 CLI 迁移到独立的新目录。输出目录须尚未存在，父目录须已存在。直接安装原生程序时，将命令名换成 `charts-design-core`。
+
+```sh
+charts-design-runtime migrate-query-data publication "/absolute/old/workspace" "/absolute/new/workspace"
+```
+
+命令保留固定读者链接的访问密钥、批注、已保存筛选、列设置和采集计划。返回看板数、数据集数、行数及输出路径。用目标版本的服务在隔离环境打开新目录，核对固定链接、筛选和导出，再按用户指定的范围切换服务目录。服务的运行目录和采集凭据仍由部署配置提供。
+
+迁移原项目时使用同一命令的 `author` 模式。该模式迁移当前看板，不迁移旧修订和检查点。
