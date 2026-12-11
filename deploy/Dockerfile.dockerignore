@@ -4,6 +4,7 @@
 !runtime-core/**
 !runtime-ui/
 !runtime-ui/**
+!docs/migrations/redesign-dashboard-project-prompt.md
 !deploy/
 !deploy/workspace.example.json
 **/node_modules
