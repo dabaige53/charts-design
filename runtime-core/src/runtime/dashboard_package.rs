@@ -578,9 +578,9 @@ fn validate_bundle(bundle: &Bundle) -> Result<()> {
                 .flatten()
                 .all(|(_, component)| {
                     component["family"] != "table"
-                        || !component["config"]["rows"]
+                        || component["config"]["rows"]
                             .as_array()
-                            .is_some_and(|rows| !rows.is_empty())
+                            .is_none_or(Vec::is_empty)
                 }),
         "看板包必须使用 DuckDB 数据引用",
         "QUERY_DATA_REQUIRED",

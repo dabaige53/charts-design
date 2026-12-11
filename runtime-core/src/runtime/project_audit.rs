@@ -375,9 +375,9 @@ fn audit_dataset_sources(
         match source["kind"].as_str() {
             Some("query")
                 if ["sql", "id", "executedAt", "engine"].iter().any(|name| {
-                    !query[*name]
+                    query[*name]
                         .as_str()
-                        .is_some_and(|value| !value.trim().is_empty())
+                        .is_none_or(|value| value.trim().is_empty())
                 }) =>
             {
                 report.data(
@@ -428,9 +428,9 @@ fn audit_dataset_sources(
             if source["kind"] != "query"
                 || !model::SQL_SOURCE_ENGINES
                     .contains(&query["engine"].as_str().unwrap_or_default())
-                || !query["connection"]
+                || query["connection"]
                     .as_str()
-                    .is_some_and(|value| !value.trim().is_empty())
+                    .is_none_or(|value| value.trim().is_empty())
             {
                 report.data(
                     "error",
