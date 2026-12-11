@@ -1519,7 +1519,7 @@ fn active_filters(
 }
 pub use super::store::semantic_diff;
 
-fn compact_records(result: &mut Value) {
+pub(super) fn compact_records(result: &mut Value) {
     let computed = if result.get("computed").is_some() {
         result.get_mut("computed")
     } else {

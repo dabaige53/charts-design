@@ -137,7 +137,7 @@ export function DashboardApp({
     blocked: editing || annotationBusy || notesOpen || runtime.saving,
     reload: runtime.reload, setError: runtime.setError,
   });
-  const dataUpdate = !readOnly && !staticMode && doc.publicationAvailable !== false ? <DataUpdate key={doc.id} call={call} dashboardId={doc.id}
+  const dataUpdate = !readOnly && !staticMode && doc.publicationAvailable !== false ? <DataUpdate key={JSON.stringify([doc.dashboardId, doc.id])} call={call} dashboardId={doc.dashboardId}
     disabled={editing || runtime.saving || annotationBusy || notesOpen} liveReload={liveData ? runtime.reload : undefined} /> : undefined;
   if (readOnly) return <PreviewPage key={doc.id} document={doc} access={annotationAccess} call={annotationCall || call}
     headers={annotationHeaders} initiallyOpen={annotationsInitiallyOpen}

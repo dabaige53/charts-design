@@ -50,7 +50,7 @@ fn cron_schedule_uses_configured_zone_and_skips_weekends() {
         cron.next_due(after).unwrap(),
         Some(timestamp("2026-12-07T01:00:00Z"))
     );
-    assert_eq!(cron.disabled().next_due(after).unwrap(), None);
+    assert_eq!(cron.with_enabled(false).next_due(after).unwrap(), None);
     let invalid = Schedule::Cron {
         enabled: true,
         expression: "0 0 9 * * 1-5".into(),

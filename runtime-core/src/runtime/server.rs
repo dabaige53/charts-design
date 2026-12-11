@@ -912,7 +912,8 @@ impl RemoteServer {
                 }
             }
         }
-        if ["dashboard_get", "dashboard_preview"].contains(&name) && result["document"].is_object()
+        if ["page_get", "page_preview", "dashboard_preview"].contains(&name)
+            && result["document"].is_object()
         {
             result["document"]["publicationAvailable"] = json!(principal.admin);
         }

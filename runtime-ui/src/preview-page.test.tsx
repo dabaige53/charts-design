@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, mock, setSystemTime } from "bun:test";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { DataUpdate } from "./publication-refresh";
@@ -6,8 +6,10 @@ import { WorkspaceCatalog, WorkspacePublish } from "./workspace-center";
 import { Dialog, DialogContent, DialogTitle } from "./components/ui/dialog";
 import { WebAccess } from "./web-access";
 import { PreviewPage } from "./preview-page";
+import { PublishedPage } from "./published-preview";
 import { createVersionReader } from "./cos-client";
 import { resolveFilterDefaults } from "./filter-defaults";
+import { useDashboardRuntime } from "./runtime";
 import type { Config, Document } from "./types";
 import type { Download } from "./host";
 
@@ -27,7 +29,7 @@ class ResizeObserverStub {
 // @wu-test type=integration | scope=PreviewPage 发布预览 | protects=表格及明细导出丢失后续页、遗留旧筛选，或读者无法保存发布页列配置
 it("downloads chart data and all matching table pages using the latest filters", async () => {
   const doc: Document = {
-    id: "sales", revision: 1, readerTableSettingsEndpoint: "table-settings/generation",
+    id: "sales", revision: 1, tableSettingsEndpoint: "table-settings/generation",
     manifest: {
       title: "门店看板",
       metrics: {}, layout: {},
@@ -106,7 +108,7 @@ it("downloads chart data and all matching table pages using the latest filters",
     fireEvent.click(settings.getByRole("checkbox", { name: "地区" }));
     fireEvent.click(settings.getByRole("button", { name: "保存列配置" }));
     expect(tableSettingsCall).toHaveBeenCalledWith("table-settings/generation", {
-      componentId: "orders", columns: ["order", "region", "internal"], visible: ["order"],
+      componentId: "orders", settings: { columns: ["order", "region", "internal"], visible: ["order"] },
     });
     fireEvent.keyDown(settings.getByRole("button", { name: "保存列配置" }), { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "自定义列配置" })).toBeNull());
@@ -147,6 +149,177 @@ const dateDashboard: Document = {
   },
   snapshot: { datasets: { sales: ["06", "07", "08", "09"].map(day => ({ day: `2026-12-${day}` })) } },
 };
+
+describe("fixed published reader", () => {
+  const replacements = [
+    [globalThis, "IntersectionObserver", VisibleObserver],
+    [globalThis, "ResizeObserver", ResizeObserverStub],
+    [window, "matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} })],
+  ] as const;
+  const previous = replacements.map(([target, key]) => Object.getOwnPropertyDescriptor(target, key));
+  beforeAll(() => replacements.forEach(([target, key, value]) => {
+    Object.defineProperty(target, key, { configurable: true, value });
+  }));
+  afterAll(() => replacements.forEach(([target, key], index) => {
+    if (previous[index]) Object.defineProperty(target, key, previous[index]!);
+    else Reflect.deleteProperty(target, key);
+  }));
+  afterEach(cleanup);
+
+  // @wu-test type=integration | scope=useDashboardRuntime 发布版本读取 | protects=紧凑图表记录未展开导致图表收不到类别和数值
+  it("expands packed records before merging a reader patch", async () => {
+    const doc: Document = { ...dateDashboard, manifest: { ...dateDashboard.manifest, filters: [],
+      components: { trend: { kind: "chart", title: "趋势", datasetId: "sales" } },
+    } };
+    const call = mock(async () => ({
+      id: doc.id, revision: doc.revision,
+      computed: { components: { trend: { data: { packedRecords: {
+        keys: ["revenue"], rows: [["华东", "销售", 42]],
+      } } } } },
+    }));
+    const { result } = renderHook(() => useDashboardRuntime(doc, call));
+    act(() => result.current.activate("trend"));
+    await waitFor(() => expect(result.current.document.computed?.components.trend.data.records).toEqual([
+      { category: "华东", series: "销售", values: { revenue: 42 } },
+    ]));
+  });
+
+  // @wu-test type=integration | scope=PreviewPage 旧表格的查询和 CSV | protects=只引用组件数据的旧表格无法交互或导出包含未定义及隐藏列
+  it("exports the actual visible legacy table columns with its search and row sorting", async () => {
+    const componentId = "orders";
+    const doc: Document = {
+      ...dateDashboard,
+      manifest: { ...dateDashboard.manifest, filters: [], components: {
+        orders: { kind: "legacy", family: "table", title: "订单" },
+      } },
+      snapshot: { componentDataRefs: { orders: { version: "current" } } },
+      readerTableSettings: { orders: { columns: ["removed", "region"], visible: ["day", "region", "removed"] } },
+    };
+    const dataCall = mock(async (name: string, args?: Config) => {
+      if (name !== "page_view") throw Error(`Unexpected read ${name}`);
+      return {
+        id: doc.id, revision: doc.revision,
+        computed: {
+          tables: { orders: { ...args?.tableStates.orders, totalRows: 1 } },
+          components: { orders: {
+            columns: [{ key: "day", title: "日期" }, { key: "region", title: "地区" }, { key: "internal", title: "备注" }],
+            rows: [{ day: "2026-12-07", region: "华东", internal: "隐藏" }],
+          } },
+        },
+      };
+    });
+    const exportData = mock(async (_args: Config) => new Blob(["地区,日期\r\n华东,2026-12-07"], { type: "text/csv" }));
+    const download = mock(async ({ blob }: Parameters<Download>[0]) => { expect(await blob.text()).toContain("华东,2026-12-07"); });
+    render(<TooltipProvider><PreviewPage document={doc} dataCall={dataCall} published exportData={exportData} download={download} /></TooltipProvider>);
+    await screen.findByRole("cell", { name: "华东" });
+    expect(screen.getAllByRole("columnheader").map(header => header.textContent)).toEqual(["地区", "日期"]);
+    expect(dataCall).toHaveBeenCalledWith("page_view", expect.objectContaining({ componentIds: [componentId] }));
+    fireEvent.click(screen.getByRole("button", { name: "日期" }));
+    fireEvent.click(screen.getByRole("button", { name: "日期" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "搜索本表" }), { target: { value: "华东" } });
+    fireEvent.click(screen.getByRole("button", { name: "导出 CSV" }));
+    expect(exportData).toHaveBeenCalledWith(expect.objectContaining({
+      componentId, columns: ["region", "day"], search: "华东", sort: [{ field: "day", direction: "desc" }],
+    }));
+    await waitFor(() => expect(download).toHaveBeenCalledWith(expect.objectContaining({ name: "orders.csv", mimeType: "text/csv" })));
+  });
+
+  // @wu-test type=integration | scope=PublishedPage 版本恢复和页面切换 | protects=旧版本请求只能重复失败、新版本沿用旧默认筛选或切页后保留上页表格状态
+  it("reloads a stale generation through the fixed link and resets table state on page changes", async () => {
+    const oldUrl = window.location.href;
+    const oldTitle = document.title;
+    const oldFetch = globalThis.fetch;
+    const makePage = (id: string, title: string, generation: string, dayOffset: number) => ({
+      ...dateDashboard, id, dashboardId: "board", generation,
+      pages: [{ id: "sales", title: "销售" }, { id: "detail", title: "明细" }],
+      dataQueryEndpoint: `pages/${id}/read/${generation}`,
+      manifest: { ...dateDashboard.manifest, title, filters: dateDashboard.manifest.filters.map(filter => ({
+        ...filter, hiddenOptions: [], defaultExpression: `addDays(today(), ${dayOffset})`,
+      })) },
+    });
+    const initial = makePage("sales", "旧版销售", "old", -1);
+    const updated = makePage("sales", "新版销售", "new", -2);
+    const detail = makePage("detail", "明细", "new", -3);
+    const reads: { path: string; args: Config }[] = [];
+    let finishDefaults!: (response: Response) => void;
+    const newDefaults = new Promise<Response>(resolve => { finishDefaults = resolve; });
+    const request = mock(async (target: URL, init?: RequestInit) => {
+      const path = target.pathname;
+      if (path.endsWith("/sales/page.json")) return Response.json(updated);
+      if (path.endsWith("/detail/page.json")) return Response.json(detail);
+      const args = JSON.parse(String(init?.body));
+      reads.push({ path, args });
+      if (path.endsWith("/sales/read/new/page_filter_options")) return newDefaults;
+      if (path.endsWith("/page_filter_options")) return Response.json({ values: [args.search], hasMore: false });
+      if (path.endsWith("/old/page_view") && args.tableStates.orders.keyword)
+        return Response.json({ error: { code: "PUBLICATION_CHANGED" } }, { status: 409 });
+      if (path.endsWith("/page_view")) {
+        const page = path.includes("/detail/") ? detail : path.includes("/old/") ? initial : updated;
+        return Response.json({
+          id: page.id, revision: page.revision,
+          computed: {
+            tables: { orders: { ...args.tableStates.orders, totalRows: 1 } },
+            components: { orders: {
+              columns: [{ key: "day", title: "日期" }], rows: [{ day: args.filters[0].values[0] }],
+            } },
+          },
+        });
+      }
+      throw Error(`Unexpected request ${path}`);
+    });
+    try {
+      window.history.replaceState(null, "", "/dashboard/board/key/");
+      setSystemTime(new Date("2026-12-10T00:00:00Z"));
+      globalThis.fetch = request as unknown as typeof fetch;
+      render(<TooltipProvider><PublishedPage initial={initial} /></TooltipProvider>);
+      const oldCell = await screen.findByRole("cell", { name: "2026-12-09" });
+      const oldSort = screen.getByRole("button", { name: "日期" });
+      fireEvent.change(screen.getByRole("searchbox", { name: "搜索本表" }), { target: { value: "触发旧版本请求" } });
+      fireEvent.click(await screen.findByRole("button", { name: "加载最新版本" }));
+      await screen.findByText("正在应用默认筛选…");
+      expect(oldCell.isConnected).toBe(true);
+      expect(oldCell.textContent).toBe("2026-12-09");
+      fireEvent.click(oldSort);
+      await act(async () => { finishDefaults(Response.json({ values: ["2026-12-08"], hasMore: false })); });
+      await screen.findByRole("cell", { name: "2026-12-08" });
+      expect(reads.find(read => read.path.endsWith("/sales/read/new/page_filter_options"))?.args.search).toBe("2026-12-08");
+      expect(reads.filter(read => read.path.endsWith("/old/page_view"))).toHaveLength(2);
+      fireEvent.change(screen.getByRole("searchbox", { name: "搜索本表" }), { target: { value: "当前页搜索" } });
+      fireEvent.keyDown(screen.getByRole("combobox", { name: "切换页面" }), { key: "ArrowDown" });
+      fireEvent.click(await screen.findByRole("option", { name: "明细" }));
+      await screen.findByRole("cell", { name: "2026-12-07" });
+      expect((screen.getByRole("searchbox", { name: "搜索本表" }) as HTMLInputElement).value).toBe("");
+      expect(window.location.search).toBe("?page=detail");
+    } finally {
+      cleanup();
+      setSystemTime();
+      window.history.replaceState(null, "", oldUrl);
+      document.title = oldTitle;
+      globalThis.fetch = oldFetch;
+    }
+  });
+
+  // @wu-test type=integration | scope=ReportView 和 ComponentView 的发布资源 URL | protects=页内图片和附件走错页面或外链和页内锚点被改写
+  it("resolves explicit page asset references in report and text Markdown", async () => {
+    const doc: Document = {
+      ...dateDashboard,
+      pageAssetsEndpoint: "/dashboard/board/key/pages/sales/assets",
+      manifest: { ...dateDashboard.manifest, viewMode: "report", filters: [],
+        components: { note: { kind: "text", title: "说明", text: "![说明图片](assets/text.png) [外部](https://example.com/assets/file.csv)" } },
+        report: { markdown: "![报告图片](assets/report.png) [下载](./assets/data.csv?download=1) [本页](#section)\n\n```chart\n{\"componentId\":\"note\"}\n```" },
+      },
+    };
+    const read = mock(async () => { throw Error("Text and assets need no data query"); });
+    render(<TooltipProvider><PreviewPage document={doc} dataCall={read} published /></TooltipProvider>);
+    const prefix = "/dashboard/board/key/pages/sales/assets/";
+    expect(screen.getByRole("img", { name: "报告图片" }).getAttribute("src")).toBe(prefix + "report.png");
+    expect(screen.getByRole("img", { name: "说明图片" }).getAttribute("src")).toBe(prefix + "text.png");
+    expect(screen.getByRole("link", { name: "下载" }).getAttribute("href")).toBe(prefix + "data.csv?download=1");
+    expect(screen.getByRole("link", { name: "外部" }).getAttribute("href")).toBe("https://example.com/assets/file.csv");
+    expect(screen.getByRole("link", { name: "本页" }).getAttribute("href")).toBe("#section");
+    expect(read).not.toHaveBeenCalled();
+  });
+});
 
 // @wu-test type=integration | scope=PreviewPage 筛选选项权限 | protects=未启用时丢失原选项或启用后显示其他用户的选项与默认值
 it("uses host-supplied options only when filter access is enabled", async () => {
@@ -269,14 +442,15 @@ it("clears invalid date defaults and evaluates a valid date range", async () => 
 // @wu-test type=integration | scope=PreviewPage 发布链接的采集配置 | protects=读者看不到定时规则、可以修改规则或采集后不刷新日志
 it("shows the published schedule read-only and lets readers collect", async () => {
   const doc: Document = {
-    id: "sales", revision: 1,
+    id: "overview", dashboardId: "sales", revision: 1,
     manifest: { title: "原版本", components: {}, metrics: {}, datasets: {}, layout: {}, filters: [] },
     snapshot: { datasets: {}, updatedAt: "2026-12-01T00:00:00Z" },
   };
   let collected = false;
   const call = mock(async (name: string, _args?: Config) => {
     if (name === "workspace_collection_status") return {
-      canCollect: true, collector: { entry: "collect.sh" },
+      state: "published", canCollect: true, dashboardId: "sales", targetWorkspace: "east",
+      dataUpdatedAt: "2026-12-01T00:00:00Z", collector: { entry: "collect.sh" },
       schedule: { mode: "cron", enabled: true, expression: "0 9 * * 1-5", timeZone: "Asia/Shanghai" },
       nextRunAt: "2026-12-03T01:00:00Z", logs: [{
       startedAt: "2026-12-01T00:00:00Z", durationMs: collected ? 50 : 42, status: "success", trigger: "manual",
@@ -296,6 +470,7 @@ it("shows the published schedule read-only and lets readers collect", async () =
     expect(call).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "采集配置" }));
     expect(await screen.findByRole("cell", { name: "42 ms" })).toBeTruthy();
+    expect(call).toHaveBeenCalledWith("workspace_collection_status", { dashboardId: "sales" });
     const panel = within(screen.getByRole("dialog", { name: "采集配置" }));
     const toggle = panel.getByRole<HTMLButtonElement>("switch", { name: "定时采集" });
     expect(toggle.getAttribute("aria-checked")).toBe("true");
@@ -591,13 +766,14 @@ describe("工作区发布和查看", () => {
     expect(screen.queryByTitle("本地页面只读页面")).toBeNull();
   });
 
-  // @wu-test type=integration | scope=项目编辑页数据更新 | protects=打开菜单触发采集、误更新其他看板或旧发布服务的间隔无法保存和关闭
+  // @wu-test type=integration | scope=项目编辑页数据更新 | protects=打开菜单触发采集、误更新其他看板、关闭规则时丢失已保存的间隔
   it("opens the editor collection menu and updates the resolved publication", async () => {
-    let seconds = 3600;
+    let schedule = { mode: "interval", enabled: true, intervalSeconds: 3600 };
     const target = { targetWorkspace: "east", dashboardId: "board-published" };
     const call = mock(async (name: string, args?: Config) => {
-      if (name === "workspace_collection_status") return { ...target, state: "published", collector: { entry: "scripts/sales.sh" }, intervalSeconds: seconds, logs: [] };
-      if (name === "workspace_schedule") seconds = args!.intervalSeconds;
+      if (name === "workspace_collection_status") return { ...target, state: "published", canCollect: true,
+        collector: { entry: "scripts/sales.sh" }, schedule, dataUpdatedAt: null, nextRunAt: null, logs: [] };
+      if (name === "workspace_schedule") schedule = { mode: "interval", enabled: args!.enabled, intervalSeconds: args!.intervalSeconds };
       return {};
     });
     render(<DataUpdate call={call} dashboardId="sales" />);
@@ -615,27 +791,27 @@ describe("工作区发布和查看", () => {
     fireEvent.keyDown(interval, { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("option", { name: "每 15 分钟" }));
     fireEvent.click(screen.getByRole("button", { name: "保存规则" }));
-    await waitFor(() => expect(call).toHaveBeenCalledWith("workspace_schedule", { ...target, intervalSeconds: 900 }));
+    await waitFor(() => expect(call).toHaveBeenCalledWith("workspace_schedule", { ...target, enabled: true, intervalSeconds: 900 }));
     await waitFor(() => expect((screen.getByRole("switch") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole("switch"));
     await waitFor(() => expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false"));
-    expect(call).toHaveBeenCalledWith("workspace_schedule", { ...target, intervalSeconds: 0 });
+    expect(call).toHaveBeenCalledWith("workspace_schedule", { ...target, enabled: false, intervalSeconds: 900 });
     fireEvent.click(screen.getByRole("button", { name: "关闭采集配置" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "采集配置" })).toBeNull());
   });
 
   // @wu-test type=integration | scope=采集配置 Cron 规则 | protects=保存时丢失表达式或时区、用设备时区显示下次采集或日志无法区分失败原因
   it("saves the Cron rule and displays the next run in its configured time zone", async () => {
-    const savedCron = { mode: "cron", enabled: true, expression: "0 9 * * 1-5", timeZone: "Asia/Shanghai" };
+    const cron = { expression: "0 9 * * 1-5", timeZone: "Asia/Shanghai" };
     const target = { targetWorkspace: "east", dashboardId: "board-published" };
     let schedule: Config = { mode: "interval", enabled: true, intervalSeconds: 3600 };
     const call = mock(async (name: string, args?: Config) => {
       if (name === "workspace_collection_status") return {
-        ...target, state: "published", collector: { entry: "collect.sh" }, schedule,
-        nextRunAt: schedule.mode === "cron" ? "2026-12-03T01:00:00+00:00" : undefined,
-        logs: [{ startedAt: "2026-12-01T01:00:00Z", trigger: "scheduled", status: "failed", durationMs: 30000, error: "COLLECTOR_TIMEOUT" }],
+        ...target, state: "published", canCollect: true, collector: { entry: "collect.sh" }, schedule, dataUpdatedAt: null,
+        nextRunAt: schedule.mode === "cron" ? "2026-12-03T01:00:00+00:00" : null,
+        logs: [{ startedAt: "2026-12-01T01:00:00Z", trigger: "scheduled", status: "failed", durationMs: 30000, errorCode: "COLLECTOR_TIMEOUT" }],
       };
-      if (name === "workspace_schedule") { schedule = args!.schedule; return { schedule }; }
+      if (name === "workspace_schedule") { schedule = { mode: "cron", enabled: args!.enabled, ...args!.cron }; return { schedule }; }
       throw Error(`Unexpected tool ${name}`);
     });
     render(<DataUpdate call={call} dashboardId="sales" />);
@@ -643,12 +819,12 @@ describe("工作区发布和查看", () => {
     const mode = await screen.findByRole("combobox", { name: "调度方式" });
     fireEvent.keyDown(mode, { key: "ArrowDown" });
     fireEvent.click(await screen.findByRole("option", { name: "Cron 表达式" }));
-    fireEvent.change(screen.getByLabelText("表达式"), { target: { value: savedCron.expression } });
+    fireEvent.change(screen.getByLabelText("表达式"), { target: { value: cron.expression } });
     fireEvent.keyDown(screen.getByRole("combobox", { name: "时区" }), { key: "ArrowDown" });
-    fireEvent.click(await screen.findByRole("option", { name: savedCron.timeZone }));
+    fireEvent.click(await screen.findByRole("option", { name: cron.timeZone }));
     fireEvent.click(screen.getByRole("button", { name: "保存规则" }));
     expect(await screen.findByText("2026-12-03 09:00")).toBeTruthy();
-    expect(call).toHaveBeenCalledWith("workspace_schedule", { ...target, schedule: savedCron });
+    expect(call).toHaveBeenCalledWith("workspace_schedule", { ...target, enabled: true, cron });
     expect(screen.getByRole("cell", { name: "失败 · 执行超时" })).toBeTruthy();
   });
 });

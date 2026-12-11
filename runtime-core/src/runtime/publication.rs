@@ -725,29 +725,27 @@ pub(super) fn build_reader_page(
         page.page_id
     ));
     doc["collectionEndpoint"] = json!("collection");
-    doc["annotationAccess"] = json!({
-        "mode": "comment",
-        "canAnnotate": true,
-        "canManageAnnotations": true,
-        "endpoint": format!("pages/{}/annotations/{generation}", page.page_id),
-    });
+    doc["annotationAccess"] =
+        reader_annotation_access(&bundle.dashboard_id, &page.page_id, generation);
+    doc["pageAssetsEndpoint"] = json!(format!("pages/{}/assets", page.page_id));
     doc["statisticalArtifacts"] =
         statistics::statistical_artifacts(&service.store.statistical_document(&doc)?);
     Ok(doc)
 }
 
-pub(super) fn reader_collection_summary(
-    collector: Option<&Value>,
-    due: Option<i64>,
-    updated_at: Option<&str>,
-    runs: &[Value],
+pub(super) fn reader_annotation_access(
+    dashboard_id: &str,
+    page_id: &str,
+    generation: &str,
 ) -> Value {
     json!({
-        "configured": collector.is_some_and(|v| !v.is_null()),
-        "collector": collector.cloned().unwrap_or(Value::Null),
-        "nextRunAt": super::publication_schedule::next_run_at(due),
-        "updatedAt": updated_at,
-        "runs": runs,
+        "mode": "comment",
+        "canRead": true,
+        "canAnnotate": true,
+        "canManageAnnotations": true,
+        "scope": format!("published:{dashboard_id}:{page_id}"),
+        "author": {"name": "访客", "verified": false},
+        "endpoint": format!("pages/{page_id}/annotations/{generation}"),
     })
 }
 
@@ -777,7 +775,7 @@ pub(super) fn sync_page_feedback(
 pub(super) fn reader_collection(service: &Service, tool: &str, args: &Value) -> Result<Value> {
     let manifest = service.store.manifest()?;
     let targets = Targets::load(service.project_root.as_deref())?;
-    let (_, target) = targets.resolve(args["targetWorkspace"].as_str())?;
+    let (workspace_name, target) = targets.resolve(args["targetWorkspace"].as_str())?;
     if tool == READER_COLLECT {
         target.request(
             reqwest::Method::POST,
@@ -785,11 +783,13 @@ pub(super) fn reader_collection(service: &Service, tool: &str, args: &Value) -> 
             None,
         )
     } else {
-        target.request(
+        let mut status = target.request(
             reqwest::Method::GET,
             &format!("/api/dashboards/{}/collection", manifest.dashboard_id),
             None,
-        )
+        )?;
+        status["targetWorkspace"] = json!(workspace_name);
+        Ok(status)
     }
 }
 
@@ -885,13 +885,35 @@ pub(super) fn call(service: &Service, tool: &str, args: &Value) -> Result<Value>
         }
         "workspace_collection_status" => {
             let targets = Targets::load(service.project_root.as_deref())?;
-            let (_, target) = targets.resolve(args["targetWorkspace"].as_str())?;
+            let (workspace_name, target) = targets.resolve(args["targetWorkspace"].as_str())?;
             let dashboard_id = resolve_dashboard_id(service, args)?;
-            target.request(
+            let mut status = match target.request(
                 reqwest::Method::GET,
                 &format!("/api/dashboards/{dashboard_id}/collection"),
                 None,
-            )
+            ) {
+                Ok(status) => status,
+                Err(error) if error.code == "DASHBOARD_NOT_PUBLISHED" => {
+                    let manifest = service.store.manifest()?;
+                    let collector = (dashboard_id == manifest.dashboard_id)
+                        .then_some(manifest.collector)
+                        .flatten()
+                        .map(|config| config.to_collector_spec());
+                    json!({
+                        "state": "unpublished",
+                        "collector": collector,
+                        "canCollect": false,
+                        "dataUpdatedAt": null,
+                        "schedule": null,
+                        "nextRunAt": null,
+                        "logs": [],
+                    })
+                }
+                Err(error) => return Err(error),
+            };
+            status["dashboardId"] = json!(dashboard_id);
+            status["targetWorkspace"] = json!(workspace_name);
+            Ok(status)
         }
         "workspace_collect" => {
             let targets = Targets::load(service.project_root.as_deref())?;

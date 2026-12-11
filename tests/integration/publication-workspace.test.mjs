@@ -2,7 +2,7 @@ import {test, expect} from 'bun:test';
 import {Database} from 'bun:sqlite';
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {chmodSync, existsSync, mkdtempSync, mkdirSync, realpathSync, renameSync, writeFileSync, rmSync} from 'node:fs';
+import {chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync, rmSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -114,7 +114,7 @@ test('author and published reader execute the saved live SQL after the source ch
   }
 });
 
-// @wu-test type=integration | scope=双工作区发布、整看板采集与定时调度 | protects=发布树落盘异常、作者与读者 DuckDB 结果不一致、工作区互相覆盖或采集失败污染读者数据
+// @wu-test type=integration | scope=双工作区发布、整看板采集与定时调度 | protects=界面缺失采集状态与日志、采集失败污染读者数据、重新发布恢复已暂停的调度
 test('publish, replace and collect through two independent publication services', async () => {
   const folder = mkdtempSync(path.join(tmpdir(), 'charts-publication-'));
   const project = path.join(folder, 'author'), runtime = path.join(folder, 'author-runtime');
@@ -176,7 +176,11 @@ test('publish, replace and collect through two independent publication services'
 
     call('dashboard_update', {
       publication: {product:'Analytics'},
-      collector: {entry:'collector/collect.sh', interpreter:'sh', files:['collector/helper.sh']},
+      collector: {entry:'collector/collect.sh', interpreter:'sh', intervalSeconds:3600, files:['collector/helper.sh']},
+    });
+    expect(call('workspace_collection_status', {})).toMatchObject({
+      dashboardId:'sales', targetWorkspace:'east', state:'unpublished', canCollect:false,
+      collector:{entry:'collector/collect.sh'}, dataUpdatedAt:null, schedule:null, nextRunAt:null,
     });
 
     const preview = call('workspace_preview', {targetWorkspace:'east'});
@@ -198,6 +202,10 @@ test('publish, replace and collect through two independent publication services'
     expect(authorRows).toEqual([{amount:7}]);
     expect(await readRows(east)).toEqual(authorRows);
     expect(await readRows(west)).toEqual(authorRows);
+    expect(await (await fetch(east.viewUrl + 'collection')).json()).toMatchObject({
+      dashboardId:'sales', state:'published', canCollect:true, logs:[],
+      schedule:{mode:'interval', enabled:true, intervalSeconds:3600},
+    });
 
     // Fixed link serves HTML shell & static assets; wrong key returns 404.
     expect((await fetch(east.viewUrl)).status).toBe(200);
@@ -262,6 +270,10 @@ test('publish, replace and collect through two independent publication services'
     expect(await readRows(west)).toEqual([{amount:7}]);
     expect(existsSync(path.join(first.runRoot, 'operations.sqlite3'))).toBe(true);
     const statusAfter = call('workspace_collection_status', {targetWorkspace:'east', dashboardId:'sales'});
+    expect(statusAfter).toMatchObject({
+      dashboardId:'sales', targetWorkspace:'east', state:'published', dataUpdatedAt:afterCollect.snapshot.updatedAt,
+      logs:[{startedAt:expect.any(String), durationMs:expect.any(Number), trigger:'manual', status:'success'}],
+    });
     expect(statusAfter.runs[0]).toMatchObject({triggerKind:'manual', status:'succeeded'});
     renameSync(project + '-offline', project);
 
@@ -275,7 +287,9 @@ test('publish, replace and collect through two independent publication services'
     expect((await fetch(manage + '/collect', {method:'POST', headers:auth(env.TEST_PUBLISH)})).ok).toBe(false);
     expect(await readPage(failing)).toEqual(lastGood);
     expect(await readRows(failing)).toEqual([{amount:7}]);
-    expect(call('workspace_collection_status', {targetWorkspace:'east', dashboardId:'sales'}).runs[0]).toMatchObject({status:'failed'});
+    expect(call('workspace_collection_status', {targetWorkspace:'east', dashboardId:'sales'}).logs[0]).toMatchObject({
+      trigger:'manual', status:'failed', errorCode:'COLLECTOR_FAILED',
+    });
 
     // Restore valid collector and verify interval + cron schedules on west.
     writeFileSync(script, collectScript);
@@ -304,13 +318,20 @@ test('publish, replace and collect through two independent publication services'
     expect(await readRows(west)).toEqual([{amount:23}]);
     const paused = call('workspace_schedule', {...westTarget, enabled:false});
     expect(paused.nextRunAt).toBeNull();
+    call('workspace_publish', {
+      previewToken:call('workspace_preview', {targetWorkspace:'west'}).previewToken,
+      targetWorkspace:'west',
+    });
+    expect(call('workspace_collection_status', westTarget)).toMatchObject({
+      schedule:{mode:'cron', enabled:false, ...cron}, nextRunAt:null,
+    });
   } finally {
     await Promise.all(servers.map(s => s.stop()));
     rmSync(folder, {recursive:true, force:true});
   }
 }, 120000);
 
-// @wu-test type=integration | scope=单页扩多页、Page 批注闭环与保存查询 | protects=扩页更换固定链接、重发覆盖或重复写入读者批注、或跨页混淆保存查询
+// @wu-test type=integration | scope=固定链接的 Page 批注、查询、表格和资源接口 | protects=旧链接丢失批注权限或署名、发布页无法管理查询和列设置、下载 JSON 冒充 CSV 或读取不到声明资源
 test('single-page dashboard expands to multi-page on one fixed link with page annotations and feedback sync', async () => {
   const folder = mkdtempSync(path.join(tmpdir(), 'charts-multipage-'));
   const project = path.join(folder, 'author');
@@ -337,7 +358,25 @@ test('single-page dashboard expands to multi-page on one fixed link with page an
       {op:'put_dataset', id:'channels', meta:{sourceId:'input', fields:{region:{type:'string'}, area:{type:'string'}}},
         rows:[{region:'East', area:'Urban'}, {region:'West', area:'Rural'}]},
       {op:'put_component', id:'table', value:{kind:'table', title:'Channels', datasetId:'channels'}},
+      {op:'put_dataset', id:'trend-data',
+        meta:{sourceId:'input', fields:{region:{type:'string'}, channel:{type:'string'}, amount:{type:'number'}}},
+        rows:Array.from({length:24}, (_, index) => ({region:`R${index}`, channel:'A', amount:index + 1}))},
+      {op:'put_metric', id:'amount', value:{
+        datasetId:'trend-data', field:'amount', aggregation:'sum',
+        label:'Sales', unit:'USD', definition:'Sum of the recorded sales amounts', status:'reviewed',
+      }},
+      {op:'put_component', id:'trend', value:{
+        kind:'legacy', family:'chart', title:'Sales by region', datasetId:'trend-data',
+        config:{code:'c03', data:{}, presentation:{}, encoding:{tooltip:['value']}},
+        binding:{datasetId:'trend-data', categoryField:'region', seriesField:'channel', measures:{value:'amount'}},
+      }},
     ]});
+    const pageFile = path.join(project, 'pages', 'overview', 'page.json');
+    const docWithAssets = JSON.parse(readFileSync(pageFile, 'utf8'));
+    docWithAssets.manifest.assets = ['assets/说明 1.txt'];
+    mkdirSync(path.join(project, 'pages', 'overview', 'assets'));
+    writeFileSync(path.join(project, 'pages', 'overview', 'assets', '说明 1.txt'), '口径说明');
+    put(pageFile, docWithAssets);
     call('page_annotations_update', {pageId:'overview', append:{
       id:'author-private', componentId:'table', visibility:'private', text:'内部草稿备注',
     }});
@@ -346,35 +385,101 @@ test('single-page dashboard expands to multi-page on one fixed link with page an
     }});
 
     const firstReceipt = publish();
+    const previousFormat = new Database(path.join(workspace.root, 'current.sqlite3'));
+    try {
+      const row = previousFormat.query('SELECT pages_blob FROM dashboards WHERE id = ?').get('revenue');
+      const pages = JSON.parse(Buffer.from(row.pages_blob).toString('utf8'));
+      const access = pages.overview.annotationAccess;
+      delete access.canRead;
+      delete access.scope;
+      delete access.author;
+      delete pages.overview.pageAssetsEndpoint;
+      previousFormat.query('UPDATE dashboards SET pages_blob = ? WHERE id = ?')
+        .run(Buffer.from(JSON.stringify(pages)), 'revenue');
+    } finally {previousFormat.close();}
     const firstPage = await (await fetch(new URL('page.json', firstReceipt.viewUrl))).json();
     expect(firstPage.id).toBe('overview');
     expect(firstPage.pages).toEqual([{id:'overview', title:'Overview'}]);
     expect(firstPage.annotations.map(n => n.id)).toEqual(['author-public']);
+    expect(firstPage.manifest.annotations).toEqual(firstPage.annotations);
+    expect(firstPage.annotationAccess).toMatchObject({
+      canRead:true, scope:expect.any(String), author:{name:'访客', verified:false},
+    });
+    const asset = await fetch(new URL(firstPage.pageAssetsEndpoint + '/说明%201.txt', firstReceipt.viewUrl));
+    expect(asset.status).toBe(200);
+    expect(await asset.text()).toBe('口径说明');
+    expect((await fetch(new URL(firstPage.pageAssetsEndpoint + '/missing.txt', firstReceipt.viewUrl))).status).toBe(404);
 
     // 2. Reader submits feedback, saves a query and table settings on overview.
     const annUrl = new URL(firstPage.annotationAccess.endpoint, firstReceipt.viewUrl);
+    expect(await (await fetch(annUrl)).json()).toMatchObject({revision:firstPage.revision});
     const appendResp = await fetch(annUrl, {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({append:{
-        id:'reader-fb-1', componentId:'table', text:'华东区数据请复核', author:{name:'李四'},
+      body:JSON.stringify({authorName:'李四', append:{
+        id:'reader-fb-1', componentId:'table', text:'华东区数据请复核',
       }}),
     });
     expect(appendResp.status).toBe(200);
     const afterReader = await appendResp.json();
+    expect(afterReader.revision).toBe(firstPage.revision);
     expect(afterReader.annotations.find(n => n.id === 'reader-fb-1')).toMatchObject({
-      origin:'reader', componentId:'table', sourcePublicationVersion:'v1',
+      origin:'reader', componentId:'table', sourcePublicationVersion:'v1', author:{name:'李四', verified:false},
     });
+    const movedResponse = await fetch(annUrl, {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({
+        expectedAnnotations:afterReader.annotations,
+        annotations:afterReader.annotations.map(note => note.id === 'reader-fb-1' ? {
+          ...note, componentId:null,
+          anchor:{scope:'page', kind:'area', quote:'', rect:{x:0,y:0,width:.1,height:.1}},
+        } : note),
+      }),
+    });
+    expect(movedResponse.status).toBe(200);
+    const moved = await movedResponse.json();
+    expect(moved.revision).toBe(firstPage.revision);
+    expect(moved.annotations.find(n => n.id === 'reader-fb-1')).toMatchObject({anchor:{scope:'page'}});
 
     const saveQuery = await fetch(new URL(firstPage.savedQueriesEndpoint + '/save', firstReceipt.viewUrl), {
       method:'POST', headers:{'Content-Type':'application/json'},
       body:JSON.stringify({name:'East only', conditions:{region:['East']}}),
     });
     expect(saveQuery.status).toBe(200);
+    const query = async (action, args) => {
+      const response = await fetch(new URL(firstPage.savedQueriesEndpoint + '/' + action, firstReceipt.viewUrl), {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(args),
+      });
+      if (!response.ok) throw Error(await response.text());
+      return response.json();
+    };
+    expect(await query('rename', {name:'East only', newName:'East'})).toEqual({saved:true});
+    expect((await query('list', {})).queries).toEqual([{name:'East', conditions:{region:['East']}}]);
+    expect(await query('delete', {name:'East'})).toMatchObject({saved:true});
+    expect((await query('list', {})).queries).toEqual([]);
+
+    const tableSettings = {columns:['region', 'area'], visible:['region']};
     const saveCols = await fetch(new URL(firstPage.tableSettingsEndpoint, firstReceipt.viewUrl), {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({componentId:'table', settings:{visible:['region']}}),
+      body:JSON.stringify({componentId:'table', settings:tableSettings}),
     });
     expect(saveCols.status).toBe(200);
+    const download = await fetch(new URL(firstPage.dataQueryEndpoint + '/dataset_export', firstReceipt.viewUrl), {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({componentId:'table', columns:['region'], sort:[{field:'region', direction:'asc'}]}),
+    });
+    expect(download.status).toBe(200);
+    expect(download.headers.get('Content-Type')).toBe('text/csv; charset=utf-8');
+    expect(await download.text()).toBe('region\r\nEast\r\nWest\r\n');
+    const chart = await fetch(new URL(firstPage.dataQueryEndpoint + '/page_view', firstReceipt.viewUrl), {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({componentIds:['trend'], responseMode:'patch', compactRecords:true}),
+    });
+    expect(chart.status).toBe(200);
+    const chartData = (await chart.json()).computed.components.trend.data;
+    expect(chartData.records).toBeUndefined();
+    expect(chartData.packedRecords.keys).toEqual(['value']);
+    expect(chartData.packedRecords.rows).toHaveLength(24);
+    expect(chartData.packedRecords.rows).toContainEqual(['R23', 'A', 24]);
 
     // 3. Expand single-page to multi-page, edit author note, reorder & rename, then republish + retry.
     call('page_create', {pageId:'detail', title:'Detail Breakdown'});
@@ -412,7 +517,7 @@ test('single-page dashboard expands to multi-page on one fixed link with page an
     ]);
     const overviewByQuery = await (await fetch(new URL('page.json?page=overview', retryReceipt.viewUrl))).json();
     expect(overviewByQuery.id).toBe('overview');
-    expect(overviewByQuery.readerTableSettings).toEqual({table:{visible:['region']}});
+    expect(overviewByQuery.readerTableSettings).toEqual({table:tableSettings});
     const overviewNotes = overviewByQuery.annotations;
     expect(overviewNotes.map(n => n.id).sort()).toEqual(['author-public', 'reader-fb-1']);
     expect(overviewNotes.find(n => n.id === 'author-public').text).toBe('公开口径说明 v2');
@@ -430,7 +535,7 @@ test('single-page dashboard expands to multi-page on one fixed link with page an
     const authorNotes = call('page_annotations', {pageId:'overview'}).annotations;
     expect(authorNotes.map(n => n.id).sort()).toEqual(['author-private', 'author-public', 'reader-fb-1']);
     expect(authorNotes.find(n => n.id === 'reader-fb-1')).toMatchObject({
-      origin:'reader', componentId:'table', sourcePublicationVersion:'v1',
+      origin:'reader', sourcePublicationVersion:'v1', anchor:{scope:'page'},
     });
   } finally {
     await workspace?.stop();

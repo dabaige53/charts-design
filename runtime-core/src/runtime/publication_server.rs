@@ -50,6 +50,7 @@ const MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
 type ReaderAccess = (String, String, String, Vec<u8>, Vec<u8>);
 type DashboardAccessRow = (String, String, String, String, Vec<u8>, Vec<u8>);
 type ManagementRow = (String, String, String, String, String, Option<i64>, Vec<u8>);
+type CollectionStatusRow = (Vec<u8>, Option<i64>, String, Option<String>);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -277,11 +278,26 @@ impl Workspace {
                 status TEXT NOT NULL,
                 error TEXT,
                 trigger_kind TEXT,
-                data_version TEXT
+                data_version TEXT,
+                error_code TEXT,
+                full_run INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS runs_dashboard ON runs(dashboard_id, id);
             ",
         )?;
+        let has_error_code: bool = ops.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('runs') WHERE name = 'error_code')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_error_code {
+            ops.execute_batch(
+                "BEGIN;
+                 ALTER TABLE runs ADD COLUMN error_code TEXT;
+                 ALTER TABLE runs ADD COLUMN full_run INTEGER NOT NULL DEFAULT 0;
+                 COMMIT;",
+            )?;
+        }
         Ok(())
     }
 
@@ -330,15 +346,23 @@ impl Workspace {
         dashboard_id: &str,
         started: &str,
         duration_ms: u128,
-        status: &str,
-        error: Option<&str>,
         trigger_kind: &str,
-        data_version: Option<&str>,
+        result: &Result<Value>,
+        full_run: bool,
     ) {
+        let (status, error, error_code, data_version) = match result {
+            Ok(receipt) => ("succeeded", None, None, receipt["dataVersion"].as_str()),
+            Err(error) => (
+                "failed",
+                Some(error.message.as_str()),
+                Some(error.code.as_str()),
+                None,
+            ),
+        };
         if let Ok(db) = self.open_ops_db() {
             let _ = db.execute(
-                "INSERT INTO runs(dashboard_id, started, duration_ms, status, error, trigger_kind, data_version)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO runs(dashboard_id, started, duration_ms, status, error, trigger_kind, data_version, error_code, full_run)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     dashboard_id,
                     started,
@@ -346,7 +370,9 @@ impl Workspace {
                     status,
                     error,
                     trigger_kind,
-                    data_version
+                    data_version,
+                    error_code,
+                    full_run,
                 ],
             );
         }
@@ -355,7 +381,7 @@ impl Workspace {
     fn recent_runs(&self, dashboard_id: &str, limit: i64) -> Result<Vec<Value>> {
         let db = self.open_ops_db()?;
         let mut stmt = db.prepare(
-            "SELECT id, started, duration_ms, status, error, trigger_kind, data_version
+            "SELECT id, started, duration_ms, status, error, trigger_kind, data_version, error_code, full_run
              FROM runs WHERE dashboard_id = ?1 ORDER BY id DESC LIMIT ?2",
         )?;
         let mut rows = stmt.query(params![dashboard_id, limit])?;
@@ -369,6 +395,8 @@ impl Workspace {
                 "error": row.get::<_, Option<String>>(4)?,
                 "triggerKind": row.get::<_, Option<String>>(5)?,
                 "dataVersion": row.get::<_, Option<String>>(6)?,
+                "errorCode": row.get::<_, Option<String>>(7)?,
+                "fullRun": row.get::<_, bool>(8)?,
             }));
         }
         Ok(list)
@@ -585,7 +613,8 @@ impl Workspace {
                default_page = excluded.default_page,
                page_order = excluded.page_order,
                updated_at = excluded.updated_at,
-               due = COALESCE(dashboards.due, excluded.due),
+               due = CASE WHEN EXISTS (SELECT 1 FROM refresh_schedules WHERE dashboard_id = excluded.id)
+                          THEN dashboards.due ELSE COALESCE(dashboards.due, excluded.due) END,
                bundle = excluded.bundle,
                pages_blob = excluded.pages_blob
              RETURNING access_key",
@@ -701,7 +730,7 @@ impl Workspace {
         requested_page: Option<&str>,
     ) -> Result<Value> {
         let db = self.open_workspace_db()?;
-        let (_, _, default_page, _, pages_blob) =
+        let (_, generation, default_page, _, pages_blob) =
             self.verify_reader_access(&db, dashboard_id, key)?;
         let pages: BTreeMap<String, Value> = serde_json::from_slice(&pages_blob)?;
         let target_page = requested_page
@@ -715,7 +744,12 @@ impl Workspace {
             .join("pages")
             .join(target_page)
             .join("annotations.sqlite3");
-        doc["annotations"] = json!(page_annotations::list(&ann_path, None, None)?);
+        let annotations = json!(page_annotations::list(&ann_path, None, None)?);
+        doc["manifest"]["annotations"] = annotations.clone();
+        doc["annotations"] = annotations;
+        doc["annotationAccess"] =
+            publication::reader_annotation_access(dashboard_id, target_page, &generation);
+        doc["pageAssetsEndpoint"] = json!(format!("pages/{target_page}/assets"));
         let mut settings_stmt = db.prepare(
             "SELECT component, settings FROM reader_table_settings
              WHERE dashboard_id = ?1 AND page_id = ?2",
@@ -725,7 +759,7 @@ impl Workspace {
         while let Some(row) = s_rows.next()? {
             let component: String = row.get(0)?;
             let raw: String = row.get(1)?;
-            if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
+            if let Ok(parsed @ Value::Object(_)) = serde_json::from_str::<Value>(&raw) {
                 settings_map.insert(component, parsed);
             }
         }
@@ -741,7 +775,7 @@ impl Workspace {
         generation: &str,
         tool: &str,
         args: &Value,
-    ) -> Result<Value> {
+    ) -> Result<Response> {
         require(
             matches!(
                 tool,
@@ -778,7 +812,27 @@ impl Workspace {
             // a single-page snapshot hash.
             obj.remove("dataVersion");
         }
-        service.execute(tool, &req, Some(&page.document))
+        if tool == "dataset_export" {
+            let result = service.execute(tool, &req, Some(&page.document))?;
+            let path = Path::new(string(&result["export"], "path")?);
+            let file = File::open(path);
+            // This export belongs to this response. The open handle streams its contents.
+            fs::remove_dir_all(path.parent().expect("dataset export directory"))?;
+            let file = file?;
+            return Ok(Response::builder()
+                .header(header::CONTENT_TYPE, "text/csv; charset=utf-8")
+                .header(header::CACHE_CONTROL, "no-store")
+                .header(header::CONTENT_LENGTH, file.metadata()?.len())
+                .body(Body::from_stream(tokio_util::io::ReaderStream::new(
+                    tokio::fs::File::from_std(file),
+                )))
+                .unwrap());
+        }
+        let mut result = service.execute(tool, &req, Some(&page.document))?;
+        if tool == "page_view" && req["compactRecords"] == true {
+            super::service::compact_records(&mut result);
+        }
+        Ok(json_response(result))
     }
 
     fn page_annotations_http(
@@ -821,10 +875,9 @@ impl Workspace {
                     )?;
                 }
                 if let Some(obj) = note.as_object_mut() {
-                    let author_name = obj
-                        .get("author")
-                        .and_then(|a| a.get("name"))
-                        .and_then(Value::as_str)
+                    let author_name = payload["authorName"]
+                        .as_str()
+                        .or_else(|| obj.get("author").and_then(|a| a["name"].as_str()))
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .unwrap_or("访客")
@@ -846,6 +899,7 @@ impl Workspace {
                 return Ok(json!({
                     "pageId": page_id,
                     "publicationVersion": pub_ver,
+                    "revision": page.document["revision"],
                     "annotation": saved,
                     "annotations": notes,
                 }));
@@ -861,11 +915,17 @@ impl Workspace {
                 .and_then(Value::as_array)
                 .ok_or_else(|| Error::new("INVALID_ARGUMENT", "annotations must be an array"))?
                 .clone();
-            let notes =
-                page_annotations::manage_published_notes(&ann_path, expected, next, &pub_ver)?;
+            let notes = page_annotations::manage_published_notes(
+                &ann_path,
+                expected,
+                next,
+                &pub_ver,
+                &page.document["manifest"]["components"],
+            )?;
             return Ok(json!({
                 "pageId": page_id,
                 "publicationVersion": pub_ver,
+                "revision": page.document["revision"],
                 "annotations": notes
             }));
         }
@@ -874,6 +934,7 @@ impl Workspace {
         Ok(json!({
             "pageId": page_id,
             "publicationVersion": pub_ver,
+            "revision": page.document["revision"],
             "annotations": notes,
             "count": notes.len()
         }))
@@ -952,25 +1013,61 @@ impl Workspace {
 
     fn collection_status(&self, dashboard_id: &str) -> Result<Value> {
         let db = self.open_workspace_db()?;
-        let row: Option<(Vec<u8>, Option<i64>, String)> = db
+        let row: Option<CollectionStatusRow> = db
             .query_row(
-                "SELECT bundle, due, updated_at FROM dashboards WHERE id = ?1",
+                "SELECT d.bundle, d.due, d.updated_at, s.rule FROM dashboards d
+                 LEFT JOIN refresh_schedules s ON s.dashboard_id = d.id WHERE d.id = ?1",
                 [dashboard_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
-        let Some((bundle_blob, due, updated_at)) = row else {
-            return Err(not_found());
+        let Some((bundle_blob, due, updated_at, rule)) = row else {
+            return Err(
+                Error::new("DASHBOARD_NOT_PUBLISHED", "此看板尚未发布到该工作区").with_status(404),
+            );
         };
         let bundle: DashboardBundle = serde_json::from_slice(&bundle_blob)?;
         let runs = self.recent_runs(dashboard_id, 20)?;
-        let collector_val = bundle.collector.as_ref().map(|c| json!(c));
-        Ok(publication::reader_collection_summary(
-            collector_val.as_ref(),
-            due,
-            Some(&updated_at),
-            &runs,
-        ))
+        let logs: Vec<_> = runs
+            .iter()
+            .map(|run| {
+                let full_run = run["fullRun"] == true;
+                let error_code = run["errorCode"].as_str().or(match run["error"].as_str() {
+                    Some("collector timed out") => Some("COLLECTOR_TIMEOUT"),
+                    Some("container operation failed" | "collector did not exit successfully") => {
+                        Some("COLLECTOR_FAILED")
+                    }
+                    _ => None,
+                });
+                json!({
+                    "startedAt": full_run.then(|| &run["started"]),
+                    "durationMs": full_run.then(|| &run["durationMs"]),
+                    "trigger": run["triggerKind"],
+                    "status": if run["status"] == "succeeded" { "success" } else { "failed" },
+                    "error": run["error"],
+                    "errorCode": error_code,
+                })
+            })
+            .collect();
+        let schedule: Option<Schedule> = rule.as_deref().map(serde_json::from_str).transpose()?;
+        let data_updated_at = bundle
+            .pages
+            .iter()
+            .filter_map(|page| page.document["snapshot"]["updatedAt"].as_str())
+            .max();
+        Ok(json!({
+            "dashboardId": dashboard_id,
+            "state": "published",
+            "configured": bundle.collector.is_some(),
+            "canCollect": bundle.collector.is_some() && self.runner.is_some(),
+            "collector": bundle.collector,
+            "schedule": schedule,
+            "nextRunAt": next_run_at(due),
+            "updatedAt": updated_at,
+            "dataUpdatedAt": data_updated_at,
+            "logs": logs,
+            "runs": runs,
+        }))
     }
 
     fn update_schedule(&self, dashboard_id: &str, body: &Value) -> Result<Value> {
@@ -995,11 +1092,22 @@ impl Workspace {
             "INVALID_SCHEDULE",
         )?;
 
-        let mut schedule = if let Some(cron) = body.get("cron") {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let saved_rule: Option<String> = tx
+            .query_row(
+                "SELECT rule FROM refresh_schedules WHERE dashboard_id = ?1",
+                [dashboard_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        let schedule = if let Some(cron) = body.get("cron") {
             let spec: super::publication_schedule::CronSpec = serde_json::from_value(cron.clone())?;
             Schedule::cron(&spec)
         } else if let Some(seconds) = body["intervalSeconds"].as_u64() {
             Schedule::interval(seconds)
+        } else if let Some(rule) = saved_rule {
+            serde_json::from_str(&rule)?
         } else {
             bundle
                 .collector
@@ -1008,11 +1116,8 @@ impl Workspace {
                 .schedule()?
                 .unwrap_or_else(|| Schedule::interval(3600))
         };
-        if !enabled {
-            schedule = schedule.disabled();
-        }
+        let schedule = schedule.with_enabled(enabled);
         let due = schedule.next_due(unix_seconds())?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
             "INSERT INTO refresh_schedules(dashboard_id, seconds, rule) VALUES (?1, ?2, ?3)
              ON CONFLICT(dashboard_id) DO UPDATE SET seconds = excluded.seconds, rule = excluded.rule",
@@ -1059,6 +1164,24 @@ impl Workspace {
     ) -> Result<Value> {
         let started = utcnow();
         let timer = Instant::now();
+        let result = self.apply_output(dashboard_id, output_dir, None);
+        self.record_run(
+            dashboard_id,
+            &started,
+            timer.elapsed().as_millis(),
+            trigger_kind,
+            &result,
+            false,
+        );
+        result
+    }
+
+    fn apply_output(
+        &self,
+        dashboard_id: &str,
+        output_dir: &Path,
+        started_generation: Option<&str>,
+    ) -> Result<Value> {
         let result = (|| -> Result<(Value, String)> {
             let db = self.open_workspace_db()?;
             let row: Option<(Vec<u8>, String)> = db
@@ -1071,6 +1194,12 @@ impl Workspace {
             let Some((bundle_blob, expected_generation)) = row else {
                 return Err(not_found());
             };
+            require(
+                started_generation.is_none_or(|generation| generation == expected_generation),
+                "Dashboard was updated concurrently",
+                "PUBLICATION_CHANGED",
+            )
+            .map_err(|error| error.with_status(409))?;
             let mut bundle: DashboardBundle = serde_json::from_slice(&bundle_blob)?;
             let service = self.dashboard_service(dashboard_id)?;
 
@@ -1141,33 +1270,9 @@ impl Workspace {
             Ok((receipt, combined_data_version))
         })();
 
-        match result {
-            Ok((mut receipt, data_version)) => {
-                self.record_run(
-                    dashboard_id,
-                    &started,
-                    timer.elapsed().as_millis(),
-                    "succeeded",
-                    None,
-                    trigger_kind,
-                    Some(&data_version),
-                );
-                receipt["dataVersion"] = json!(data_version);
-                Ok(receipt)
-            }
-            Err(err) => {
-                self.record_run(
-                    dashboard_id,
-                    &started,
-                    timer.elapsed().as_millis(),
-                    "failed",
-                    Some(&err.message),
-                    trigger_kind,
-                    None,
-                );
-                Err(err)
-            }
-        }
+        let (mut receipt, data_version) = result?;
+        receipt["dataVersion"] = json!(data_version);
+        Ok(receipt)
     }
 
     pub fn collect(&self, dashboard_id: &str, scheduled_at: Option<i64>) -> Result<Value> {
@@ -1240,11 +1345,14 @@ impl Workspace {
         if let Some(sched) = &schedule {
             let next_due = sched.next_due(unix_seconds())?;
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            tx.execute(
-                "UPDATE dashboards SET due = ?1 WHERE id = ?2 AND generation = ?3",
-                params![next_due, dashboard_id, generation],
+            let advanced = tx.execute(
+                "UPDATE dashboards SET due = ?1 WHERE id = ?2 AND generation = ?3 AND due IS ?4",
+                params![next_due, dashboard_id, generation, current_due],
             )?;
             tx.commit()?;
+            if scheduled_at.is_some() && (advanced == 0 || next_due.is_none()) {
+                return Ok(json!({"skipped": true}));
+            }
         }
 
         let run_result = collector::collect(
@@ -1252,25 +1360,16 @@ impl Workspace {
             &bundle.executable_files,
             spec,
             runner,
-            |output_dir| self.apply_collected_output(dashboard_id, output_dir, trigger_kind),
+            |output_dir| self.apply_output(dashboard_id, output_dir, Some(&generation)),
         );
-        if let Err(err) = &run_result {
-            // If container execution itself failed before `apply_collected_output`, log it here.
-            if matches!(
-                err.code.as_str(),
-                "COLLECTOR_FAILED" | "COLLECTOR_TIMEOUT" | "INVALID_COLLECTOR"
-            ) {
-                self.record_run(
-                    dashboard_id,
-                    &started,
-                    timer.elapsed().as_millis(),
-                    "failed",
-                    Some(&err.message),
-                    trigger_kind,
-                    None,
-                );
-            }
-        }
+        self.record_run(
+            dashboard_id,
+            &started,
+            timer.elapsed().as_millis(),
+            trigger_kind,
+            &run_result,
+            true,
+        );
         run_result
     }
 
@@ -1336,7 +1435,28 @@ impl Workspace {
                     "DELETE FROM saved_queries WHERE dashboard_id = ?1 AND page_id = ?2 AND scope = ?3 AND name = ?4",
                     params![dashboard_id, page_id, scope, name],
                 )?;
-                Ok(json!({"deleted": true}))
+                Ok(json!({"saved": true, "deleted": true}))
+            }
+            "rename" => {
+                let name = string(body, "name")?.trim();
+                let new_name = string(body, "newName")?.trim();
+                require(!new_name.is_empty(), "请输入查询名称", "INVALID_ARGUMENT")?;
+                let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let name_taken: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM saved_queries WHERE dashboard_id = ?1
+                     AND page_id = ?2 AND scope = ?3 AND name = ?4 AND name <> ?5)",
+                    params![dashboard_id, page_id, scope, new_name, name],
+                    |row| row.get(0),
+                )?;
+                require(!name_taken, "已有同名查询，请换一个名称", "ALREADY_EXISTS")?;
+                let changed = tx.execute(
+                    "UPDATE saved_queries SET name = ?5 WHERE dashboard_id = ?1
+                     AND page_id = ?2 AND scope = ?3 AND name = ?4",
+                    params![dashboard_id, page_id, scope, name, new_name],
+                )?;
+                require(changed == 1, "查询已不存在，请刷新历史", "NOT_FOUND")?;
+                tx.commit()?;
+                Ok(json!({"saved": true}))
             }
             _ => Err(Error::new(
                 "INVALID_REQUEST",
@@ -1362,7 +1482,29 @@ impl Workspace {
         )
         .map_err(|e| e.with_status(409))?;
         let component = string(body, "componentId")?;
-        let settings = serde_json::to_string(&body["settings"])?;
+        let settings = body.get("settings").unwrap_or(body);
+        let columns = super::service::array(settings, "columns")?;
+        let visible = super::service::array(settings, "visible")?;
+        require(
+            (settings.get("columns").is_some() || settings.get("visible").is_some())
+                && columns.iter().all(Value::is_string)
+                && visible.iter().all(|col| {
+                    col.is_string() && (settings.get("columns").is_none() || columns.contains(col))
+                }),
+            "列配置须包含有效的列顺序与可见列",
+            "INVALID_ARGUMENT",
+        )?;
+        let settings = Value::Object(
+            ["columns", "visible"]
+                .into_iter()
+                .filter_map(|key| {
+                    settings
+                        .get(key)
+                        .map(|value| (key.to_owned(), value.clone()))
+                })
+                .collect(),
+        )
+        .to_string();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
             "INSERT INTO reader_table_settings VALUES (?1, ?2, ?3, ?4)
@@ -1371,6 +1513,51 @@ impl Workspace {
         )?;
         tx.commit()?;
         Ok(json!({"saved": true}))
+    }
+
+    fn reader_asset(&self, bundle: &[u8], page_id: &str, segments: &[&str]) -> Result<Response> {
+        let parts = segments
+            .iter()
+            .map(|part| {
+                percent_encoding::percent_decode_str(part)
+                    .decode_utf8()
+                    .map_err(|_| not_found())
+            })
+            .collect::<Result<Vec<_>>>()?;
+        require(
+            !parts.is_empty()
+                && parts.iter().all(|part| {
+                    !matches!(part.as_ref(), "." | "..") && !part.contains(['/', '\\'])
+                }),
+            "资源路径无效",
+            "INVALID_PATH",
+        )?;
+        let reference = format!("assets/{}", parts.join("/"));
+        let bundle: DashboardBundle = serde_json::from_slice(bundle)?;
+        let encoded = bundle
+            .pages
+            .iter()
+            .find(|page| page.page_id == page_id)
+            .and_then(|page| page.files_base64.get(&reference))
+            .ok_or_else(not_found)?;
+        let data = STANDARD
+            .decode(encoded)
+            .map_err(|error| Error::new("INVALID_PACKAGE", format!("发布资源无法读取: {error}")))?;
+        Ok(Response::builder()
+            .header(
+                header::CONTENT_TYPE,
+                mime_guess::from_path(&reference)
+                    .first_or_octet_stream()
+                    .as_ref(),
+            )
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+            .header(
+                header::CONTENT_SECURITY_POLICY,
+                "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+            )
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(Body::from(data))
+            .unwrap())
     }
 
     fn publish_local(&self, dashboard_id: &str, entry_id: &str) -> Result<Value> {
@@ -1611,10 +1798,10 @@ fn route(
         let rest = &segments[3..];
 
         // Verify key exists before serving static shell or sub-resources.
-        {
+        let (_, _, _, bundle, _) = {
             let db = ws.open_workspace_db()?;
-            ws.verify_reader_access(&db, dashboard_id, key)?;
-        }
+            ws.verify_reader_access(&db, dashboard_id, key)?
+        };
 
         if rest.is_empty() && *method == Method::GET {
             if !path.ends_with('/') {
@@ -1653,15 +1840,16 @@ fn route(
                 let doc = ws.reader_page(dashboard_id, key, Some(page_id))?;
                 Ok(json_response(doc))
             }
+            (&Method::GET, ["pages", page_id, "assets", parts @ ..]) => {
+                ws.reader_asset(&bundle, page_id, parts)
+            }
             (&Method::POST, ["pages", page_id, "read", generation, tool]) => {
                 let payload: Value = if body.is_empty() {
                     json!({})
                 } else {
                     serde_json::from_slice(body)?
                 };
-                let result =
-                    ws.read_page_data(dashboard_id, key, page_id, generation, tool, &payload)?;
-                Ok(json_response(result))
+                ws.read_page_data(dashboard_id, key, page_id, generation, tool, &payload)
             }
             (&Method::GET, ["pages", page_id, "annotations", generation]) => {
                 let res = ws.page_annotations_http(dashboard_id, key, page_id, generation, None)?;

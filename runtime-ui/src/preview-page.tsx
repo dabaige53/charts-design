@@ -15,7 +15,7 @@ import { PageFullscreenAction } from "./controls";
 import { toggleDocumentFullscreen } from "./fullscreen";
 import { browserDownload, csvBlob, type Download } from "./host";
 import { resolveFilterDefaults } from "./filter-defaults";
-import type { AnnotationAccess, Config, Document, Filter, TableState, ToolCall } from "./types";
+import { hasComponentRows, type AnnotationAccess, type Config, type Document, type Filter, type TableState, type ToolCall } from "./types";
 
 const ignore = () => {};
 
@@ -26,33 +26,48 @@ type PreviewPageProps = {
   download?: Download;
   tableSettingsCall?: ToolCall;
   exportData?: (args: Config) => Promise<Blob>;
+  onPublicationChanged?: () => void;
+  isCurrentPublication?: () => boolean;
 };
+
+function visibleColumns(specs: Config[], state: TableState) {
+  const byKey = new Map(specs.map(column => [String(column.key), column]));
+  const order = new Set([...(state.columns ?? []), ...byKey.keys()]);
+  return [...order]
+    .filter(key => byKey.has(key) && (!state.visible || state.visible.includes(key)))
+    .map(key => byKey.get(key)!);
+}
 
 export function PreviewPage(props: PreviewPageProps) {
   const { document: initial, dataCall: read } = props;
   const hasDefaults = initial.manifest.filters.some(filter => filter.defaultExpression !== undefined);
-  const [resolved, setResolved] = useState<{ document: Document; read: ToolCall }>();
+  const [resolved, setResolved] = useState<{ source: Document; document: Document; read: ToolCall }>();
   useEffect(() => {
-    if (!hasDefaults) return;
+    if (!hasDefaults) {
+      setResolved({ source: initial, document: initial, read });
+      return;
+    }
     let current = true;
     void resolveFilterDefaults(initial, read).then(document => {
-      if (current) setResolved({ document, read });
+      if (current) setResolved({ source: initial, document, read });
     });
     return () => { current = false; };
   }, [initial, read, hasDefaults]);
-  if (hasDefaults && resolved?.document.id !== initial.id) {
-    return <p role="status" className="p-6">正在应用默认筛选…</p>;
-  }
-  const page = hasDefaults && resolved ? resolved : { document: initial, read };
-  return <PreviewContent {...props} {...page} fixedDefaults={initial.manifest.filters} />;
+  const page = hasDefaults ? resolved : { source: initial, document: initial, read };
+  const pending = page?.source !== initial || page?.read !== read;
+  return <>
+    {pending && <p role="status" className="px-6 py-2">正在应用默认筛选…</p>}
+    {page?.source.id === initial.id && <PreviewContent key={initial.id} {...props}
+      document={page.document} read={page.read} fixedDefaults={page.source.manifest.filters} pendingDefaults={pending} />}
+  </>;
 }
 
 function PreviewContent({
   document: initial, access = initial.annotationAccess, call, headers, initiallyOpen = false, error, primaryFilterIds, navigation,
   onFullscreen, pageFullscreen, published = false, collectionCall, queryCall, tableSettingsCall, exportData, download = browserDownload, read,
-  fixedDefaults,
-}: PreviewPageProps & { read: ToolCall; fixedDefaults: Filter[] }) {
-  const runtime = useDashboardRuntime(initial, read);
+  fixedDefaults, pendingDefaults, onPublicationChanged, isCurrentPublication,
+}: PreviewPageProps & { read: ToolCall; fixedDefaults: Filter[]; pendingDefaults: boolean }) {
+  const runtime = useDashboardRuntime(initial, read, false, pendingDefaults);
   const doc = runtime.document;
   const fullscreen = onFullscreen ?? (published && document.fullscreenEnabled ? () => {
     void toggleDocumentFullscreen().catch(error => runtime.setError(String(error)));
@@ -65,23 +80,33 @@ function PreviewContent({
     if (typeof value.canAnnotate === "boolean") setCanAnnotate(value.canAnnotate);
     if (typeof value.canManageAnnotations === "boolean") setCanManage(value.canManageAnnotations);
   }, []);
-  const client = useMemo(() => access?.endpoint
-    ? createAnnotationClient({ ...access, canAnnotate, canManageAnnotations: canManage }, () => doc.revision, headers)
-    : call, [access, call, doc.revision, headers, canAnnotate, canManage]);
+  const client = useMemo(() => {
+    if (pendingDefaults) return;
+    if (!access?.endpoint) return call;
+    const revision = published ? initial.revision : doc.revision;
+    const request = createAnnotationClient({ ...access, canAnnotate, canManageAnnotations: canManage }, () => revision, headers);
+    const readNotes: ToolCall = async (name, args) => {
+      if (isCurrentPublication?.() === false) throw Error("页面版本已更新，请重新打开批注。");
+      try {
+        return await request(name, args);
+      } catch (error) {
+        if ((error as { code?: string })?.code === "PUBLICATION_CHANGED") onPublicationChanged?.();
+        throw error;
+      }
+    };
+    return readNotes;
+  }, [access, call, doc.revision, headers, canAnnotate, canManage, onPublicationChanged, pendingDefaults,
+    published, initial.revision, isCurrentPublication]);
   const report = ["report", "filtered-report"].includes(doc.manifest.viewMode ?? "");
   const showHeading = !report || !/^\s*#\s+/m.test(doc.manifest.report?.markdown ?? "");
   const filters = runtime.view.filters;
   const renderFilters = (items: Filter[], tableId?: string) => <FilterBar document={doc} filters={items}
     activeFilters={filters} call={read} readOnly queryCall={queryCall} tableId={tableId} primaryFilterIds={tableId ? undefined : primaryFilterIds}
     onChange={runtime.setFilter} onApply={runtime.setFilters} fixedDefaults={fixedDefaults} />;
-  const exportTable = async (id: string, state: TableState | undefined) => {
-    const component = doc.manifest.components[id];
-    const config = doc.computed?.components[id] ?? component.config ?? component.presentation ?? {};
-    const settings = { ...config.tableState, ...doc.readerTableSettings?.[id], ...state };
+  const exportTable = async (id: string, settings: TableState, specs: Config[]) => {
     if (exportData) {
-      const columns = settings.visible
-        ? (settings.columns ?? settings.visible).filter((key: string) => settings.visible.includes(key))
-        : undefined;
+      const columns = visibleColumns(specs, settings).map(column => String(column.key));
+      const sortField = specs.find(column => String(column.key) === settings.sortCol)?.key;
       const blob = await exportData({
         componentId: id,
         expectedRevision: doc.revision,
@@ -89,7 +114,7 @@ function PreviewContent({
         filters,
         columns,
         search: settings.keyword || "",
-        ...(settings.sortCol ? { sort: [{ field: settings.sortCol, direction: settings.sortDir || "asc" }] } : {}),
+        ...(sortField === undefined ? {} : { sort: [{ field: String(sortField), direction: settings.sortDir || "asc" }] }),
       });
       await download({ name: `${id}.csv`, mimeType: "text/csv", blob });
       return;
@@ -117,12 +142,7 @@ function PreviewContent({
       }
       if (page === 1) {
         totalRows = table.totalRows;
-        const specs: Config[] = data.columns;
-        const keys = [...new Set([...(settings.columns ?? []), ...specs.map(column => column.key)])];
-        columns = keys
-          .filter((key: string) => !settings.visible || settings.visible.includes(key))
-          .map((key: string) => specs.find(column => column.key === key))
-          .filter(column => column !== undefined);
+        columns = visibleColumns(data.columns, settings);
       }
       for (const row of data.rows) rows.push(columns.map(column => row[column.key]));
     }
@@ -130,29 +150,24 @@ function PreviewContent({
     await download({ name: `${id}.csv`, mimeType: "text/csv", blob });
   };
   const render = (id: string) => {
-    const { binding, datasetId, family, kind } = doc.manifest.components[id];
-    const bound = Boolean(binding?.datasetId || datasetId || doc.staticComponentDatasets?.[id]);
-    const saved = doc.readerTableSettings?.[id];
-    const currentTable = runtime.view.tables[id];
-    const tableState = saved ? {
-      ...(currentTable ?? doc.computed?.tables?.[id] ?? { page: 1, pageSize: 10 }),
-      columns: currentTable?.columns ?? saved.columns,
-      visible: currentTable?.visible ?? saved.visible,
-    } : currentTable;
+    const { binding, family, kind } = doc.manifest.components[id];
+    const bound = hasComponentRows(doc, id);
+    const tableSettingsEndpoint = doc.tableSettingsEndpoint ?? doc.readerTableSettingsEndpoint;
     const linked = binding?.categoryField && linkageConsumers(doc, id, binding.categoryField).length;
     return <VisibleComponent key={id} id={id} onVisible={runtime.activate}>
       <ComponentView document={doc} id={id} reading={report} preview
         filters={filters} grain={runtime.view.grains[id] || "month"} onGrain={grain => runtime.setGrain(id, grain)}
-        tableState={tableState} onTableChange={bound ? next => runtime.setTable(id, next) : undefined}
+        tableState={runtime.view.tables[id]} onTableChange={bound ? next => runtime.setTable(id, next) : undefined}
         onSelect={linked ? point => runtime.selectPoint(id, point) : undefined}
         selectedName={runtime.view.linkageSource === id
           ? (runtime.view.linkageValue ?? filters.find(filter => filter.id === "runtime-linkage")?.values[0]) : undefined}
         download={download}
-        onSaveTable={bound && tableSettingsCall && doc.readerTableSettingsEndpoint ? async settings => {
-          await tableSettingsCall(doc.readerTableSettingsEndpoint!, { componentId: id, ...settings });
+        onSaveTable={bound && tableSettingsCall && tableSettingsEndpoint ? async settings => {
+          const result = await tableSettingsCall(tableSettingsEndpoint, { componentId: id, settings });
+          if (result.saved !== true) throw Error("服务端未确认保存列配置，请重试。");
           toast.success("发布页的列配置已保存");
         } : undefined}
-        onExport={bound && (family || kind) === "table" ? () => exportTable(id, tableState) : undefined}
+        onExport={bound && (family || kind) === "table" ? (state, columns) => exportTable(id, state, columns) : undefined}
         onReadData={bound ? state => read("component_data", {
           dashboardId: doc.id, componentId: id, expectedRevision: doc.revision,
           ...(doc.dataVersion ? { dataVersion: doc.dataVersion } : {}),
@@ -163,12 +178,13 @@ function PreviewContent({
         loading={runtime.loading.includes(id)} error={runtime.errors[id]} onRetry={() => void runtime.retry(id)} />
     </VisibleComponent>;
   };
-  return <div ref={root} className="preview-page min-h-screen bg-canvas">
+  return <div ref={root} className="preview-page min-h-screen bg-canvas" inert={pendingDefaults}>
     <header className="dashboard-header flex flex-wrap items-center justify-between gap-3 border-b bg-card px-6 py-4">
       <div>{showHeading && <h1 data-annotation-key="page-title" className="text-xl font-medium">{doc.manifest.title}</h1>}
         {!report && doc.manifest.meta?.subtitle && <p data-annotation-key="page-subtitle" className="text-xs text-muted-foreground">{doc.manifest.meta.subtitle}</p>}</div>
       <div data-annotation-ui className="flex flex-wrap items-center gap-3">{navigation}<DataUpdatedAt value={doc.snapshot?.updatedAt} />
-        {collectionCall && <DataUpdate call={collectionCall} dashboardId={doc.id} reader />}
+        {collectionCall && <DataUpdate call={collectionCall}
+          dashboardId={doc.dashboardId ?? (published ? undefined : doc.id)} reader />}
         {(published || onFullscreen) && <PageFullscreenAction onToggle={fullscreen} hostFullscreen={pageFullscreen} />}
         {access?.canRead && client && <Button size="icon" variant="ghost" aria-label={canAnnotate ? "添加位置批注" : "查看批注"}
           aria-pressed={notesOpen} onClick={() => setNotesOpen(!notesOpen)}><MessageSquareText /></Button>}</div>
@@ -192,7 +208,8 @@ function PreviewContent({
         })}
       </div>}
     </main>
-    {access?.canRead && client && <PositionComments document={doc} root={root} active={notesOpen} onActiveChange={setNotesOpen}
+    {access?.canRead && client && doc.generation === initial.generation && <PositionComments document={doc} root={root}
+      active={notesOpen} onActiveChange={setNotesOpen}
       onActivityChange={ignore} call={client} readOnly={!canAnnotate} canManage={canManage} author={access.author}
       scope={access.scope} filters={filters} initiallyListOpen={initiallyOpen} onNotesChange={ignore}
       onCapabilitiesChange={permissions} />}

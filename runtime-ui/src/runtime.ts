@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRequestQueue } from "../../runtime-ui/shared/request-queue.mjs";
+import { expandRecords } from "../shared/tool-result.mjs";
 import { applyFilterAccess, restrictFilterValues } from "./filter-access";
-import { hasLiveData } from "./types";
+import { hasComponentRows, hasLiveData } from "./types";
 import type {
   Config,
   Document,
@@ -119,7 +120,7 @@ function mergeView(document: Document, patch: Config, currentIds?: ReadonlySet<s
   };
 }
 
-export function useDashboardRuntime(initial: Document, call: ToolCall, usePreparedView = false) {
+export function useDashboardRuntime(initial: Document, call: ToolCall, usePreparedView = false, requestsPaused = false) {
   const [document, setDocument] = useState(() => applyFilterAccess(initial)),
     [view, setView] = useState<View>({
       filters: document.manifest.filters,
@@ -137,6 +138,7 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
     generation = useRef(0),
     active = useRef(new Set<string>()),
     loaded = useRef(new Set<string>());
+  const paused = useRef(requestsPaused);
   const pending = useRef(new Map<string, number>()),
     versions = useRef(new Map<string, number>()),
     live = useRef(true);
@@ -148,18 +150,25 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
   const queue = useRef(createRequestQueue(4));
   const queued = useRef(new Set<string>());
   const flushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useLayoutEffect(() => {
+    paused.current = requestsPaused;
+    if (requestsPaused) {
+      versions.current.clear();
+      queued.current.clear();
+    }
+  }, [requestsPaused]);
   const flush = useCallback(
     () => {
       flushTimer.current = null;
       const keys = [...queued.current];
       queued.current.clear();
-      if (!keys.length || !live.current) return;
+      if (!keys.length || !live.current || paused.current) return;
       const token = generation.current,
         doc = current.current,
         values = reader.current;
       const requested = new Map(keys.map((id) => [id, versions.current.get(id) ?? token]));
       const isCurrent = (id: string) =>
-        live.current &&
+        live.current && !paused.current &&
         versions.current.get(id) === requested.get(id) &&
         current.current.id === doc.id &&
         current.current.revision === doc.revision;
@@ -176,9 +185,13 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
             const tableStates = { ...values.tables };
             for (const id of sent) {
               const component = doc.manifest.components[id];
-              if (component.kind === "table" && !tableStates[id]) {
-                const pageSize = component.config?.tableState?.pageSize ?? component.presentation?.tableState?.pageSize ?? 10;
-                tableStates[id] = { page: 1, pageSize };
+              if ((component.family || component.kind) === "table" && !tableStates[id]) {
+                tableStates[id] = {
+                  page: 1,
+                  pageSize: 10,
+                  ...component.presentation?.tableState,
+                  ...component.config?.tableState,
+                };
               }
             }
             return call("page_view", {
@@ -198,13 +211,20 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
           if (!patch || !applicable.length) return;
           if (patch.id !== doc.id || patch.revision !== doc.revision)
             throw Error("查看结果与当前看板版本不一致，请刷新。");
+          expandRecords(patch);
           let tables: View["tables"] | undefined;
           for (const id of applicable) {
             loaded.current.add(id);
             const table = patch.computed?.tables?.[id];
             if (table) {
               tables ??= { ...reader.current.tables };
-              tables[id] = { ...tables[id], ...table };
+              const state = tables[id];
+              tables[id] = {
+                ...state,
+                ...table,
+                columns: state?.columns ?? table.columns,
+                visible: state?.visible ?? table.visible,
+              };
             }
           }
           if (tables) {
@@ -214,6 +234,7 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
           const scope = applicable.length === sent.length ? undefined : new Set(applicable);
           setDocument((previous) => mergeView(previous, patch, scope));
         } catch (e) {
+          if (doc.dataQueryEndpoint && (e as { code?: string })?.code === "PUBLICATION_CHANGED") return;
           const applicable = sent.filter(isCurrent);
           if (sent.length > 1) {
             // Retry individually so a failing component does not hide its neighbors.
@@ -234,10 +255,11 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
     [call],
   );
   const request = useCallback((ids: string[]) => {
+    if (paused.current) return;
     const keys = [...new Set(ids)].filter((id) => {
       const component = current.current.manifest.components[id];
       return component && component.kind !== "text" &&
-        (component.kind !== "legacy" || component.binding) &&
+        (component.kind !== "legacy" || component.binding || hasComponentRows(current.current, id)) &&
         !loaded.current.has(id) && !pending.current.has(id) && !queued.current.has(id);
     });
     if (!keys.length) return;

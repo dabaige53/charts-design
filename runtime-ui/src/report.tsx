@@ -1,9 +1,21 @@
 import { DataUpdatedAt } from "./publication-refresh";
 import type React from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type UrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Alert, AlertDescription } from "./components/ui/alert";
 import type { Document } from "./types";
+
+export function pageMarkdownUrls(endpoint?: string): UrlTransform {
+  if (!endpoint) return defaultUrlTransform;
+  return url => {
+    const match = /^(?:\.\/)?assets\/(.+)$/.exec(url);
+    if (!match) return defaultUrlTransform(url);
+    const base = new URL(endpoint.replace(/\/$/, "") + "/", window.location.href);
+    const target = new URL("./" + match[1], base);
+    return target.origin === window.location.origin && target.pathname.startsWith(base.pathname) &&
+      target.pathname !== base.pathname ? target.pathname + target.search + target.hash : "";
+  };
+}
 
 export function AnalyticalReportPage({ document, component, refresh }: React.ComponentProps<typeof ReportView> & { refresh?: React.ReactNode }) {
   return (
@@ -71,6 +83,7 @@ export function ReportView({
     <article className={filtered ? "prose-report prose-report-filtered" : "prose-report"}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, numberBlocks]}
+        urlTransform={pageMarkdownUrls(doc.pageAssetsEndpoint)}
         components={{
           h1: ({ children }) => <h1 data-annotation-key="page-title">{children}</h1>,
           pre: ({ children, node }) => {

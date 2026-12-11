@@ -30,7 +30,8 @@ import { browserDownload, csvBlob, type Download } from "./host";
 import { RecoveryAlert } from "./recovery-alert";
 import { SemanticDetails } from "./semantic-details";
 import { CustomSurface } from "./custom-surface";
-import type { Config, Document, Filter, TableState } from "./types";
+import { pageMarkdownUrls } from "./report";
+import { hasComponentRows, type Config, type Document, type Filter, type TableState } from "./types";
 class ComponentBoundary extends React.Component<
   { children: React.ReactNode; title: string; resetKey: unknown; onRetry?: () => void },
   { error: string }
@@ -164,7 +165,7 @@ export function ComponentView({
   onGrain?: (g: string) => void;
   onInspect?: () => Promise<Config>;
   onReadData?: (state: TableState) => Promise<Config>;
-  onExport?: () => Promise<void>;
+  onExport?: (state: TableState, columns: Config[]) => Promise<void>;
   onSelect?: (point: Config) => void;
   selectedName?: string | number | boolean;
   download?: Download;
@@ -217,6 +218,16 @@ export function ComponentView({
   }, [dashboard, expanded, family, id]);
   const config =
     doc.computed?.components?.[id] || c.config || c.presentation || {};
+  const savedTable = doc.readerTableSettings?.[id];
+  const effectiveTableState = {
+    page: 1,
+    pageSize: 10,
+    ...config.tableState,
+    ...doc.computed?.tables?.[id],
+    ...tableState,
+    columns: tableState?.columns ?? savedTable?.columns ?? config.tableState?.columns,
+    visible: tableState?.visible ?? savedTable?.visible ?? config.tableState?.visible,
+  };
   const custom = config.renderer === "echarts" || config.renderer === "html";
   const hasChartTable = !custom || !!config.table;
   const hasChartImage = config.renderer !== "html";
@@ -228,7 +239,7 @@ export function ComponentView({
     family === "statistical" ||
     !!doc.computed?.grouped?.[id] ||
     !!doc.computed?.components?.[id] ||
-    (!c.datasetId && !c.binding);
+    (!hasComponentRows(doc, id) && !c.binding);
   const canDownloadChart = ready && (!preview || (!loading && !error && !filterUnavailable));
   const showEmptyReaderTable = preview && family === "table" && !!onExport &&
     !missingRequiredFilter && !error && config.rows?.length === 0;
@@ -394,25 +405,17 @@ export function ComponentView({
           ) : family === "table" ? (
             <DataTable
               config={config}
-              state={{
-                page: 1,
-                pageSize: 10,
-                ...config.tableState,
-                ...doc.computed?.tables?.[id],
-                ...tableState,
-                columns: tableState?.columns ?? config.tableState?.columns,
-                visible: tableState?.visible ?? config.tableState?.visible,
-              }}
+              state={effectiveTableState}
               onChange={onTableChange}
               reading={reading && !preview}
               onSaveState={(editing || preview) && onSaveTable ? settings => run(async () => onSaveTable(settings)) : undefined}
-              onExport={onExport ? () => run(onExport) : undefined}
+              onExport={onExport ? () => run(() => onExport(effectiveTableState, config.columns ?? [])) : undefined}
               loading={loading}
               toolbarTarget={tableToolbarTarget}
             />
           ) : family === "text" ? (
             <div className={dashboard ? "dashboard-text min-h-0 overflow-auto" : "prose-report overflow-auto"} tabIndex={dashboard ? 0 : undefined}>
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+              <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={pageMarkdownUrls(doc.pageAssetsEndpoint)}>
                 {c.text || ""}
               </ReactMarkdown>
             </div>

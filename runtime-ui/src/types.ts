@@ -72,6 +72,7 @@ export type Document = {
   revision: number;
   dataVersion?: string;
   dataQueryEndpoint?: string;
+  pageAssetsEndpoint?: string;
   manifest: {
     title: string;
     meta?: Record<string, string>;
@@ -85,7 +86,7 @@ export type Document = {
     viewMode?: string;
     report?: Config;
   };
-  snapshot: { datasets: Config; [key: string]: any };
+  snapshot: { datasets?: Config; componentDataRefs?: Record<string, Config>; [key: string]: any };
   computed?: {
     components: Record<string, Config>;
     tables: Config;
@@ -106,6 +107,12 @@ export type TableState = {
   columns?: string[];
   visible?: string[];
 };
+export function hasComponentRows(document: Document, id: string): boolean {
+  const component = document.manifest.components[id];
+  return Boolean(component.datasetId || component.binding?.datasetId ||
+    document.snapshot?.componentDataRefs?.[id] || document.staticComponentDatasets?.[id]);
+}
+
 export function hasLiveData(document: Document): boolean {
   return Object.values(document.manifest.datasets).some((dataset) => dataset.mode === "live");
 }

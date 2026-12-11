@@ -766,29 +766,31 @@ pub fn merge_reader_feedback_to_author(
     Ok(summary)
 }
 
-/// Update status / replies / deletion on a published page's annotations.sqlite3.
+/// Manage annotations on a published page while preserving their provenance.
 pub fn manage_published_notes(
     path: &Path,
     expected_annotations: &[Value],
     next_annotations: Vec<Value>,
     publication_version: &str,
+    components: &Value,
 ) -> Result<Vec<Value>> {
     let now = utcnow();
     let mut db = open_rw(path)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-    let mut current_map: HashMap<String, (String, Value)> = HashMap::new();
+    let mut current_map: HashMap<String, (String, Option<String>, Value)> = HashMap::new();
     let mut current_list = Vec::new();
     {
         let mut stmt = tx.prepare(
-            "SELECT id, origin, payload FROM annotations WHERE deleted = 0 ORDER BY created_at ASC, rowid ASC",
+            "SELECT id, origin, component_id, payload FROM annotations WHERE deleted = 0 ORDER BY created_at ASC, rowid ASC",
         )?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let origin: String = row.get(1)?;
-            let note: Value = serde_json::from_str(&row.get::<_, String>(2)?)?;
-            current_map.insert(id, (origin, note.clone()));
+            let component_id: Option<String> = row.get(2)?;
+            let note: Value = serde_json::from_str(&row.get::<_, String>(3)?)?;
+            current_map.insert(id, (origin, component_id, note.clone()));
             current_list.push(note);
         }
     }
@@ -813,7 +815,7 @@ pub fn manage_published_notes(
             "Duplicate annotation id",
             "INVALID_ARGUMENT",
         )?;
-        let (origin, original) = current_map.get(&id).ok_or_else(|| {
+        let (origin, previous_component_id, original) = current_map.get(&id).ok_or_else(|| {
             Error::new(
                 "INVALID_ARGUMENT",
                 "Management update cannot create new annotations",
@@ -822,13 +824,7 @@ pub fn manage_published_notes(
         // Lock immutable provenance fields.
         if let Some(obj) = item.as_object_mut() {
             obj.insert("origin".to_owned(), json!(origin));
-            for locked in [
-                "author",
-                "createdAt",
-                "view",
-                "sourcePublicationVersion",
-                "componentId",
-            ] {
+            for locked in ["author", "createdAt", "view", "sourcePublicationVersion"] {
                 if let Some(val) = original.get(locked) {
                     obj.insert(locked.to_owned(), val.clone());
                 } else {
@@ -838,6 +834,13 @@ pub fn manage_published_notes(
         }
         let (_, normalized, fp, component_id, pub_version, visibility, status, _) =
             normalize_note_object(item, origin, "public", None, &now)?;
+        if let Some(target) = &component_id {
+            require(
+                Some(target) == previous_component_id.as_ref() || components.get(target).is_some(),
+                "Unknown componentId on published page",
+                "INVALID_ARGUMENT",
+            )?;
+        }
         let prev_fp = fingerprint(original)?;
         if prev_fp != fp {
             let payload_str = canonical_json(&normalized)?;
@@ -853,7 +856,7 @@ pub fn manage_published_notes(
         }
     }
 
-    for (id, (origin, _)) in &current_map {
+    for (id, (origin, _, _)) in &current_map {
         if !seen.contains(id) {
             tx.execute(
                 "UPDATE annotations SET deleted = 1, updated_at = ?2 WHERE id = ?1",

@@ -49,9 +49,9 @@ impl Schedule {
         }
     }
 
-    pub(super) fn disabled(mut self) -> Self {
+    pub(super) fn with_enabled(mut self, value: bool) -> Self {
         match &mut self {
-            Self::Interval { enabled, .. } | Self::Cron { enabled, .. } => *enabled = false,
+            Self::Interval { enabled, .. } | Self::Cron { enabled, .. } => *enabled = value,
         }
         self
     }

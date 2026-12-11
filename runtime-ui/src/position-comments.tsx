@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowUp, Check, CheckCircle2, ChevronRight, MapPin, MessageSquareText,
@@ -26,9 +26,16 @@ type Selection = {
   };
 };
 type Draft = Selection & { id: string; text: string; editing?: string; original?: Config };
-type NotesSnapshot = { revision: number; annotations: Config[]; independentSave: boolean };
+type NotesSnapshot = { revision: number; annotations: Config[]; independentSave: boolean; needsRefresh?: boolean };
 type Submission = Omit<Draft, "editing" | "original"> & { createdAt: string; authorName?: string; view: { revision: number; filters: Filter[] } };
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
+
+function withConcurrentAppends(incoming: Config[], previous: Config[], current: Config[]) {
+  if (previous === current) return incoming;
+  const knownIds = new Set([...previous, ...incoming].map((note) => note.id));
+  const additions = current.filter((note) => !knownIds.has(note.id));
+  return additions.length ? [...incoming, ...additions] : incoming;
+}
 
 function commentId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -142,10 +149,7 @@ function locate(root: HTMLElement, value: Selection): Rect | null {
     width: box.width * rect.width, height: box.height * rect.height };
 }
 
-export function PositionComments({
-  document: doc, root, active, onActiveChange, onActivityChange, call, readOnly,
-  filters, projectRoot, onNotesChange, canManage = !readOnly, author, scope, initiallyListOpen = false, onCapabilitiesChange,
-}: {
+type PositionCommentsProps = {
   document: Document;
   root: RefObject<HTMLDivElement | null>;
   active: boolean;
@@ -161,9 +165,29 @@ export function PositionComments({
   filters: Filter[];
   projectRoot?: string | null;
   onNotesChange: (notes: Config[]) => void;
-}) {
-  const [notes, setNotes] = useState<Config[]>(doc.manifest.annotations || []);
-  const [draft, setDraft] = useState<Draft | null>(null);
+};
+
+function draftStorageKey(scope: string, pageId: string, readOnly = false) {
+  return `charts-position-draft:${JSON.stringify([scope, pageId, readOnly])}`;
+}
+
+export function PositionComments(props: PositionCommentsProps) {
+  const { document: doc, scope, projectRoot } = props;
+  // Keep the existing writable draft key when access temporarily becomes read-only.
+  const key = draftStorageKey(scope || projectRoot || window.location.pathname, doc.id);
+  return <PageComments key={key} {...props} storageKey={key} />;
+}
+
+function PageComments({
+  document: doc, root, active, onActiveChange, onActivityChange, call, readOnly, storageKey,
+  filters, projectRoot, onNotesChange, canManage = !readOnly, author, scope, initiallyListOpen = false, onCapabilitiesChange,
+}: PositionCommentsProps & { storageKey: string }) {
+  const published = typeof doc.publicationVersion === "string";
+  const initialNotes: Config[] | undefined = doc.manifest.annotations ?? doc.annotations;
+  const [notes, setNotes] = useState<Config[]>(initialNotes ?? []);
+  const [newDraft, setNewDraft] = useState<Draft | null>(null);
+  const [editDraft, setEditDraft] = useState<Draft | null>(null);
+  const [reanchor, setReanchor] = useState<Config | null>(null);
   const [listOpen, setListOpen] = useState(initiallyListOpen), [openId, setOpenId] = useState<string | null>(null);
   const [authorName, setAuthorName] = useState("");
   const [replies, setReplies] = useState<Record<string, string>>({});
@@ -175,16 +199,27 @@ export function PositionComments({
   const [screen, setScreen] = useState({ width: window.innerWidth, height: window.innerHeight });
   const [status, setStatus] = useState("open");
   const [hydrated, setHydrated] = useState(false);
-  const draftRef = useRef(draft), busyRef = useRef(false), reanchor = useRef<Config | null>(null);
+  const legacyStorageKey = useRef<string | null>(null);
+  const canEdit = (note: Config | undefined) =>
+    canManage && !readOnly && !!note && (published || note.origin !== "reader");
+  const editingNote = editDraft && (notes.find((note) => note.id === editDraft.editing) ?? editDraft.original);
+  const draft = reanchor ? null : editingNote && canEdit(editingNote) ? editDraft : newDraft;
+  const setDraft = (next: Draft | null) => {
+    if ((next ?? draft)?.editing) setEditDraft(next);
+    else setNewDraft(next);
+  };
+  const draftRef = useRef(draft), busyRef = useRef(false);
+  const editDraftRef = useRef(editDraft);
   const input = useRef<HTMLTextAreaElement>(null);
   const replyIds = useRef<Record<string, { text: string; id: string }>>({});
-  const loadedNotes = useRef<NotesSnapshot | null>(doc.progressive && Array.isArray(doc.manifest.annotations)
-    ? { revision: doc.revision, annotations: doc.manifest.annotations, independentSave: true } : null);
+  const loadedNotes = useRef<NotesSnapshot | null>((doc.progressive || published) && initialNotes
+    ? { revision: doc.revision, annotations: initialNotes, independentSave: true } : null);
   const notesRef = useRef(notes);
   const loadingNotes = useRef<Promise<NotesSnapshot | null> | null>(null);
+  const pendingAppends = useRef(new Map<string, Promise<void>>());
   const noteRequest = useRef(0);
   const wasReadOnly = useRef(readOnly);
-  const key = `charts-position-draft:${JSON.stringify([scope || projectRoot || location.pathname, doc.id, readOnly])}`;
+  const nextReply = notes.find((note) => replies[note.id] && canEdit(note));
   const reply = openId ? replies[openId] || "" : "";
   const setReply = (text: string) => {
     if (!openId) return;
@@ -200,6 +235,19 @@ export function PositionComments({
   const failed = submissions.find((entry) => entry.error);
   const pendingCount = submissions.filter((entry) => !entry.error).length;
   draftRef.current = draft;
+  editDraftRef.current = editDraft;
+
+  const readSnapshot = useCallback(async (): Promise<NotesSnapshot & { capabilities: Partial<AnnotationAccess> }> => {
+    const value = await call("page_annotations", { pageId: doc.id, includeTargets: false });
+    if (value.ok === false || !Array.isArray(value.annotations))
+      throw Error(value.error?.message || "批注服务未返回可用的列表，请重新打开批注");
+    const capabilities: Partial<AnnotationAccess> = {};
+    if (typeof value.canAnnotate === "boolean") capabilities.canAnnotate = value.canAnnotate;
+    if (typeof value.canManageAnnotations === "boolean") capabilities.canManageAnnotations = value.canManageAnnotations;
+    if (value.author) capabilities.author = value.author;
+    return { revision: value.revision ?? doc.revision, annotations: value.annotations,
+      independentSave: value.independentSave === true, capabilities };
+  }, [call, doc.id, doc.revision]);
 
   useEffect(() => {
     if (!active) return;
@@ -207,20 +255,20 @@ export function PositionComments({
     const load = () => {
       if (document.visibilityState !== "visible" || busyRef.current) return;
       const request = ++noteRequest.current;
-      loadingNotes.current = call("page_annotations", { pageId: doc.id, includeTargets: false }).then((value) => {
-        if (!Array.isArray(value.annotations)) throw Error("批注服务未返回可用的列表，请重新打开批注");
-        const snapshot = { revision: value.revision, annotations: value.annotations, independentSave: value.independentSave === true };
+      const previous = notesRef.current;
+      loadingNotes.current = readSnapshot().then(({ capabilities, ...value }) => {
         if (live && request === noteRequest.current) {
+          const annotations = withConcurrentAppends(value.annotations, previous, notesRef.current);
+          const snapshot = {
+            ...value, annotations, needsRefresh: annotations !== value.annotations,
+          };
           loadedNotes.current = snapshot;
           notesRef.current = snapshot.annotations;
           setNotes(snapshot.annotations);
-          const capabilities: Partial<AnnotationAccess> = {};
-          if (typeof value.canAnnotate === "boolean") capabilities.canAnnotate = value.canAnnotate;
-          if (typeof value.canManageAnnotations === "boolean") capabilities.canManageAnnotations = value.canManageAnnotations;
-          if (value.author) capabilities.author = value.author;
           if (Object.keys(capabilities).length) onCapabilitiesChange?.(capabilities);
+          return snapshot;
         }
-        return live && request === noteRequest.current ? snapshot : null;
+        return null;
       }).catch((failure) => {
         if (live && request === noteRequest.current && !busyRef.current) setError(String(failure));
         return null;
@@ -232,15 +280,29 @@ export function PositionComments({
       live = false;
       document.removeEventListener("visibilitychange", load);
     };
-  }, [call, doc.id, active, onCapabilitiesChange]);
+  }, [readSnapshot, active, onCapabilitiesChange]);
 
   useEffect(() => {
     try {
-      const saved = sessionStorage.getItem(key);
+      const pathname = window.location.pathname;
+      const legacyScope = scope || projectRoot || pathname;
+      let saved = sessionStorage.getItem(storageKey);
+      if (!saved) {
+        const legacyKeys = [draftStorageKey(legacyScope, doc.id, true)];
+        if (published && legacyScope !== pathname)
+          legacyKeys.push(draftStorageKey(pathname, doc.id), draftStorageKey(pathname, doc.id, true));
+        for (const key of legacyKeys) {
+          saved = sessionStorage.getItem(key);
+          if (saved) {
+            legacyStorageKey.current = key;
+            break;
+          }
+        }
+      }
       if (saved) {
         const value = JSON.parse(saved);
-        const candidate = value.draft;
-        if (candidate) {
+        for (const candidate of [value.draft, value.editDraft]) {
+          if (!candidate) continue;
           const rect = candidate.anchor?.rect;
           if (typeof candidate.id !== "string" || typeof candidate.text !== "string" ||
             !(candidate.componentId === null || typeof candidate.componentId === "string") ||
@@ -250,8 +312,10 @@ export function PositionComments({
             !rect || !["x", "y", "width", "height"].every((name) =>
               Number.isFinite(rect[name]) && rect[name] >= 0 && rect[name] <= 1))
             throw Error("批注草稿格式已变化");
-          if (!candidate.editing || canManage) setDraft(candidate);
+          if (candidate.editing) setEditDraft(candidate);
+          else setNewDraft(candidate);
         }
+        if (typeof value.authorName === "string") setAuthorName(value.authorName);
         if (value.replies && typeof value.replies === "object" && !Array.isArray(value.replies) &&
           Object.values(value.replies).every((text) => typeof text === "string"))
           setReplies(value.replies);
@@ -263,17 +327,23 @@ export function PositionComments({
       setError("无法读取批注草稿；输入内容将只保留在当前页面。");
     }
     setHydrated(true);
-  }, [key]);
+  }, [storageKey, scope, projectRoot, doc.id, published]);
   useEffect(() => {
     if (!hydrated) return;
     try {
-      if (draft || Object.keys(replies).length || submissions.length)
-        sessionStorage.setItem(key, JSON.stringify({ draft, replies, submissions: submissions.map(({ note }) => note) }));
-      else sessionStorage.removeItem(key);
+      if (newDraft || editDraft || Object.keys(replies).length || submissions.length) {
+        sessionStorage.setItem(storageKey, JSON.stringify({
+          draft: newDraft, editDraft, replies, authorName, submissions: submissions.map(({ note }) => note),
+        }));
+        if (legacyStorageKey.current) {
+          sessionStorage.removeItem(legacyStorageKey.current);
+          legacyStorageKey.current = null;
+        }
+      } else sessionStorage.removeItem(storageKey);
     } catch {
       setError("无法保存本地草稿，请在离开页面前提交批注。");
     }
-  }, [draft, replies, submissions, key, hydrated]);
+  }, [newDraft, editDraft, replies, authorName, submissions, storageKey, hydrated]);
   useEffect(() => {
     onActivityChange(interacting);
     return () => onActivityChange(false);
@@ -287,7 +357,7 @@ export function PositionComments({
       setListOpen(false);
       setHover(null);
       setDragRect(null);
-      reanchor.current = null;
+      setReanchor(null);
     }
   }, [active, readOnly, initiallyListOpen]);
   useEffect(() => {
@@ -372,11 +442,15 @@ export function PositionComments({
       const selection = selected(page, target, area, pointer);
       if (!selection) return;
       const previous = draftRef.current;
-      const existing = reanchor.current || previous?.original;
-      reanchor.current = null;
-      setDraft({ ...selection, id: existing?.id || draftRef.current?.id || `note-${commentId()}`,
-        text: previous?.text ?? existing?.text ?? "",
-        ...(existing ? { editing: existing.id, original: existing } : {}) });
+      const existing = reanchor || previous?.original;
+      if (existing) {
+        const editing = editDraftRef.current?.editing === existing.id ? editDraftRef.current : null;
+        setEditDraft({ ...selection, id: existing.id, editing: existing.id,
+          text: editing?.text ?? existing.text, original: existing });
+      } else {
+        setNewDraft({ ...selection, id: previous?.id || `note-${commentId()}`, text: previous?.text ?? "" });
+      }
+      setReanchor(null);
       setListOpen(false); setOpenId(null); setError(""); setHover(null);
     };
     const up = (event: PointerEvent) => {
@@ -419,29 +493,42 @@ export function PositionComments({
       page.style.touchAction = previousTouchAction;
       page.removeAttribute("data-annotation-picking");
     };
-  }, [picking, root]);
+  }, [picking, reanchor, root]);
 
-  const write = async (change: (current: Config[]) => Config[]) => {
+  const write = async (change: (current: Config[]) => Config[], noteId?: string) => {
     if (!canManage || readOnly || busyRef.current) return false;
     busyRef.current = true; setBusy(true); setError("");
     try {
-      const latest = loadedNotes.current ?? await loadingNotes.current;
+      if (pendingAppends.current.size) await Promise.all(pendingAppends.current.values());
+      if (!loadedNotes.current) await loadingNotes.current;
+      let latest = loadedNotes.current;
       if (!latest) throw Error("无法读取批注，请重新打开批注后再试。草稿已保留。");
       noteRequest.current++;
+      if (latest.needsRefresh) {
+        // The merged list keeps parallel appends visible. The replacement API compares
+        // array order, so only send the list returned by a read after those appends.
+        const { capabilities, ...snapshot } = await readSnapshot();
+        latest = snapshot;
+        loadedNotes.current = snapshot;
+        notesRef.current = snapshot.annotations;
+        setNotes(snapshot.annotations);
+        if (Object.keys(capabilities).length) onCapabilitiesChange?.(capabilities);
+        if (capabilities.canManageAnnotations === false || capabilities.canAnnotate === false)
+          throw Error("此链接的批注管理权限已变更。当前输入已保留。");
+      }
       if (doc.progressive && latest.independentSave !== true)
         throw Error("批注服务需要重启 MCP 后更新；当前输入已保留。");
+      if (noteId && !canEdit(latest.annotations.find((note) => note.id === noteId)))
+        throw Error("这条批注已删除或无法修改。当前输入已保留。");
       const value = change(latest.annotations);
       const target = { pageId: doc.id, expectedRevision: latest.revision };
       const result = await call("page_annotations_update", { ...target, expectedAnnotations: latest.annotations, annotations: value });
-      if (result.ok === false) throw Error(result.error?.message || "批注保存失败");
+      if (result.ok === false || !Array.isArray(result.annotations))
+        throw Object.assign(Error(result.error?.message || "批注保存失败"), { code: result.error?.code });
       const saved: Config[] = result.annotations;
-      const revision = result.revision ?? latest.revision;
-      const added = notesRef.current.filter((note) =>
-        !latest.annotations.some((item) => item.id === note.id) && !saved.some((item) => item.id === note.id));
-      const merged = [...saved, ...added];
-      loadedNotes.current = { ...latest, annotations: merged, revision: Math.max(revision, loadedNotes.current?.revision ?? 0) };
-      notesRef.current = merged;
-      setNotes(merged); onNotesChange(merged);
+      loadedNotes.current = { ...latest, annotations: saved, revision: result.revision ?? latest.revision };
+      notesRef.current = saved;
+      setNotes(saved); onNotesChange(saved);
       return true;
     } catch (failure) {
       const code = failure instanceof Error && 'code' in failure ? failure.code : undefined;
@@ -451,32 +538,38 @@ export function PositionComments({
       return false;
     } finally { busyRef.current = false; setBusy(false); }
   };
-  const append = async (note: Submission) => {
-    if (readOnly) return;
+  const append = (note: Submission) => {
+    if (readOnly || busyRef.current || pendingAppends.current.has(note.id)) return;
+    const previous = notesRef.current;
     setSubmissions((entries) => [...entries.filter((entry) => entry.note.id !== note.id), { note }]);
-    try {
-      const result = await call("page_annotations_update", { pageId: doc.id, append: note });
-      if (!result.annotation) throw Error(result.error?.message || "批注保存失败");
-      noteRequest.current++;
-      const latest = notesRef.current;
-      const saved = latest.some((item) => item.id === note.id)
-        ? latest.map((item) => item.id === note.id ? result.annotation : item)
-        : [...latest, result.annotation];
-      loadedNotes.current = { independentSave: true, annotations: saved,
-        revision: Math.max(result.revision, loadedNotes.current?.revision ?? 0) };
-      notesRef.current = saved;
-      setNotes(saved); onNotesChange(saved);
-      setSubmissions((entries) => entries.filter((entry) => entry.note.id !== note.id));
-    } catch (failure) {
-      setSubmissions((entries) => entries.map((entry) => entry.note.id === note.id
-        ? { note, error: failure instanceof Error ? failure.message : String(failure) } : entry));
-    }
+    const pending = (async () => {
+      try {
+        const result = await call("page_annotations_update", { pageId: doc.id, append: note });
+        if (result.ok === false || !result.annotation) throw Error(result.error?.message || "批注保存失败");
+        const current = notesRef.current;
+        const hasFullList = Array.isArray(result.annotations);
+        const returned: Config[] = hasFullList
+          ? result.annotations : current.filter((item) => item.id !== note.id);
+        const incoming = returned.some((item) => item.id === note.id) ? returned : [...returned, result.annotation];
+        const saved = withConcurrentAppends(incoming, previous, current);
+        loadedNotes.current = { independentSave: true, annotations: saved, needsRefresh: !hasFullList || saved !== returned,
+          revision: Math.max(result.revision ?? doc.revision, loadedNotes.current?.revision ?? 0) };
+        notesRef.current = saved;
+        setNotes(saved); onNotesChange(saved);
+        setSubmissions((entries) => entries.filter((entry) => entry.note.id !== note.id));
+      } catch (failure) {
+        setSubmissions((entries) => entries.map((entry) => entry.note.id === note.id
+          ? { note, error: failure instanceof Error ? failure.message : String(failure) } : entry));
+      }
+    })().finally(() => pendingAppends.current.delete(note.id));
+    pendingAppends.current.set(note.id, pending);
+    return pending;
   };
   const submit = async () => {
     if (readOnly || busyRef.current || !draft || draftRef.current !== draft || !draft.text.trim() || !positions.draft) return;
-    if (!draft.editing && (scope || projectRoot || doc.progressive || loadedNotes.current?.independentSave)) {
+    if (!draft.editing && (scope || projectRoot || published || doc.progressive || loadedNotes.current?.independentSave)) {
       draftRef.current = null;
-      setDraft(null); setError("");
+      setNewDraft(null); setError("");
       await append({ ...draft, text: draft.text.trim(), createdAt: new Date().toISOString(),
         ...(author?.verified === false ? { authorName: authorName.trim() } : {}),
         view: { revision: doc.revision, filters } });
@@ -502,13 +595,14 @@ export function PositionComments({
       return [...current, { id: draft.id, componentId: draft.componentId, anchor: draft.anchor,
         text: draft.text.trim(), createdAt: new Date().toISOString(),
         view: { revision: doc.revision, filters } }];
-    });
+    }, draft.editing);
     if (saved) { setDraft(null); setError(""); }
     setSavingDraft(false);
   };
   const current = notes.find((note) => note.id === openId);
+  const canManageCurrent = canEdit(current);
   const submitReply = async () => {
-    if (!current || !reply.trim()) return;
+    if (!current || !canManageCurrent || !reply.trim()) return;
     if (replyIds.current[current.id]?.text !== reply.trim())
       replyIds.current[current.id] = { text: reply.trim(), id: commentId() };
     const response = replyIds.current[current.id];
@@ -523,7 +617,7 @@ export function PositionComments({
           id: response.id, text: response.text, createdAt: new Date().toISOString(),
         }] };
       });
-    });
+    }, current.id);
     if (saved) setReply("");
   };
   const selectedRect = (picking ? dragRect || positions.draft || hover : null) ||
@@ -537,6 +631,7 @@ export function PositionComments({
         top: Math.max(12, Math.min(screen.height - maxPanelHeight - 16, anchor?.y || 76)),
         width, maxHeight: maxPanelHeight };
   const showComposer = picking ? draft : null;
+  const editingAnother = !!editDraft && editDraft.editing !== current?.id;
   const showPanel = !!showComposer || !!current || listOpen || (active && !!error);
   const visibleNotes = notes.filter((note) => status === "all" || (note.status === "resolved" ? status === "resolved" : status === "open"));
   const locationLabel = (note: Config) => note.componentId ? doc.manifest.components[note.componentId]?.title || "组件已移除" : "页面位置";
@@ -560,16 +655,16 @@ export function PositionComments({
       })}
       {(active || listOpen || current || draft || error || Object.keys(replies).length > 0) && (
         <div className="pointer-events-auto fixed bottom-4 left-1/2 flex max-w-[calc(100vw-24px)] -translate-x-1/2 flex-wrap items-center gap-2 border border-border bg-popover px-3 py-2 text-xs shadow-md">
-          {picking && <><MousePointer2 className="size-4" /><span>点击元素或拖动框选，再输入批注</span></>}
+          {picking && <><MousePointer2 className="size-4" /><span>{reanchor ? "点击元素或拖动框选新位置" : "点击元素或拖动框选，再输入批注"}</span></>}
           {savingDraft && <span role="status">正在保存批注…</span>}
           {!!pendingCount && <span role="status">正在保存 {pendingCount} 条批注…</span>}
-          {!readOnly && failed && <Button variant="ghost" size="sm" onClick={() => void append(failed.note)}
+          {!readOnly && failed && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void append(failed.note)}
             title={failed.error}>重试未保存的批注</Button>}
           {!readOnly && !picking && draft && !savingDraft && <Button variant="ghost" size="sm" onClick={() => {
             setOpenId(null); setListOpen(false);
           }}>继续未提交批注</Button>}
-          {canManage && !current && Object.keys(replies).length > 0 && <Button variant="ghost" size="sm" onClick={() => {
-            setListOpen(false); setOpenId(Object.keys(replies)[0]);
+          {!current && nextReply && <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
+            setListOpen(false); setOpenId(nextReply.id);
           }}>继续未提交回复</Button>}
           {canManage && !current && Object.keys(replies).length > 0 && <Button variant="ghost" size="sm" onClick={() => setReplies({})}>丢弃未提交回复</Button>}
           <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setListOpen(!listOpen); setOpenId(null); }}>批注列表（{notes.length}）</Button>
@@ -602,22 +697,23 @@ export function PositionComments({
               <X aria-hidden="true" className="size-4" />
             </CommentAction>
           </div>
-          {!showComposer && current && canManage && !readOnly && (
+          {!showComposer && current && canManageCurrent && (
             <div role="toolbar" aria-label="批注操作"
               className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-1">
               <div className="flex items-center gap-1">
-                <CommentAction label="修改批注" disabled={busy} onClick={() => {
+                <CommentAction label="修改批注" disabled={busy || editingAnother} onClick={() => {
                   if (positions[current.id] && current.anchor) {
-                    setDraft({ componentId: current.componentId, anchor: current.anchor, id: current.id,
-                      text: current.text, editing: current.id, original: current });
+                    setEditDraft(editDraft && editDraft.editing === current.id ? { ...editDraft, original: current }
+                      : { componentId: current.componentId ?? null, anchor: current.anchor, id: current.id,
+                        text: current.text, editing: current.id, original: current });
                     onActiveChange(true); setOpenId(null);
-                  } else { reanchor.current = current; onActiveChange(true); setOpenId(null); }
+                  } else { setReanchor(current); onActiveChange(true); setOpenId(null); }
                 }}><Pencil aria-hidden="true" className="size-4" /></CommentAction>
-                <CommentAction label="重新标记位置" disabled={busy} onClick={() => {
-                  reanchor.current = current; setOpenId(null); onActiveChange(true);
+                <CommentAction label="重新标记位置" disabled={busy || editingAnother} onClick={() => {
+                  setReanchor(current); setOpenId(null); onActiveChange(true);
                 }}><ScanLine aria-hidden="true" className="size-4" /></CommentAction>
                 <CommentAction label="删除批注" destructive disabled={busy} onClick={() => {
-                  void write((items) => items.filter((note) => note.id !== current.id)).then((saved) => {
+                  void write((items) => items.filter((note) => note.id !== current.id), current.id).then((saved) => {
                     if (saved) { setReply(""); setOpenId(null); }
                   });
                 }}><Trash2 aria-hidden="true" className="size-4" /></CommentAction>
@@ -625,7 +721,7 @@ export function PositionComments({
               <Button type="button" variant="ghost" size="sm" disabled={busy}
                 className="h-9 gap-1.5 rounded-md text-xs font-medium text-muted-foreground hover:text-primary max-sm:h-11"
                 onClick={() => void write((items) => items.map((note) =>
-                  note.id === current.id ? { ...note, status: note.status === "resolved" ? "open" : "resolved" } : note))}>
+                  note.id === current.id ? { ...note, status: note.status === "resolved" ? "open" : "resolved" } : note), current.id)}>
                 {current.status === "resolved"
                   ? <RotateCcw aria-hidden="true" className="size-3.5" />
                   : <Check aria-hidden="true" className="size-3.5" />}
@@ -718,7 +814,7 @@ export function PositionComments({
               </div>
             </>}
           </div>
-          {!showComposer && current && canManage && !readOnly && (
+          {!showComposer && current && canManageCurrent && (
             current.status === "resolved" ? (
               <p className="flex shrink-0 items-center gap-2 border-t border-border bg-muted/40 px-4 py-3 text-xs text-muted-foreground">
                 <CheckCircle2 aria-hidden="true" className="size-3.5 shrink-0" />已解决，重新打开后可继续回复。
