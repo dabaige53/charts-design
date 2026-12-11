@@ -6,15 +6,8 @@ use std::{
     sync::OnceLock,
 };
 
-pub const DOCUMENT_WRITES: &[&str] = &[
-    "dashboard_create",
-    "dashboard_patch",
-    "dashboard_restore",
-    "dataset_import",
-    "dashboard_migrate",
-    "dashboard_migration_rollback",
-];
-pub const WRITE_RESPONSE_HELP: &str = " MCP defaults to a summary without document: dashboardId, revision, affectedComponentIds, counts and operation metadata. Use top-level revision for the next expectedRevision. Request responseMode=full or dashboard_get when the document is needed. Data-write summaries also return dataset fields/sourceId/metrics and read-only nextCalls; reuse the returned metric IDs rather than deriving them. A draft write is not a checked checkpoint; use dashboard_submit to check and save it.";
+pub const DOCUMENT_WRITES: &[&str] = &["page_create", "page_submit", "dataset_import"];
+pub const WRITE_RESPONSE_HELP: &str = " MCP defaults to a compact receipt without the full document: dashboardId, pageId, revision, affectedComponentIds, counts and operation metadata. Saving directly updates the formal declaration in pages/<pageId>/page.json for Git tracking. Use top-level revision for the next expectedRevision. Request responseMode=full or page_get when the document is needed.";
 
 pub fn data() -> &'static Value {
     static DATA: OnceLock<Value> = OnceLock::new();
@@ -66,20 +59,20 @@ pub fn validate_args(name: &str, args: &Value) -> Result<()> {
 }
 pub fn tool_definitions(remote: bool, include_clients: bool) -> Vec<Value> {
     data()["tools"].as_object().expect("tools object").iter().filter_map(|(name, value)| {
-        if maintenance_tool(name) || remote && name == "dashboard_export_open" || !include_clients && !author_tool(name) { return None; }
+        if maintenance_tool(name) || remote && name == "page_export_open" || !include_clients && !author_tool(name) { return None; }
         let mut definition = value.clone();
         definition["name"] = json!(name);
-        if remote && ["dashboard_get", "dashboard_preview"].contains(&name.as_str()) {
+        if remote && ["page_get", "page_preview"].contains(&name.as_str()) {
             definition["description"] = json!(format!("{} Remote document.publicationAvailable indicates whether the caller can access publication workspace tools.", definition["description"].as_str().unwrap_or_default()));
         }
-        definition["inputSchema"]["properties"]["projectRoot"] = json!({"type":"string", "description": if remote { "Project name inside the server workspace. Pass it on every call; omission uses the startup default, never the last project." } else { "Absolute project asset directory. Pass it on every project request; omission uses only the startup default, never the last project." }});
+        definition["inputSchema"]["properties"]["projectRoot"] = json!({"type":"string", "description": if remote { "Project name inside the server workspace. Pass it on every call; omission uses the startup default, never the last project." } else { "Absolute path to the Dashboard standard author project directory. Pass it on every call; omission uses only the startup default, never the last project." }});
         if DOCUMENT_WRITES.contains(&name.as_str()) {
             definition["description"] = json!(format!("{}{}", definition["description"].as_str().unwrap_or_default(), WRITE_RESPONSE_HELP));
             definition["inputSchema"]["properties"]["responseMode"] = json!({"type":"string","enum":["summary","full"],"default":"summary","description":"summary returns a compact write receipt; full retains the complete document for editors. MCP only."});
         }
-        definition["annotations"] = json!({"readOnlyHint":read_only(name),"destructiveHint":member("destructive",name),"idempotentHint":read_only(name) && name!="runtime_keepalive","openWorldHint":(["workspace_publish","workspace_collect","workspace_collection_status","workspace_schedule","workspace_catalog","workspace_inspect"].contains(&name.as_str()))});
+        definition["annotations"] = json!({"readOnlyHint":read_only(name),"destructiveHint":member("destructive",name),"idempotentHint":read_only(name) && name!="runtime_keepalive","openWorldHint":(["workspace_publish","workspace_collect","workspace_collection_status","workspace_schedule","workspace_catalog","workspace_inspect","page_feedback_sync"].contains(&name.as_str()))});
         if !author_tool(name) { definition["_meta"] = json!({"ui":{"visibility":["app"]}}); }
-        if name == "dashboard_preview" && super::assets::ui_build_id() != "unavailable" { definition["_meta"] = json!({"ui":{"resourceUri":super::assets::ui_resource_uri()}}); }
+        if name == "page_preview" && super::assets::ui_build_id() != "unavailable" { definition["_meta"] = json!({"ui":{"resourceUri":super::assets::ui_resource_uri()}}); }
         Some(definition)
     }).collect()
 }
@@ -103,7 +96,7 @@ pub(super) fn contract_with_tools(remote: bool, definitions: Vec<Value>) -> Valu
     contract["tools"] = tools.into();
     contract["clientTools"] = clients.into();
     contract["operationSchemas"] = data()["operationSchemas"].clone();
-    contract["projectRouting"] = json!({"selector":"projectRoot","scope":"request","description":if remote {"Workspace project name"} else {"Absolute project asset directory"},"omitted":"startup project default or legacy store; never the last selected project","preview":"bind once from result.projectRoot; include it in all subsequent calls, including chunks"});
+    contract["projectRouting"] = json!({"selector":"projectRoot","scope":"request","description":if remote {"Workspace project name"} else {"Absolute Dashboard standard author project directory"},"omitted":"startup project default; never the last selected project","preview":"bind once from result.projectRoot; include it in all subsequent calls, including chunks"});
     contract["statistical"] = super::statistics::statistical_declarations();
     contract
 }
@@ -183,7 +176,7 @@ pub fn write_receipt(name: &str, args: &Value, result: &Value) -> Result<Value> 
     output.remove("statisticalArtifacts");
     let mut affected = BTreeSet::new();
     match name {
-        "dashboard_patch" => {
+        "page_submit" => {
             for operation in args["operations"].as_array().into_iter().flatten() {
                 match operation["op"].as_str().unwrap_or_default() {
                     "put_component" | "remove_component" | "set_original_chart" => {
@@ -194,6 +187,7 @@ pub fn write_receipt(name: &str, args: &Value, result: &Value) -> Result<Value> 
                     "put_metric"
                     | "put_dataset"
                     | "put_dataset_ref"
+                    | "put_dataset_file"
                     | "set_filters"
                     | "set_layout"
                     | "apply_layout_template" => affected.extend(components.keys().cloned()),
@@ -224,7 +218,7 @@ pub fn write_receipt(name: &str, args: &Value, result: &Value) -> Result<Value> 
                     .map_or(0, Vec::len));
             }
             receipt["dataset"] = dataset;
-            let mut context = json!({"dashboardId":doc["id"]});
+            let mut context = json!({"pageId":doc["id"]});
             if !result["projectRoot"].is_null() {
                 context["projectRoot"] = result["projectRoot"].clone();
             }
@@ -235,7 +229,7 @@ pub fn write_receipt(name: &str, args: &Value, result: &Value) -> Result<Value> 
             if !doc["dataVersion"].is_null() {
                 preview["dataVersion"] = doc["dataVersion"].clone();
             }
-            receipt["nextCalls"] = json!([{"tool":"dataset_preview","arguments":preview},{"tool":"dashboard_get","arguments":context}]);
+            receipt["nextCalls"] = json!([{"tool":"dataset_preview","arguments":preview},{"tool":"page_get","arguments":context}]);
             affected.extend(
                 components
                     .iter()
@@ -246,11 +240,11 @@ pub fn write_receipt(name: &str, args: &Value, result: &Value) -> Result<Value> 
         _ => affected.extend(components.keys().cloned()),
     }
     receipt["ok"] = json!(true);
-    receipt["dashboardId"] = doc["id"].clone();
+    receipt["pageId"] = doc["id"].clone();
     receipt["revision"] = doc["revision"].clone();
     receipt["affectedComponentIds"] = json!(affected);
     receipt["counts"] = json!({"components":components.len(),"datasets":manifest["datasets"].as_object().map_or(0,|v|v.len()),"metrics":manifest["metrics"].as_object().map_or(0,|v|v.len())});
-    receipt["readTool"] = json!("dashboard_get");
+    receipt["readTool"] = json!("page_get");
     Ok(receipt)
 }
 pub fn operation_schema(name: &str) -> Result<&'static Value> {

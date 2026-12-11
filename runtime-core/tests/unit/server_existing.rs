@@ -27,10 +27,6 @@ fn board(server: &RemoteServer, id: &str) -> Arc<Service> {
     let service = server.service("project").unwrap();
     service.store.create(id, id, None).unwrap();
     service
-        .store
-        .checkpoint(id, 1, "saved", false, None)
-        .unwrap();
-    service
 }
 fn share_token(server: &RemoteServer, args: Value) -> String {
     server.share("project", &args).unwrap()["url"]

@@ -177,10 +177,10 @@ impl Gateway for LocalProjects {
         service: &Arc<Service>,
     ) -> Result<Value> {
         result["projectRoot"] = json!(service.project_root);
-        if name == "dashboard_preview" && result["document"].is_object() {
-            let board = result["document"]["id"]
+        if name == "page_preview" && result["document"].is_object() {
+            let page_id = result["document"]["id"]
                 .as_str()
-                .ok_or_else(|| Error::new("INVALID_DOCUMENT", "Missing dashboard ID"))?
+                .ok_or_else(|| Error::new("INVALID_DOCUMENT", "Missing page ID"))?
                 .to_owned();
             let mut previews = self
                 .previews
@@ -193,7 +193,7 @@ impl Gateway for LocalProjects {
                     super::server::start_local(service.clone(), 0, self.lifetime.clone())?,
                 );
             }
-            let links = previews[&key].browser_links(&board)?;
+            let links = previews[&key].browser_links(&page_id)?;
             result["browserLinks"] = links.clone();
             result["document"]["browserLinks"] = links;
         }
@@ -268,8 +268,8 @@ impl Mcp {
             "INVALID_ARGUMENT",
         )?;
         require(
-            name != "dashboard_create" || service.project_root.is_some(),
-            "Pass projectRoot for a new dashboard",
+            !matches!(name, "dashboard_init" | "page_create") || service.project_root.is_some(),
+            "Pass projectRoot for a Dashboard project",
             "PROJECT_REQUIRED",
         )?;
         if contract::tool_schema(name).is_some_and(|s| s["properties"].get("dataMode").is_some()) {
@@ -412,7 +412,7 @@ fn tool_result(result: Value) -> std::result::Result<CallToolResult, ErrorData> 
 }
 impl ServerHandler for Mcp {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_resources().build()).with_server_info(Implementation::new("charts-design",env!("CARGO_PKG_VERSION"))).with_instructions("Use charts://contract for schemas and charts://examples for complete native authoring calls. Pass projectRoot on every project request.")
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_resources().build()).with_server_info(Implementation::new("charts-design",env!("CARGO_PKG_VERSION"))).with_instructions("One Dashboard maps to one standard author project directory (projectRoot) with charts-project.json and pages/<pageId>/page.json. Use charts://contract for tool schemas and charts://examples for authoring cases. Pass projectRoot on every project call.")
     }
     fn get_tool(&self, name: &str) -> Option<Tool> {
         self.tools

@@ -75,13 +75,13 @@ export function StaticSite() {
           return { current, query };
         };
         const call: ToolCall = async (name, args = {}) => {
-          if (name === "dashboard_list")
-            return { dashboards: pages };
-          if (name === "dashboard_get" || name === "dashboard_preview")
-            return { document: await load(args.dashboardId || doc.id) };
-          if (name === "dashboard_save_query" || name === "dashboard_saved_queries") {
-            const current = await load(args.dashboardId || doc.id);
-            const save = name === "dashboard_save_query";
+          if (name === "page_list")
+            return { pages };
+          if (name === "page_get" || name === "page_preview")
+            return { document: await load(args.pageId || doc.id) };
+          if (name === "page_save_query" || name === "page_saved_queries") {
+            const current = await load(args.pageId || doc.id);
+            const save = name === "page_save_query";
             if (!current.publication) {
               // Standalone exports have no server. The history component reads this browser's entries.
               if (!save) return { queries: [] };
@@ -100,9 +100,9 @@ export function StaticSite() {
             if (!response.ok) throw Error(value.error?.message ?? "无法访问共享查询");
             return value;
           }
-          const { current, query } = await queryFor(args.dashboardId || doc.id);
+          const { current, query } = await queryFor(args.pageId || doc.id);
           if (name === "runtime_info")
-            return { dashboardRevision: current.revision };
+            return { pageRevision: current.revision };
           const read = readVersionTool(name, args, current, (params) => query.query(params));
           if (read !== undefined) return read;
           if (name === "dataset_export") {

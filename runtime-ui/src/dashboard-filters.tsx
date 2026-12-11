@@ -42,8 +42,8 @@ function SelectionFilter({
   const scopedAllowed = allowedOptions && scope !== "[]" ? JSON.stringify(allowedOptions) : undefined;
   const load: ChoiceLoader = React.useCallback(
     async (search, offset) => {
-      const result = await call("dashboard_filter_options", {
-        dashboardId,
+      const result = await call("page_filter_options", {
+        pageId: dashboardId,
         expectedRevision: revision,
         ...(dataVersion ? { dataVersion } : {}),
         filterId: filter.id,

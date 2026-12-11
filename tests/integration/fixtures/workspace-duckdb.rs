@@ -1,6 +1,6 @@
 use charts_design_core::runtime::service::Service;
 use serde_json::json;
-use std::{env, fs, path::PathBuf, time::Instant};
+use std::{env, path::PathBuf, time::Instant};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args_os().skip(1);
@@ -10,6 +10,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_or(Ok(10_000_000), |value| value.to_string_lossy().parse())?;
     let project = root.join("author");
     let service = Service::new(&root.join("author-runtime"), Some(&project))?;
+    service.call(
+        "dashboard_init",
+        &json!({
+            "dashboardId": "sales-bench",
+            "title": "Sales Benchmark",
+            "pageId": "sales",
+            "pageTitle": "Monthly sales"
+        }),
+    )?;
     let fields = json!({
         "month":{"type":"date"},
         "office":{"type":"string"},
@@ -41,11 +50,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &fields,
     )?;
     let mut summary = Vec::new();
-    for (board, title, reference) in [
+    for (index, (page_id, title, reference)) in [
         ("sales", "Monthly sales", reference),
         ("west-sales", "West sales", western),
-    ] {
-        let manifest = json!({"dashboardId":board,"createTitle":title,"operations":[
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index > 0 {
+            service.call("page_create", &json!({"pageId": page_id, "title": title}))?;
+        }
+        let manifest = json!({"pageId":page_id,"expectedRevision":1,"operations":[
             {"op":"put_source","id":"fixture","value":{"kind":"fixture","name":"Synthetic sales"}},
             {"op":"put_dataset_ref","id":"sales","meta":{"sourceId":"fixture","fields":fields},"ref":reference},
             {"op":"put_metric","id":"revenue","value":{"datasetId":"sales","field":"amount","aggregation":"sum","label":"Revenue","unit":"USD","definition":"Total revenue"}},
@@ -55,18 +70,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             {"op":"put_component","id":"detail","value":{"kind":"table","title":"Detail","datasetId":"sales"}},
             {"op":"set_filters","value":[{"id":"month-filter","label":"Month","field":"month","op":"in","selectionMode":"single","values":["2026-01-01"],"componentIds":["revenue","transactions","detail"]}]}
         ]});
-        let saved = service.call("dashboard_submit", &manifest)?;
+        let saved = service.call("page_submit", &manifest)?;
         if saved["ok"] != true {
             return Err(format!("could not save fixture: {saved}").into());
         }
-        let directory = project.join("publication").join(board);
-        fs::create_dir_all(&directory)?;
-        fs::write(directory.join("publication.json"), "{}")?;
-        summary.push(json!({"dashboardId":board,"expectedRevision":saved["revision"]}));
+        summary.push(json!({"pageId":page_id,"expectedRevision":saved["revision"]}));
     }
     println!(
         "{}",
-        json!({"rows":rows,"counts":counts,"totals":totals,"boards":summary,
+        json!({"rows":rows,"counts":counts,"totals":totals,"dashboardId":"sales-bench","pages":summary,
         "fixtureDurationMs":started.elapsed().as_secs_f64()*1000.0})
     );
     Ok(())

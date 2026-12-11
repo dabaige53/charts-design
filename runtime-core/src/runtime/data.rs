@@ -339,7 +339,8 @@ pub struct LocalData {
     pub path: Option<PathBuf>,
     pub cache: QueryCache,
     pub cloud: Option<Arc<super::cloud::CloudData>>,
-    query: Option<Arc<DuckData>>,
+    query_mode: bool,
+    query: Arc<Mutex<Option<Arc<DuckData>>>>,
     memory: Option<Arc<Mutex<Connection>>>,
     mounts: Arc<Mutex<HashMap<String, PathBuf>>>,
     cursors: Arc<Mutex<PageCursorCache>>,
@@ -354,7 +355,8 @@ impl LocalData {
             path: root.map(|p| p.join("data.sqlite3")),
             cache: QueryCache::default(),
             cloud: None,
-            query: None,
+            query_mode: false,
+            query: Arc::new(Mutex::new(None)),
             memory: if root.is_none() {
                 Some(Arc::new(Mutex::new(Connection::open_in_memory()?)))
             } else {
@@ -363,24 +365,79 @@ impl LocalData {
             mounts: Arc::new(Mutex::new(HashMap::new())),
             cursors: Arc::new(Mutex::new((HashMap::new(), VecDeque::new()))),
         };
-        this.with_connection(|db|{db.execute_batch("CREATE TABLE IF NOT EXISTS versions(version TEXT PRIMARY KEY, metadata TEXT NOT NULL)")?;Ok(())})?;
+        this.with_connection(|db| {
+            db.execute_batch(
+                "CREATE TABLE IF NOT EXISTS versions(version TEXT PRIMARY KEY, metadata TEXT NOT NULL)",
+            )?;
+            Ok(())
+        })?;
         Ok(this)
     }
+
     pub fn new_query_store(root: &Path) -> Result<Self> {
         let mut data = Self::new(Some(root))?;
-        data.query = Some(Arc::new(DuckData::open(&root.join("data.duckdb"))?));
+        data.query_mode = true;
+        *data
+            .query
+            .lock()
+            .map_err(|_| Error::new("INTERNAL_ERROR", "DuckDB init lock failed"))? =
+            Some(Arc::new(DuckData::open(&root.join("data.duckdb"))?));
         Ok(data)
     }
 
-    pub(super) fn with_query_catalog(&self, root: &Path) -> Result<Self> {
-        let mut data = Self::new(Some(root))?;
-        data.query = self.query.clone();
-        Ok(data)
+    /// Lazy DuckDB + SQLite catalog store: does NOT create `data/` on disk until data is imported or written.
+    pub fn new_lazy_query_store(root: &Path) -> Self {
+        Self {
+            root: Some(root.to_path_buf()),
+            path: Some(root.join("data.sqlite3")),
+            cache: QueryCache::default(),
+            cloud: None,
+            query_mode: true,
+            query: Arc::new(Mutex::new(None)),
+            memory: None,
+            mounts: Arc::new(Mutex::new(HashMap::new())),
+            cursors: Arc::new(Mutex::new((HashMap::new(), VecDeque::new()))),
+        }
     }
 
-    pub(super) fn publication_database(&self) -> Result<&DuckData> {
-        self.query
-            .as_deref()
+    fn ensure_catalog_on_disk(&self) -> Result<()> {
+        if let Some(root) = &self.root {
+            if !root.exists() {
+                fs::create_dir_all(root)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn ensure_duckdb(&self) -> Result<Option<Arc<DuckData>>> {
+        if !self.query_mode {
+            return Ok(None);
+        }
+        let mut guard = self
+            .query
+            .lock()
+            .map_err(|_| Error::new("INTERNAL_ERROR", "DuckDB init lock failed"))?;
+        if let Some(existing) = guard.as_ref() {
+            return Ok(Some(existing.clone()));
+        }
+        let root = self
+            .root
+            .as_ref()
+            .ok_or_else(|| Error::new("INVALID_PATH", "Query store requires a data directory"))?;
+        self.ensure_catalog_on_disk()?;
+        let db = Connection::open(root.join("data.sqlite3"))?;
+        setup(&db)?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS versions(version TEXT PRIMARY KEY, metadata TEXT NOT NULL)",
+        )?;
+        drop(db);
+        let opened = Arc::new(DuckData::open(&root.join("data.duckdb"))?);
+        *guard = Some(opened.clone());
+        Ok(Some(opened))
+    }
+
+    pub(super) fn publication_database(&self) -> Result<Arc<DuckData>> {
+        self.ensure_duckdb()?
             .ok_or_else(|| Error::new("QUERY_DATA_REQUIRED", "发布需要 DuckDB 查询数据"))
     }
 
@@ -428,12 +485,12 @@ impl LocalData {
         })
     }
 
-    fn query_data(&self, reference: &Value) -> Result<Option<&DuckData>> {
-        match (&self.query, reference["table"].is_string()) {
-            (Some(query), true) => Ok(Some(query)),
-            (None, false) => Ok(None),
-            (Some(_), false) => Err(Error::new("QUERY_DATA_REQUIRED", "数据集必须导入 DuckDB")),
-            (None, true) => Err(Error::new(
+    fn query_data(&self, reference: &Value) -> Result<Option<Arc<DuckData>>> {
+        match (self.query_mode, reference["table"].is_string()) {
+            (true, true) => self.ensure_duckdb(),
+            (false, false) => Ok(None),
+            (true, false) => Err(Error::new("QUERY_DATA_REQUIRED", "数据集必须导入 DuckDB")),
+            (false, true) => Err(Error::new(
                 "DATA_CONFLICT",
                 "DuckDB data reference is outside its query store",
             )),
@@ -474,8 +531,12 @@ impl LocalData {
     }
     pub fn with_connection<T, F: FnOnce(&mut Connection) -> Result<T>>(&self, run: F) -> Result<T> {
         if let Some(path) = &self.path {
+            self.ensure_catalog_on_disk()?;
             let mut db = Connection::open(path)?;
             setup(&db)?;
+            db.execute_batch(
+                "CREATE TABLE IF NOT EXISTS versions(version TEXT PRIMARY KEY, metadata TEXT NOT NULL)",
+            )?;
             run(&mut db)
         } else {
             let mut db = self
@@ -515,8 +576,8 @@ impl LocalData {
         fields: &Value,
         expected: Option<&Value>,
     ) -> Result<Value> {
-        if let Some(query) = &self.query {
-            return self.import_query_rows(query, rows, fields, expected);
+        if let Some(query) = self.ensure_duckdb()? {
+            return self.import_query_rows(&query, rows, fields, expected);
         }
         let map = fields.as_object().ok_or_else(|| {
             Error::new(
@@ -799,11 +860,21 @@ impl LocalData {
         Err(Error::new("INVALID_ARGUMENT", "Unknown data version"))
     }
     pub(crate) fn find_local_reference(&self, version: &str) -> Result<Option<Value>> {
+        if let Some(path) = &self.path {
+            if !path.is_file() {
+                return Ok(None);
+            }
+        }
         self.with_connection(|db| local_reference(db, version))
     }
     pub fn describe(&self, version: &str) -> Result<Value> {
         if let Some(cloud) = &self.cloud {
             return cloud.describe(version);
+        }
+        if let Some(path) = &self.path {
+            if !path.is_file() {
+                return Err(Error::new("INVALID_ARGUMENT", "Unknown data version"));
+            }
         }
         self.with_connection(|db| Ok(self.version(db, &json!({"version":version}))?.1))
     }
@@ -1455,7 +1526,7 @@ impl LocalData {
             if let Some(root) = &self.root {
                 let query_path = root.join("data.duckdb");
                 require(
-                    self.query.is_none()
+                    !self.query_mode
                         || (absolute != query_path
                             && dest.canonicalize().ok() != query_path.canonicalize().ok()),
                     "CSV output cannot overwrite the query database",

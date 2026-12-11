@@ -105,29 +105,29 @@ test('one budget bounds multiple callers and failures release slots',async()=>{
  })));
  assert.equal(peak,4);assert.equal(results.filter(r=>r.status==='fulfilled').length,19);
 });
-// @wu-test type=behavior | scope=tool queue | protects=慢图表请求占满队列导致版本操作无法发送
-test('version actions start while four chart queries remain pending',async()=>{
+// @wu-test type=behavior | scope=tool queue | protects=慢图表请求占满队列导致控制操作无法发送
+test('control actions start while four chart queries remain pending',async()=>{
  const queue=createToolQueue();let release;let started=0;
  const gate=new Promise(resolve=>{release=resolve;});
- const reads=Array.from({length:4},()=>queue('dashboard_view',async()=>{started++;await gate;}));
+ const reads=Array.from({length:4},()=>queue('page_view',async()=>{started++;await gate;}));
  await Promise.resolve();
  assert.equal(started,4);
  let controlStarted=false;
- const control=queue('dashboard_version_delete_preview',()=>{controlStarted=true;});
+ const control=queue('workspace_publish',()=>{controlStarted=true;});
  await Promise.resolve();
  assert.equal(controlStarted,true);
  release();
  await Promise.all([...reads,control]);
 });
-// @wu-test type=behavior | scope=tool queue | protects=慢批注读取、版本检查或前一条保存阻塞新增批注
+// @wu-test type=behavior | scope=tool queue | protects=慢批注读取、保存或前一条提交阻塞新增批注
 test('two annotation appends can start before other calls finish',async()=>{
  const queue=createToolQueue();let release;
  const gate=new Promise(resolve=>{release=resolve;});
- const read=queue('dashboard_annotations',()=>gate);
+ const read=queue('page_annotations',()=>gate);
  const info=queue('runtime_info',()=>gate);
- const control=queue('dashboard_checkpoint',()=>gate);
+ const control=queue('page_submit',()=>gate);
  let savesStarted=0;
- const saves=[1,2].map(id=>queue('dashboard_annotations_update',()=>{savesStarted++;return gate;},{append:{id}}));
+ const saves=[1,2].map(id=>queue('page_annotations_update',()=>{savesStarted++;return gate;},{append:{id}}));
  await Promise.resolve();
  assert.equal(savesStarted,2);
  release();

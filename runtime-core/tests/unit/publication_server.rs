@@ -63,7 +63,7 @@ fn cron_schedule_uses_configured_zone_and_skips_weekends() {
 }
 use std::os::unix::fs::MetadataExt;
 
-// @wu-test type=integration | scope=publication_server::publish | protects=重新发布丢失元素批注，或迟到的采集结果替换新页面
+// @wu-test type=integration | scope=publication_server::publish_dashboard | protects=重新发布丢失元素批注，或迟到的采集结果替换新页面
 #[test]
 fn stale_collection_cannot_replace_a_new_publication() {
     let temp = tempfile::tempdir().unwrap();
@@ -82,38 +82,62 @@ fn stale_collection_cannot_replace_a_new_publication() {
     })
     .unwrap();
     env::remove_var(token_name);
-    let mut bundle = Bundle {
-        origin: Uuid::new_v4().to_string(),
-        project_name: Some("门店项目".into()),
+    let mut page_doc = super::super::model::new_document("overview", "原页面").unwrap();
+    page_doc["revision"] = json!(1);
+    let mut bundle = DashboardBundle {
+        dashboard_id: "sales".into(),
+        title: "原页面".into(),
+        default_page: "overview".into(),
+        page_order: vec!["overview".into()],
         product: "产品".into(),
-        navigation_group: None,
-        files: Default::default(),
-        executable_files: Default::default(),
+        pages: vec![publication::PageBundle {
+            page_id: "overview".into(),
+            title: "原页面".into(),
+            document: page_doc,
+            files_base64: Default::default(),
+            public_annotations: Vec::new(),
+        }],
         collector: None,
-        document: super::super::model::new_document("sales", "原页面").unwrap(),
+        collector_files: Default::default(),
+        executable_files: Default::default(),
     };
-    let id = bundle.key().unwrap();
-    let first = workspace.publish(&id, &bundle, None).unwrap();
-    let (old, pending) = workspace.current(&id).unwrap();
+    let first = workspace.publish_dashboard(&bundle, None).unwrap();
+    let pending = first["generation"].as_str().unwrap().to_owned();
+    let ann_path = workspace
+        .dashboard_dir("sales")
+        .join("pages/overview/annotations.sqlite3");
     let note = json!({"id":"note","text":"核对标题","createdAt":"2026-12-02","anchor":{
         "scope":"page","kind":"element","quote":"原页面","target":{"type":"element","key":"page-title"},
         "rect":{"x":0.1,"y":0.1,"width":0.3,"height":0.1}
     }});
-    let append = serde_json::to_vec(&json!({"append":note})).unwrap();
-    workspace.annotations(&id, &pending, Some(&append)).unwrap();
-    bundle.document["manifest"]["title"] = json!("新页面");
-    let second = workspace.publish(&id, &bundle, None).unwrap();
+    page_annotations::append(
+        &ann_path,
+        note.clone(),
+        "reader",
+        "public",
+        Some("v1"),
+        Some(200),
+    )
+    .unwrap();
+
+    let old_bundle = bundle.clone();
+    bundle.title = "新页面".into();
+    bundle.pages[0].title = "新页面".into();
+    bundle.pages[0].document["title"] = json!("新页面");
+    bundle.pages[0].document["manifest"]["title"] = json!("新页面");
+    let second = workspace.publish_dashboard(&bundle, None).unwrap();
     assert_eq!(first["viewUrl"], second["viewUrl"]);
-    let error = workspace.publish(&id, &old, Some(&pending)).unwrap_err();
+
+    let error = workspace
+        .publish_dashboard(&old_bundle, Some(&pending))
+        .unwrap_err();
     assert_eq!(error.code, "PUBLICATION_CHANGED");
-    let catalog = workspace.list(false).unwrap();
+
+    let catalog = workspace.list_dashboards(false).unwrap();
     assert_eq!(catalog["dashboards"].as_array().unwrap().len(), 1);
     assert_eq!(catalog["dashboards"][0]["title"], "新页面");
-    let (_, generation) = workspace.current(&id).unwrap();
-    let notes = workspace.annotations(&id, &generation, None).unwrap();
-    assert_eq!(notes["annotations"][0]["anchor"], note["anchor"]);
-    assert_eq!(
-        workspace.current(&id).unwrap().0.document["manifest"]["title"],
-        "新页面"
-    );
+    let notes = page_annotations::list(&ann_path, None, None).unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0]["anchor"], note["anchor"]);
+    assert_eq!(notes[0]["origin"], "reader");
 }

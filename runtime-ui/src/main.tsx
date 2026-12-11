@@ -43,9 +43,7 @@ class WebAuthError extends Error {}
 const queue = createToolQueue();
 // Editors immediately consume the updated document; Agent calls default to receipts.
 const documentWrites = new Set([
-  "dashboard_create", "dashboard_patch", "dashboard_restore",
-  "dataset_import",
-  "dashboard_migrate", "dashboard_migration_rollback",
+  "page_create", "page_submit", "dataset_import",
 ]);
 const send = (name: string, args: Config) =>
   queue(name, async () => {
@@ -195,14 +193,17 @@ function Root() {
       setFullscreen(document.fullscreenEnabled);
       if (!boot.document)
         void (async () => {
-          const id = boot.dashboardId || new URLSearchParams(location.search).get("dashboardId") ||
-            (await call("dashboard_list")).dashboards[0]?.id;
+          const listed = boot.dashboardId || new URLSearchParams(location.search).get("pageId") || new URLSearchParams(location.search).get("dashboardId")
+            ? null
+            : await call("page_list");
+          const id = boot.dashboardId || new URLSearchParams(location.search).get("pageId") || new URLSearchParams(location.search).get("dashboardId") ||
+            listed?.defaultPage || listed?.pages?.[0]?.id;
           if (id) {
             const earlyPreview = window.__chartsInitialPreview;
             delete window.__chartsInitialPreview;
             const preview = earlyPreview && id === boot.dashboardId ? await earlyPreview : null;
             if (preview) await receive(preview, true);
-            else await receive(await call(boot.readOnly ? "dashboard_preview" : "dashboard_get", { dashboardId: id }));
+            else await receive(await call(boot.readOnly ? "page_preview" : "page_get", { pageId: id }));
           }
           else if (live)
             setEmptyProject(true);

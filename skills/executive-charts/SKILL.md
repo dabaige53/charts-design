@@ -5,12 +5,12 @@ description: 使用 Charts Design MCP 或 CLI 创建、修改、刷新、迁移�
 
 # Executive Charts
 
-在 Charts Design 中保存可编辑看板。每次项目调用都传 `projectRoot`，本地传资产目录绝对路径，远程传已配置的项目名。后续修改沿用同一项目和 `dashboardId`。
+在 Charts Design 中保存可编辑看板。一个 Dashboard 对应一个标准作者项目目录，即 MCP 的 `projectRoot`（远程传已配置的项目名）。Page 是最小创作单位，Dashboard 是最小发布和采集单位，单 Page 与多 Page 使用同一目录结构。保存直接更新正式声明，历史、比较与回退由 Git 管理。MCP 与 CLI 统一面向新版标准工作树，不暴露 `dashboard_migrate`、`dashboard_migration_rollback`、`backupId` 等旧入口；遇到非标准或旧目录时返回 `INVALID_PROJECT_FORMAT` 并保持原样。
 
 ## 按任务执行
 
-- **新建**：明确业务问题、数据粒度和指标口径。数据已知时，用一次 `dashboard_submit` 提交 `createTitle` 与全部操作。项目内已有 JSONL 时用 `put_dataset_file`。需先看数据时，用 `dashboard_create` 建空看板，导入后用 `dataset_preview` 核对字段与样本。
-- **修改或刷新**：已有同一看板的当前保存回执时，标题修改可直接传回执的 `revision` 作为 `expectedRevision`，提交 `{"op":"set_title","value":"新标题"}`。其他改动先用 `dashboard_get` 读草稿与受影响的完整声明。只改指定内容，保留顺序、稳定 ID、统计口径和联动。修订冲突时重新读取再合并。导出网页的改稿应修改来源看板后重新导出。
+- **新建**：明确业务问题、数据粒度和指标口径。用 `dashboard_init` 初始化空白 Dashboard（只生成 `charts-project.json` 与首个 `pages/<pageId>/page.json`）；用 `page_create` 新增 Page 并更新页面清单。用 `page_submit` 一次提交操作；项目内已有 JSONL 时用 `put_dataset_file`；需先看数据时导入后用 `dataset_preview` 核对字段与样本。
+- **修改或刷新**：已有当前保存回执时，标题修改可直接传回执修订作为 `expectedRevision`，调用 `page_submit` 提交 `{"op":"set_title","value":"新标题"}`。其他改动先用 `page_get` 读取当前正式声明与受影响部分。只改指定内容，保留页面顺序、Dashboard/Page/组件稳定 ID、统计口径和联动。修订冲突时重新读取再合并。导出网页的改稿应修改来源项目后重新导出。
 - **迁移历史页面**：按[迁移对照与验收](#迁移非-mcp-看板)逐页保留布局、指标与交互。交付每页已核对数、总数和差异。
 
 ## 选型与提交
@@ -99,7 +99,7 @@ charts-design-runtime --project-root "$project" import imported --file overview.
 charts-design-runtime --project-root "$project" import-workspace imported --path "$workspace"
 ```
 
-`get` 输出回执，JSON 导出输出完整文档；`--json-file -` 读取标准输入。每批最多 200 项操作，分批沿用返回修订。草稿用 `patch ID --expected REVISION --file operations.json`；`set_meta` 和 `put_component` 整体替换。导入已有资产用新 ID，核对迁移说明、字段和绑定后保存。
+`get` 输出回执，JSON 导出输出完整文档；`--json-file -` 读取标准输入。每批最多 200 项操作，分批沿用返回修订。局部修改用 `patch ID --expected REVISION --file operations.json`；`set_meta` 和 `put_component` 整体替换。导入已有资产用新 ID，核对迁移说明、字段和绑定后保存。
 
 `submit --file` 直接读取操作数组，也可用 `--file -` 读取标准输入。新建时传标题，修改时传回执中的修订。两种操作都走 `dashboard_submit` 的检查和保存。
 
@@ -270,52 +270,48 @@ KPI 常用 4 行，大字或清单卡 5 行，图表 8 行，主图 10 行。保
 | JSON 或当前视图 HTML | `dashboard_export` |
 | 全部匹配行 CSV | `dataset_export` |
 | 独立交互站点 ZIP | `dashboard_export_site`，确认交付范围和分片访问权限 |
-| 工作区固定链接 | 用 `workspace_preview` 取得 `previewToken`。确认后调用 `workspace_publish`，传同一 `dashboardId`、`expectedRevision`、令牌和选定的 `targetWorkspace`，交付回执的 `viewUrl` |
-| 同组看板的工作区固定链接 | 在编辑页的「发布到工作区」勾选要一并发布的同组看板，点「预览所选看板」，核对整批清单后确认。通过 MCP 批量发布时，两次调用均传同一 `dashboards` 列表。交付回执里的每个 `dashboards[].viewUrl`。 |
+| 工作区固定链接 | 用 `workspace_preview` 核对待发布清单并取得 `previewToken`。确认后调用 `workspace_publish` 按 Dashboard 页面清单打包发布到选定的 `targetWorkspace`，交付回执的 `viewUrl` |
+| 单页扩成多页后更新 | 在同一作者项目中新增 Page 并更新 `charts-project.json` 页面清单后重发，沿用同一 Dashboard 固定链接 |
 | 浏览已发布页面 | `workspace_catalog` |
 
-目标未定时用 `workspace_targets` 查看可用工作区和项目默认目标。后续改版回到原项目保存，再重新导出或发往同一目标。交付导出回执中的文件或下载链接，并按需要附数据来源与影响解读的假设。
+目标未定时用 `workspace_targets` 查看可用工作区和项目默认目标。后续改版回到作者项目保存，再重新导出或发往同一目标。交付导出回执中的文件或下载链接，并按需要附数据来源与影响解读的假设。
 
-使用 MCP 批量发布时，调用 `workspace_preview` 并传至少两项 `dashboards`，每项包含原项目的 `dashboardId` 和 `expectedRevision`。用 `summaryOnly: true` 查看每张看板的清单。确认后将同一列表按原顺序连同整批 `previewToken` 和一个 `targetWorkspace` 传给 `workspace_publish`。回执里的 `sourceDashboardId` 对应原项目看板，`dashboardId` 对应正式发布看板。任一项失败时，工作区不会写入这一批的任何更改。
-
-`workspace_publish` 准备看板清单和仅含所需数据表的 DuckDB 文件。同机、同一账户的本地工作区通过受限的暂存目录直接交接文件，请求只发送暂存标识。远程工作区通过 HTTPS 接收文件，可传 `encoding: "gzip"` 压缩传输。工作区检查数据表和行数，在 SQLite 事务中更新当前引用。读者打开看板时先加载配置，再查询需要的图表结果和明细。
+保存与正式发布是两个独立动作。发布按 Dashboard 的页面清单打包，将用到的 `pages/<pageId>/page.json`、SQL、指标、资源、Page 级 `annotations.sqlite3`、共享 `data/data.duckdb` 以及启用发布后采集时的 `collector/` 一起交付到发布工作区的 `dashboards/<dashboardId>/`。`scripts/` 和 `docs/` 留在作者项目。同机同账户的本地工作区通过受限暂存目录直接交接，远程工作区通过 HTTPS 接收（可传 `encoding: "gzip"`）。发布或采集中途失败时，读者继续访问上一次成功的内容和数据。
 
 实时数据集发布时携带连接别名和作者保存的 SQL。作者 Runtime 和发布工作区分别用 `CHARTS_LIVE_SOURCES` 指向各自的连接配置文件。两个环境为同一数据源配置相同别名。SQLite 和 DuckDB 别名声明 `engine` 与 `path`，PostgreSQL 别名声明 `engine` 与 `urlEnv`。连接路径和凭据由运行环境管理。图表的「查看 SQL」显示保存的 SQL。
 
-原生采集在 `/output/` 下为每个声明的数据集写一个 `dataset-<数据集ID>.ndjson` 文件。一行是一个 JSON 对象，空数据集写空文件。工作区逐行验证并导入。
+原生采集一套覆盖整张 Dashboard，按配置为声明的数据集生成输出。工作区校验全部所需数据通过后，所有 Page 一起切换到同一新数据版本；采集执行记录写入发布运行目录的 `operations.sqlite3`。
 
 ## Comments and history
 
-工作区读者批注留在固定预览页。原项目批注用 `dashboard_annotations` 读取，修改时传原始 `expectedAnnotations` 和替换后的 `annotations`。恢复历史会产生新草稿。
+作者端和发布端均使用 Page 级 `annotations.sqlite3`。批注与历史按稳定批注 ID 保存，记录作者或读者来源；组件批注保留组件 ID，读者反馈保留来源发布版本。首次发布携带应随包发布的作者批注；重发按 Page ID 与批注 ID 合并作者批注并保留已有读者批注；发布重试不得重复写入。作者可在对应 Page 查看读者反馈。正式声明的历史、比较与回退由 Git 管理，新流程不再维护 `draft.json` 镜像、批注 JSON 镜像、文件式修订快照或 `backups/` 自动备份。
 
 ## 正式页切换与查询历史
 
 | 入口 | 使用方式 |
 | --- | --- |
-| 作者编辑页 | 打开原项目，在页头切换原项目的看板。筛选栏里的命名查询保存在原项目。 |
-| 临时预览 | 用 `dashboard_preview` 查看已保存版本，或用 `workspace_preview` 核对待发布内容和发布令牌。 |
-| 工作区正式页 | 打开 `workspace_publish` 回执中的 `viewUrl`。已发布的同组看板可在右上角切换。筛选栏的「保存」和「历史」由发布工作区提供。 |
+| 作者编辑页 | 打开作者项目，按 `charts-project.json` 声明顺序切换 Dashboard 内的 Page。筛选栏里的命名查询保存在作者项目。 |
+| 临时预览 | 用 `dashboard_preview` 查看已保存版本，或用 `workspace_preview` 核对待发布清单和发布令牌。 |
+| 工作区正式页 | 打开 `workspace_publish` 回执中的 `viewUrl`。单 Page 直接显示该页；多 Page 打开默认页，按声明顺序切换。筛选栏的「保存」和「历史」由发布工作区提供。 |
 
-在同一原项目的每张组内看板的 `publication/<dashboardId>/publication.json` 中设置相同的 `navigationGroup`，例如 `"navigationGroup": "finance"`。保留已有的其他发布配置。组名以英文字母开头，最多 80 个字符，可包含英文字母、数字、下划线和短横线。可以勾选同组看板，一次预览、确认并发布到同一工作区。
+单 Page 与多 Page 使用同一标准作者项目结构。改标题、调整页面顺序或从单 Page 增加到多 Page 后重发，继续沿用 Dashboard 的固定读者链接；页面与组件关联始终使用稳定 ID。
 
-同组看板必须面向相同的读者。持有任一组内正式链接的读者都可以访问该组，分组只在同一个原项目和发布工作区内生效。用 `workspace_preview` 的 `summaryOnly: true` 核对回执中的 `navigationGroup`。某张看板加入、换组或退出时，重新发布会换发该页的正式链接。普通内容更新会保留原链接。
+为 Dashboard 设置定时刷新时，调用 `workspace_schedule`，传入 `targetWorkspace` 和 Dashboard 的正式标识。发布工作区在 `current.sqlite3` 维护固定链接、访问权限、当前发布版本和采集计划，一次采集覆盖整张 Dashboard 并在全部校验通过后统一切换所有 Page 的数据版本。
 
-为合并看板设置定时刷新时，调用 `workspace_schedule`，传入 `targetWorkspace` 和任意组内页面的正式 `dashboardId`。工作区按当前已发布的分组，一次为所有配置了采集脚本的页面设置或暂停刷新。回执中的 `dashboards` 列出已设置的页面，`skippedDashboardIds` 列出缺少采集脚本的页面。
-
-同一正式看板的授权读者共享其查询历史。页面筛选栏与各表格筛选栏分别保存记录。
+同一正式 Dashboard 的授权读者共享其查询历史。页面筛选栏与各表格筛选栏分别保存记录。
 
 用正式发布回执验收。
 
-1. 打开任意组内 `viewUrl`，从右上角切到另一张组内看板。检查菜单中没有组外看板，单页无需切换菜单。用另一页的签名替换目标链接中的签名，确认服务拒绝访问。
-2. 调整筛选，点「保存」并输入名称。在另一个浏览器或设备打开同一正式链接，进入「历史」，按名称搜索并应用。检查条件和数据同步恢复，并确认其他看板和筛选栏查不到该记录。
-3. 修改标题或更新数据后重新发布。打开回执链接，确认原查询仍可应用。修改同一筛选栏的字段或规则后再次发布，选择旧查询时应看到规则变更提示。要记录新规则下的条件，另取名称保存。
+1. 打开 `viewUrl`，确认单 Page 直接展示该页；扩充为多 Page 重发后用原链接确认默认页、页面顺序与切换，并用无效签名验证服务拒绝访问。
+2. 调整筛选，点「保存」并输入名称。在另一个浏览器或设备打开同一正式链接，进入「历史」，按名称搜索并应用。检查条件和数据同步恢复，并确认其他 Dashboard 和筛选栏查不到该记录。
+3. 修改标题、调整页面顺序或更新数据后重新发布。打开原固定链接，确认原查询仍可应用。修改同一筛选栏的字段或规则后再次发布，选择旧查询时应看到规则变更提示。要记录新规则下的条件，另取名称保存。
 
 ## Diagnose a failed delivery
 
 | 回执 | 下一步 |
 | --- | --- |
-| `REVISION_CONFLICT` 或写入结果不明 | 用 `dashboard_get` 读取当前草稿 |
-| `DOCTOR_FAILED` | 按返回问题和修订修正草稿 |
+| `REVISION_CONFLICT` 或写入结果不明 | 用 `dashboard_get` 读取当前声明 |
+| `DOCTOR_FAILED` | 按返回问题和修订修正声明 |
 | `SNAPSHOT_REQUIRED` | 在原项目准备固定数据，再预览并发布 |
 | `PREVIEW_CHANGED` | 用当前修订重新预览并确认 |
 | `transport.resourceUri` | 读取返回的完整资源，沿用项目路由 |
@@ -327,7 +323,7 @@ KPI 常用 4 行，大字或清单卡 5 行，图表 8 行，主图 10 行。保
 
 | 查什么 | 调用 | 取什么 |
 | --- | --- | --- |
-| 已有看板 | `dashboard_get` | 草稿修订、组件 ID、数据引用、筛选消费者 |
+| 已有看板 | `dashboard_get` | 当前修订、组件 ID、数据引用、筛选消费者 |
 | 字段与样本 | `dataset_preview(datasetId)` | 沿用写入回执的 `nextCalls`。默认 20 行，最多 100 行；行数看回执，分布查全量统计 |
 | 可绑定的图形 | `chart_recommend` | 要求筛选时传 `requiresFilterBinding: true`，检查 `requirements`、`cautions`、`bindingMode` |
 | 预设声明 | `chart_declarations` | 单项传 `code`，批量传 `codes`（1–8 项）。按声明填写 encoding |
@@ -350,7 +346,7 @@ KPI 常用 4 行，大字或清单卡 5 行，图表 8 行，主图 10 行。保
 - 发布前确认原项目的固定数据版本。发布后如需定期更新，在原项目维护可选采集脚本，由目标工作区运行。
 - 配置编辑沿用不可变数据引用。数据集自身的 `version` 与看板的 `dataVersion` 分开；预览传回执中的 `expectedRevision`、`dataVersion`。恢复历史配置时使用该版引用。
 - `dashboard_view.tableStates` 按组件设置页码、页长、排序、关键词；`granularities` 设置粒度。完整表格导出传 `componentId`、筛选及列、排序、搜索条件。统计组件最多 5,000 条原始观测。
-- 本地项目的 `data/data.duckdb` 保存查询数据。`dashboards/dashboards.sqlite3` 保存看板配置，SQLite 记录当前数据引用。网页通过后端加载图表结果和明细。
+- 标准作者项目中，`charts-project.json` 保存 Dashboard ID、页面顺序、默认页、发布与采集配置；`pages/<pageId>/page.json` 保存该页声明；`pages/<pageId>/sql/` 保存该页 SQL；`data/data.sqlite3` 记录 Dashboard 数据版本清单；`data/data.duckdb` 为所有 Page 共享的查询库。多个 Page 可直接查询同一 DuckDB 表，不新增 `shared/`。`datasets/`、`sql/`、`metrics/`、`assets/`、`collector/`、`scripts/` 和 `docs/` 为按需建议路径，产品不因目录约定自动创建、整理、搬移或清理。
 
 ## 原生筛选器配置
 

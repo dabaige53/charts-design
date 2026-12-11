@@ -84,7 +84,7 @@ with subprocess.Popen(
     finally:
         child.terminate()
 reader_started = time.perf_counter()
-doc = json.load(urllib.request.urlopen(url + "document.json"))
+doc = json.load(urllib.request.urlopen(url + "page.json"))
 body = json.dumps(
     dict(
         dashboardId=doc["id"],

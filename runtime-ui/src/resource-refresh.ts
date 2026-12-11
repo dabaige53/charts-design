@@ -13,13 +13,13 @@ export function useVisibleVersionCheck({
     let live = true;
     const check = () => {
       if (document.visibilityState !== "visible") return;
-      void call("runtime_info", { dashboardId }).then((info) => {
+      void call("runtime_info", { pageId: dashboardId }).then((info) => {
         if (!live) return;
         if (buildId && info.uiBuildId && info.uiBuildId !== buildId) {
           setError("界面已更新，请重新打开看板预览。");
           return;
         }
-        if (info.dashboardRevision && info.dashboardRevision !== revision) {
+        if (info.pageRevision && info.pageRevision !== revision) {
           if (blocked) setError("看板已更新，请完成当前操作后重新加载。");
           else void reload();
         }

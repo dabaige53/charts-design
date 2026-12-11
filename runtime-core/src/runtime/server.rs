@@ -8,7 +8,6 @@ use super::{
     serialization::unix_seconds as now,
     service::{string, Service},
     shares::constant_time_eq,
-    versions::Versions,
 };
 use axum::{
     body::Body,
@@ -39,20 +38,21 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 const MAX_BODY: usize = 16 * 1024 * 1024;
 const READING: &[&str] = &[
-    "dashboard_view",
-    "dashboard_filter_options",
+    "page_view",
+    "page_filter_options",
     "component_data",
     "query_inspect",
     "semantic_inspect",
-    "dashboard_export",
+    "page_export",
     "dataset_export",
 ];
 const PREVIEW: &[&str] = &[
     "dashboard_get",
-    "dashboard_preview",
-    "dashboard_list",
-    "dashboard_view",
-    "dashboard_filter_options",
+    "page_get",
+    "page_preview",
+    "page_list",
+    "page_view",
+    "page_filter_options",
     "component_data",
     "runtime_info",
     "runtime_keepalive",
@@ -62,48 +62,41 @@ const PREVIEW: &[&str] = &[
 ];
 const VIEW: &[&str] = &[
     "dashboard_get",
-    "dashboard_view",
-    "dashboard_filter_options",
+    "page_get",
+    "page_view",
+    "page_filter_options",
     "component_data",
     "statistical_render",
-    "dashboard_annotations",
-    "dashboard_list",
-    "dashboard_preview",
+    "page_annotations",
+    "page_list",
+    "page_preview",
     "runtime_info",
     "runtime_keepalive",
     "runtime_report_error",
     "legacy_render",
 ];
 const EDIT: &[&str] = &[
-    "dashboard_saved_queries",
-    "dashboard_save_query",
-    "dashboard_refresh",
+    "dashboard_init",
+    "dashboard_update",
+    "page_create",
+    "page_delete",
+    "page_saved_queries",
+    "page_save_query",
+    "page_refresh",
     "dataset_export",
-    "dashboard_export",
-    "dashboard_export_read",
+    "page_export",
+    "page_export_read",
     "query_inspect",
     "semantic_inspect",
-    "dashboard_submit",
-    "dashboard_annotations_update",
-    "dashboard_patch",
-    "dashboard_edit_begin",
-    "dashboard_edit_finish",
-    "dashboard_checkpoint",
-    "dashboard_validate",
-    "dashboard_doctor",
-    "dashboard_history",
-    "dashboard_history_diff",
-    "dashboard_restore",
-    "dashboard_version_label",
+    "page_submit",
+    "page_annotations_update",
+    "page_feedback_sync",
+    "page_validate",
+    "page_doctor",
     "runtime_diagnostics",
-    "dashboard_export_site",
-    "dashboard_version_status",
-    "dashboard_version_get",
-    "dashboard_version_delete",
-    "dashboard_version_delete_preview",
-    "dashboard_version_delete_status",
-    "dashboard_version_delete_retry",
-    "dashboard_version_query",
+    "page_export_site",
+    "dataset_import",
+    "dataset_preview",
 ];
 fn random() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
@@ -856,26 +849,25 @@ impl RemoteServer {
         args.as_object_mut().unwrap().remove("projectRoot");
         let service = self.service(project)?;
         if let Some(boards) = &principal.boards {
-            if name == "dashboard_list" {
+            if name == "page_list" {
                 let mut result = service.call(name, &json!({}))?;
-                result["dashboards"]
-                    .as_array_mut()
-                    .unwrap()
-                    .retain(|v| v["id"].as_str().is_some_and(|id| boards.contains(id)));
+                if let Some(pages) = result["pages"].as_array_mut() {
+                    pages.retain(|v| v["id"].as_str().is_some_and(|id| boards.contains(id)));
+                }
                 result["projectRoot"] = json!(project);
                 return Ok(result);
             }
             if reader_collection
-                || args.get("dashboardId").is_some()
+                || args.get("pageId").is_some()
                 || super::contract::tool_schema(name)
-                    .is_some_and(|s| s["properties"].get("dashboardId").is_some())
+                    .is_some_and(|s| s["properties"].get("pageId").is_some())
             {
-                let board = args["dashboardId"]
+                let page = args["pageId"]
                     .as_str()
                     .or(principal.primary.as_deref())
                     .ok_or_else(|| Error::new("FORBIDDEN", "Missing page scope"))?;
-                principal.board(board)?;
-                args["dashboardId"] = json!(board);
+                principal.board(page)?;
+                args["pageId"] = json!(page);
             }
         }
         if reader_collection {
@@ -884,8 +876,8 @@ impl RemoteServer {
         if !principal.edit && READING.contains(&name) {
             pin_reader_revision(&service, &mut args)?;
         }
-        let actual = if name == "dashboard_get" && !principal.edit {
-            "dashboard_preview"
+        let actual = if name == "page_get" && !principal.edit {
+            "page_preview"
         } else {
             name
         };
@@ -1000,9 +992,10 @@ fn bearer(headers: &HeaderMap) -> &str {
     }
 }
 fn pin_reader_revision(service: &Service, args: &mut Value) -> Result<()> {
+    let page_id = service.store.resolve_page_id(args["pageId"].as_str())?;
     let revision = service
         .store
-        .display_revision(string(args, "dashboardId")?)?
+        .display_revision(&page_id)?
         .ok_or_else(|| Error::new("NO_SAVED_VERSION", "暂无已保存版本"))?;
     require(
         args.get("expectedRevision").is_none_or(|v| v == revision),
@@ -1010,6 +1003,7 @@ fn pin_reader_revision(service: &Service, args: &mut Value) -> Result<()> {
         "REVISION_CONFLICT",
     )
     .map_err(|e| e.with_status(409))?;
+    args["pageId"] = json!(page_id);
     args["expectedRevision"] = json!(revision);
     Ok(())
 }
@@ -1027,27 +1021,15 @@ pub fn annotation_response(
         "Independent annotations require a project",
         "PROJECT_REQUIRED",
     )?;
-    let doc = if let Some(revision) = revision {
+    let doc = service.store.get(board, false)?;
+    if let Some(revision) = revision {
         require(
-            revision > 0,
-            "revision must be a positive integer",
-            "INVALID_ARGUMENT",
-        )?;
-        let draft = if can_manage {
-            Some(service.store.get(board, false)?)
-        } else {
-            None
-        };
-        if draft.as_ref().is_some_and(|v| v["revision"] == revision) {
-            draft.unwrap()
-        } else {
-            Versions::new(&service.store)?.read(board, revision)?
-        }
-    } else if can_manage {
-        service.store.get(board, false)?
-    } else {
-        service.store.readable(board)?
-    };
+            revision > 0 && doc["revision"] == revision,
+            "Page declaration changed; reload before annotating",
+            "REVISION_CONFLICT",
+        )
+        .map_err(|e| e.with_status(409))?;
+    }
     if let Some(payload) = payload {
         require(
             can_annotate,
@@ -1086,31 +1068,23 @@ pub fn annotation_response(
                 "FORBIDDEN",
             )
             .map_err(|e| e.with_status(403))?;
-            require(
-                payload["expectedAnnotations"].is_array(),
-                "expectedAnnotations must be an array",
-                "INVALID_ARGUMENT",
-            )?;
-            let expected = if let Some(value) = payload.get("expectedRevision") {
-                value.as_i64().filter(|v| *v > 0).ok_or_else(|| {
-                    Error::new("INVALID_ARGUMENT", "expectedRevision must be positive")
-                })?
-            } else {
-                service.store.revision(board)?
-            };
-            service.store.update_annotations(
-                board,
-                expected,
-                &payload["expectedAnnotations"],
-                &payload["annotations"],
-            )?
+            let expected = payload
+                .get("expectedAnnotations")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice);
+            let next = payload
+                .get("annotations")
+                .and_then(Value::as_array)
+                .ok_or_else(|| Error::new("INVALID_ARGUMENT", "annotations must be an array"))?
+                .clone();
+            service.store.update_annotations(board, expected, next)?
         };
         result["targetRevision"] = doc["revision"].clone();
         return Ok(result);
     }
     let mut result = service.call(
-        "dashboard_annotations",
-        &json!({"dashboardId":board,"includeTargets":false}),
+        "page_annotations",
+        &json!({"pageId":board,"includeTargets":false}),
     )?;
     let mut targets = serde_json::Map::new();
     for note in result["annotations"].as_array().into_iter().flatten() {
@@ -1636,20 +1610,23 @@ impl LocalState {
                         "FORBIDDEN",
                     )
                     .map_err(|e| e.with_status(403))?;
-                    if let Some(board) = args["dashboardId"].as_str() {
-                        principal.board(board)?;
+                    if let Some(page) = args["pageId"].as_str() {
+                        principal.board(page)?;
                     } else if ![
-                        "dashboard_list",
+                        "dashboard_get",
+                        "page_list",
                         "runtime_info",
                         "runtime_keepalive",
                         "runtime_report_error",
+                        "workspace_collection_status",
+                        super::publication::READER_COLLECT,
                     ]
                     .contains(&name)
                     {
-                        args["dashboardId"] = json!(principal.primary);
+                        args["pageId"] = json!(principal.primary);
                     }
-                    if name == "dashboard_get" {
-                        name = "dashboard_preview";
+                    if name == "page_get" {
+                        name = "page_preview";
                     }
                     if READING.contains(&name) && self.service.project_root.is_some() {
                         pin_reader_revision(&self.service, &mut args)?;
@@ -1665,14 +1642,16 @@ impl LocalState {
                     )?);
                 }
                 let mut result = self.service.call(name, &args)?;
-                if !principal.edit && name == "dashboard_list" {
-                    result["dashboards"].as_array_mut().unwrap().retain(|v| {
-                        v["id"]
-                            .as_str()
-                            .is_some_and(|id| principal.boards.as_ref().unwrap().contains(id))
-                    });
+                if !principal.edit && name == "page_list" {
+                    if let Some(pages) = result["pages"].as_array_mut() {
+                        pages.retain(|v| {
+                            v["id"]
+                                .as_str()
+                                .is_some_and(|id| principal.boards.as_ref().unwrap().contains(id))
+                        });
+                    }
                 }
-                if ["dashboard_get", "dashboard_preview"].contains(&name) {
+                if ["page_get", "page_preview", "dashboard_get"].contains(&name) {
                     result["projectRoot"] = json!(self.service.project_root);
                 }
                 return HttpOutput::json(&result);
@@ -2398,21 +2377,12 @@ impl RemoteServer {
                     "Project has no cloud assets",
                     "NOT_FOUND",
                 )?;
-                let doc = if principal.edit {
-                    let draft = service.store.get(board, false)?;
-                    if draft["revision"] == revision {
-                        draft
-                    } else {
-                        Versions::new(&service.store)?.read(board, revision)?
-                    }
-                } else {
-                    require(
-                        service.store.display_revision(board)? == Some(revision),
-                        "Version no longer available",
-                        "REVISION_CONFLICT",
-                    )?;
-                    Versions::new(&service.store)?.read(board, revision)?
-                };
+                let doc = service.store.get(board, false)?;
+                require(
+                    doc["revision"] == revision,
+                    "Version no longer available",
+                    "REVISION_CONFLICT",
+                )?;
                 Ok(HttpOutput::raw(
                     super::shares::authorized_file(&service.store, &doc, object, name)?,
                     if name.ends_with(".gz") {

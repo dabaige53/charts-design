@@ -33,21 +33,35 @@ fn test_manager(path: &Path) -> CloudShares {
 }
 
 fn saved_page(service: &Service, id: &str) -> i64 {
-    let saved = service.call("dashboard_submit", &json!({
-        "dashboardId":id,"createTitle":id,"operations":[
+    if matches!(
+        service.store.format().unwrap(),
+        super::super::project_store::ProjectFormat::Empty
+    ) {
+        service
+            .call(
+                "dashboard_init",
+                &json!({"dashboardId":"share-test","title":"Share","pageId":id,"pageTitle":id}),
+            )
+            .unwrap();
+        let saved = service.call("page_submit", &json!({
+            "pageId":id,"expectedRevision":1,"operations":[
+                {"op":"put_source","id":"fixture","value":{"kind":"fixture","name":"Sales"}},
+                {"op":"put_dataset","id":"sales","meta":{"sourceId":"fixture","fields":{"region":{"type":"string"},"amount":{"type":"number"}}},"rows":[{"region":"East","amount":10},{"region":"West","amount":20}]},
+                {"op":"put_component","id":"detail","value":{"kind":"table","title":"Sales","datasetId":"sales"}}
+            ]
+        })).unwrap();
+        assert_eq!(saved["ok"], true);
+        return saved["revision"].as_i64().unwrap();
+    }
+    let saved = service.call("page_submit", &json!({
+        "pageId":id,"createTitle":id,"operations":[
             {"op":"put_source","id":"fixture","value":{"kind":"fixture","name":"Sales"}},
             {"op":"put_dataset","id":"sales","meta":{"sourceId":"fixture","fields":{"region":{"type":"string"},"amount":{"type":"number"}}},"rows":[{"region":"East","amount":10},{"region":"West","amount":20}]},
             {"op":"put_component","id":"detail","value":{"kind":"table","title":"Sales","datasetId":"sales"}}
         ]
     })).unwrap();
     assert_eq!(saved["ok"], true);
-    let revision = saved["revision"].as_i64().unwrap();
-    let published = super::super::versions::Versions::new(&service.store)
-        .unwrap()
-        .publish(id, revision, revision)
-        .unwrap();
-    assert_eq!(published["publishedRevision"], revision);
-    revision
+    saved["revision"].as_i64().unwrap()
 }
 
 // @wu-test type=integration | scope=fixed multi-page publications | protects=sharing uses published versions, isolates owner data and replaces links only after a complete new copy

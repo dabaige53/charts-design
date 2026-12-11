@@ -26,7 +26,7 @@ it("saves and follows a marked element when its text and position change", async
       snapshot: { datasets: {} } };
     let saved: Config | undefined;
     const call = mock(async (name: string, args?: Config) => {
-      if (name === "dashboard_annotations_update") {
+      if (name === "page_annotations_update") {
         saved = args?.append;
         return { revision: 2, annotation: saved };
       }
@@ -96,8 +96,8 @@ it("uses the loaded revision and sends one request when resolving a comment", as
     manifest: { title: "Board", components: {}, filters: [], layout: {}, metrics: {}, datasets: {} },
     snapshot: { datasets: {} } };
   const call = mock(async (name: string, args?: Config) => {
-    if (name === "dashboard_annotations") return { revision: 3, annotations: [note], independentSave: true };
-    if (name === "dashboard_annotations_update") return { revision: 3, annotations: args?.annotations };
+    if (name === "page_annotations") return { revision: 3, annotations: [note], independentSave: true };
+    if (name === "page_annotations_update") return { revision: 3, annotations: args?.annotations };
     throw Error(`Unexpected call ${name}`);
   });
   const changed = mock(() => {});
@@ -108,8 +108,8 @@ it("uses the loaded revision and sends one request when resolving a comment", as
   fireEvent.click(await screen.findByRole("button", { name: "标记已解决" }));
   await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
   expect(call.mock.calls).toEqual([
-    ["dashboard_annotations", { dashboardId: "board", includeTargets: false }],
-    ["dashboard_annotations_update", { dashboardId: "board", expectedRevision: 3, expectedAnnotations: [note],
+    ["page_annotations", { pageId: "board", includeTargets: false }],
+    ["page_annotations_update", { pageId: "board", expectedRevision: 3, expectedAnnotations: [note],
       annotations: [{ ...note, status: "resolved" }] }],
   ]);
 });
@@ -138,8 +138,8 @@ it("starts successive appends before the list or the first save finishes and pre
     const second = new Promise<Config>((resolve) => { finishSecond = resolve; });
     let saves = 0;
     const call = mock(async (name: string, args?: Config) => {
-      if (name === "dashboard_annotations") return reading;
-      if (name === "dashboard_annotations_update") {
+      if (name === "page_annotations") return reading;
+      if (name === "page_annotations_update") {
         saves++;
         if (saves === 1) return first;
         if (saves === 2) return second;
@@ -156,9 +156,9 @@ it("starts successive appends before the list or the first save finishes and pre
     fireEvent.click(submit);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText("正在保存 1 条批注…")).toBeTruthy();
-    expect(call.mock.calls.map(([name]) => name)).toEqual(["dashboard_annotations", "dashboard_annotations_update"]);
+    expect(call.mock.calls.map(([name]) => name)).toEqual(["page_annotations", "page_annotations_update"]);
     const firstArgs = call.mock.calls[1][1];
-    expect(firstArgs).toEqual({ dashboardId: "board", append: expect.objectContaining({ id: draft.id, text: draft.text }) });
+    expect(firstArgs).toEqual({ pageId: "board", append: expect.objectContaining({ id: draft.id, text: draft.text }) });
     expect(JSON.parse(window.sessionStorage.getItem(key) || "{}").submissions[0].text).toBe(draft.text);
     fireEvent.keyDown(page, { key: "Enter" });
     fireEvent.change(await screen.findByRole("textbox", { name: "批注内容" }), { target: { value: "Second annotation" } });
@@ -216,13 +216,13 @@ describe("annotation transport", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const call = createAnnotationClient(access, () => 4);
     const note = { id: "stable-note", text: "保留此处", authorName: "小林", view: { revision: 4 } };
-    await expect(call("dashboard_annotations_update", { dashboardId: "board", append: note })).rejects.toThrow("存储暂不可用");
-    const saved = await call("dashboard_annotations_update", { dashboardId: "board", append: note });
+    await expect(call("page_annotations_update", { pageId: "board", append: note })).rejects.toThrow("存储暂不可用");
+    const saved = await call("page_annotations_update", { pageId: "board", append: note });
     expect(saved.annotation.id).toBe("stable-note");
     expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(Array(2).fill("https://charts.example/s/first/api/annotations"));
     expect(fetchMock.mock.calls[0][1]?.body).toBe(fetchMock.mock.calls[1][1]?.body);
     expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
-      dashboardId: "board", revision: 4, authorName: "小林",
+      pageId: "board", revision: 4, authorName: "小林",
       append: { id: "stable-note", text: "保留此处", view: { revision: 4 } },
     });
     expect(note.authorName).toBe("小林");
@@ -234,10 +234,10 @@ describe("annotation transport", () => {
     const fetchMock = mock(async () => Response.json({}));
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const reader = createAnnotationClient({ ...access, canAnnotate: false }, () => 4);
-    await expect(reader("dashboard_annotations_update", { dashboardId: "board", append: {} })).rejects.toThrow("权限");
+    await expect(reader("page_annotations_update", { pageId: "board", append: {} })).rejects.toThrow("权限");
     const commenter = createAnnotationClient(access, () => 4);
-    await expect(commenter("dashboard_annotations_update", { dashboardId: "board", annotations: [] })).rejects.toThrow("仅允许新增");
-    await expect(commenter("dashboard_patch", { dashboardId: "board" })).rejects.toThrow("仅支持批注");
+    await expect(commenter("page_annotations_update", { pageId: "board", annotations: [] })).rejects.toThrow("仅允许新增");
+    await expect(commenter("page_submit", { pageId: "board" })).rejects.toThrow("仅支持批注");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -248,12 +248,12 @@ describe("annotation transport", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const headers = () => ({ Authorization: "Bearer workspace-token" });
     const foreign = createAnnotationClient({ ...access, endpoint: "https://untrusted.example/annotations" }, () => 4, headers);
-    await expect(foreign("dashboard_annotations", { dashboardId: "board" })).rejects.toThrow("同源");
+    await expect(foreign("page_annotations", { pageId: "board" })).rejects.toThrow("同源");
     expect(fetchMock).not.toHaveBeenCalled();
-    const local = createAnnotationClient({ ...access, endpoint: "/api/annotations/{dashboardId}" }, () => 4, headers);
-    await local("dashboard_annotations", { dashboardId: "board" });
+    const local = createAnnotationClient({ ...access, endpoint: "/api/annotations/{pageId}" }, () => 4, headers);
+    await local("page_annotations", { pageId: "board" });
     const [url, init] = fetchMock.mock.calls[0];
-    expect(String(url)).toBe("https://charts.example/api/annotations/board?dashboardId=board&revision=4");
+    expect(String(url)).toBe("https://charts.example/api/annotations/board?pageId=board&revision=4");
     expect(init).toMatchObject({ cache: "no-store", credentials: "same-origin", headers: { Authorization: "Bearer workspace-token" } });
   });
 });

@@ -23,15 +23,7 @@ fn local() -> (tempfile::TempDir, Arc<LocalState>) {
         .unwrap();
     service
         .store
-        .checkpoint("main", 1, "saved", false, None)
-        .unwrap();
-    service
-        .store
         .create("other", "Other dashboard", None)
-        .unwrap();
-    service
-        .store
-        .checkpoint("other", 1, "saved", false, None)
         .unwrap();
     let state = Arc::new(LocalState {
         service,
@@ -48,10 +40,6 @@ fn remote() -> (tempfile::TempDir, RemoteServer) {
     let server = RemoteServer::new(settings).unwrap();
     let service = server.service("project").unwrap();
     service.store.create("main", "Published", None).unwrap();
-    service
-        .store
-        .checkpoint("main", 1, "saved", false, None)
-        .unwrap();
     (root, server)
 }
 

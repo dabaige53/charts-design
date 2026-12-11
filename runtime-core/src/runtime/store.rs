@@ -1,25 +1,31 @@
-//! Transactional project lifecycle, immutable checkpoints and durable cloud state.
+//! Standard author project store backed by `charts-project.json`, `pages/<pageId>/page.json`,
+//! page-level `annotations.sqlite3`, and lazy Dashboard-scoped DuckDB (`data/data.duckdb`).
+//! Runtime state (saved queries, exports, caches) is isolated inside `runtime_root`.
 use super::{
     cloud::{self, CloudDatabase},
     data::LocalData,
     error::{require, Error, Result},
-    model,
+    model, page_annotations,
+    project_store::{
+        self, ProjectCollectorConfig, ProjectFormat, ProjectManifest, ProjectPublicationConfig,
+    },
     serialization::{equivalent_json, json_bytes, utcnow},
     structure,
 };
-use rusqlite::{params, Connection, OptionalExtension};
-use serde_json::{json, Value};
+use rusqlite::{params, Connection};
+use serde_json::{json, Map, Value};
 use std::{
     collections::HashSet,
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
-    sync::OnceLock,
     time::Duration,
 };
+
 pub fn defaults() -> Value {
-    json!({"history":{"keepCheckpoints":100},"loading":{"debounceMs":150,"maxConcurrent":4,"pageSize":50}})
+    json!({"loading": project_store::default_loading()})
 }
+
 pub fn write_json(path: &Path, value: &Value) -> Result<()> {
     let parent = path
         .parent()
@@ -41,36 +47,39 @@ pub fn write_json(path: &Path, value: &Value) -> Result<()> {
         fs::rename(&temp, path)?;
         Ok(())
     })();
-    let _ = fs::remove_file(&temp);
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
     result
 }
+
 fn raw(v: &Value) -> Result<String> {
     String::from_utf8(json_bytes(v)?).map_err(|_| Error::new("INVALID_JSON", "Expected UTF-8 JSON"))
 }
+
 fn parse(s: String) -> Result<Value> {
     Ok(serde_json::from_str(&s)?)
 }
+
 fn revision_from(doc: &Value) -> Result<i64> {
     doc["revision"]
         .as_i64()
         .ok_or_else(|| Error::new("INVALID_DOCUMENT", "Invalid revision"))
 }
+
 fn arr(v: &Value) -> Vec<Value> {
     v.as_array().cloned().unwrap_or_default()
 }
-fn notes(doc: &Value) -> Value {
-    doc["manifest"]
-        .get("annotations")
-        .cloned()
-        .unwrap_or_else(|| json!([]))
-}
+
 fn ensure_dir(path: &Path) -> Result<PathBuf> {
     fs::create_dir_all(path)?;
     Ok(path.canonicalize()?)
 }
 
 pub(crate) fn init_sqlite_saved_queries(db: &Connection) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS saved_queries(board TEXT NOT NULL, scope TEXT NOT NULL, name TEXT NOT NULL, conditions TEXT NOT NULL, PRIMARY KEY(board,scope,name));")?;
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS saved_queries(board TEXT NOT NULL, scope TEXT NOT NULL, name TEXT NOT NULL, conditions TEXT NOT NULL, PRIMARY KEY(board,scope,name));",
+    )?;
     Ok(())
 }
 
@@ -82,11 +91,14 @@ pub(crate) fn sqlite_saved_queries(
 ) -> Result<Value> {
     let scope = args["tableId"].as_str().unwrap_or("");
     if save {
-        let name = args["name"].as_str().unwrap().trim();
+        let name = args["name"]
+            .as_str()
+            .ok_or_else(|| Error::new("INVALID_ARGUMENT", "name is required"))?
+            .trim();
         let inserted = db.execute(
-                "INSERT INTO saved_queries VALUES (?1,?2,?3,?4) ON CONFLICT(board,scope,name) DO NOTHING",
-                params![board, scope, name, raw(&args["conditions"])?],
-            )?;
+            "INSERT INTO saved_queries VALUES (?1,?2,?3,?4) ON CONFLICT(board,scope,name) DO NOTHING",
+            params![board, scope, name, raw(&args["conditions"])?],
+        )?;
         require(
             inserted == 1,
             "已有同名查询，请换一个名称。",
@@ -104,8 +116,11 @@ pub(crate) fn sqlite_saved_queries(
     }
     Ok(json!({"queries":queries}))
 }
+
 pub struct Store {
+    /// Runtime-managed scratch/export directory (never inside Git author files).
     pub root: PathBuf,
+    /// Runtime-managed author state SQLite path (saved queries only).
     pub path: PathBuf,
     pub project_root: Option<PathBuf>,
     pub runtime_root: PathBuf,
@@ -114,8 +129,8 @@ pub struct Store {
     pub database: Option<CloudDatabase>,
     pub project: String,
     pub cos_enabled: bool,
-    pub(crate) versions_initialized: OnceLock<()>,
 }
+
 impl Store {
     pub fn new(root: &Path, project: Option<&Path>) -> Result<Self> {
         Self::new_with_data_root(root, project, None)
@@ -131,7 +146,38 @@ impl Store {
             super::publication::check_draft_path(project)?;
         }
         let runtime_root = ensure_dir(root)?;
-        let project_root = project.map(ensure_dir).transpose()?;
+
+        // Validate format before touching anything on disk.
+        let (project_root, config) = if let Some(project) = project {
+            match project_store::detect_format(project) {
+                ProjectFormat::Invalid(message) => {
+                    return Err(Error::new("INVALID_PROJECT_FORMAT", message));
+                }
+                ProjectFormat::Standard => {
+                    let canonical = project.canonicalize()?;
+                    let manifest = project_store::read_manifest(&canonical)?;
+                    let mut cfg = defaults();
+                    if let Some(extra) = manifest.loading.as_object() {
+                        cfg["loading"]
+                            .as_object_mut()
+                            .unwrap()
+                            .extend(extra.clone());
+                    }
+                    (Some(canonical), cfg)
+                }
+                ProjectFormat::Empty => {
+                    let normalized = if project.exists() {
+                        project.canonicalize()?
+                    } else {
+                        project.to_path_buf()
+                    };
+                    (Some(normalized), defaults())
+                }
+            }
+        } else {
+            (None, defaults())
+        };
+
         if cloud::cloud_enabled()? {
             let project_root = project_root.ok_or_else(|| {
                 Error::new("PROJECT_REQUIRED", "Cloud storage requires a named project")
@@ -146,7 +192,6 @@ impl Store {
             let database = CloudDatabase::new()?;
             let config = database.call("ensure", &project, &json!({"config":defaults()}))?;
             let cos_enabled = config["storageFormat"] == "cos-v1";
-            let root = ensure_dir(&project_root.join("dashboards"))?;
             let data =
                 LocalData::with_cloud(&runtime_root.join("data-cache"), &project, cos_enabled)?;
             let partition_fields = config["storage"]["partitionFields"]
@@ -161,8 +206,8 @@ impl Store {
                 .collect::<Result<Vec<_>>>()?;
             data.set_partition_fields(&partition_fields)?;
             return Ok(Self {
-                path: root.join("dashboards.sqlite3"),
-                root,
+                path: runtime_root.join("author-state.sqlite3"),
+                root: runtime_root.clone(),
                 project_root: Some(project_root),
                 runtime_root,
                 config,
@@ -170,76 +215,60 @@ impl Store {
                 database: Some(database),
                 project,
                 cos_enabled,
-                versions_initialized: OnceLock::new(),
             });
         }
-        let config = if let Some(project) = &project_root {
-            let path = project.join("charts-project.json");
-            if !path.exists() {
-                write_json(&path, &defaults())?;
-            }
-            let mut config = defaults();
-            let saved: Value = serde_json::from_slice(&fs::read(path)?)?;
-            for key in ["history", "loading"] {
-                if let Some(extra) = saved.get(key) {
-                    let extra = extra.as_object().ok_or_else(|| {
-                        Error::new("INVALID_CONFIG", "Project settings must be objects")
-                    })?;
-                    config[key].as_object_mut().unwrap().extend(extra.clone());
-                }
-            }
-            require(
-                config["history"]["keepCheckpoints"]
-                    .as_i64()
-                    .is_some_and(|n| (1..=10000).contains(&n)),
-                "Invalid checkpoint retention",
-                "INVALID_DOCUMENT",
-            )?;
-            config
+
+        let data = if let Some(explicit_data_root) = data_root {
+            LocalData::new_query_store(explicit_data_root)?
+        } else if let Some(project) = &project_root {
+            // Lazy DuckDB + SQLite catalog: never creates `data/` until data is imported or collected.
+            LocalData::new_lazy_query_store(&project.join("data"))
         } else {
-            defaults()
+            LocalData::new_lazy_query_store(&runtime_root.join("data"))
         };
-        let root = if let Some(project) = &project_root {
-            ensure_dir(&project.join("dashboards"))?
-        } else {
-            runtime_root.clone()
-        };
-        let data_root = data_root.map(Path::to_path_buf).unwrap_or_else(|| {
-            project_root
-                .as_ref()
-                .map(|p| p.join("data"))
-                .unwrap_or_else(|| root.clone())
-        });
-        let data = LocalData::new_query_store(&data_root)?;
-        let store = Self {
-            path: root.join("dashboards.sqlite3"),
-            root,
-            project: project_root
-                .as_ref()
-                .and_then(|p| p.file_name())
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+
+        let project_name = project_root
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        Ok(Self {
+            path: runtime_root.join("author-state.sqlite3"),
+            root: runtime_root.clone(),
             project_root,
             runtime_root,
             config,
             data,
             database: None,
+            project: project_name,
             cos_enabled: false,
-            versions_initialized: OnceLock::new(),
-        };
-        let db = store.connect()?;
-        db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS boards(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,document TEXT NOT NULL);CREATE TABLE IF NOT EXISTS revisions(board_id TEXT NOT NULL,revision INTEGER NOT NULL,created_at TEXT NOT NULL,action TEXT NOT NULL,document TEXT NOT NULL,PRIMARY KEY(board_id,revision));")?;
-        if store.is_project() {
-            db.execute_batch("CREATE TABLE IF NOT EXISTS checkpoint_meta(board_id TEXT,revision INTEGER,name TEXT,published INTEGER DEFAULT 0,PRIMARY KEY(board_id,revision));CREATE TABLE IF NOT EXISTS batches(board_id TEXT PRIMARY KEY,batch_id TEXT,base_revision INTEGER);CREATE TABLE IF NOT EXISTS annotations(board_id TEXT PRIMARY KEY,payload TEXT);CREATE TABLE IF NOT EXISTS annotation_events(board_id TEXT,at TEXT,revision INTEGER,payload TEXT);CREATE INDEX IF NOT EXISTS annotation_events_board ON annotation_events(board_id);")?;
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&store.path, fs::Permissions::from_mode(0o600));
-        }
-        Ok(store)
+        })
     }
-    pub fn saved_queries(&self, board: &str, args: &Value, save: bool) -> Result<Value> {
+
+    pub fn is_project(&self) -> bool {
+        self.project_root.is_some()
+    }
+
+    pub fn require_project_root(&self) -> Result<&Path> {
+        self.project_root
+            .as_deref()
+            .ok_or_else(|| Error::new("PROJECT_REQUIRED", "需要传入标准作者项目目录 projectRoot"))
+    }
+
+    pub fn format(&self) -> Result<ProjectFormat> {
+        let project = self.require_project_root()?;
+        Ok(project_store::detect_format(project))
+    }
+
+    pub fn connect_runtime_state(&self) -> Result<Connection> {
+        let db = Connection::open(&self.path)?;
+        db.busy_timeout(Duration::from_secs(10))?;
+        init_sqlite_saved_queries(&db)?;
+        Ok(db)
+    }
+
+    pub fn saved_queries(&self, page_id: &str, args: &Value, save: bool) -> Result<Value> {
         if let Some(database) = &self.database {
             return database.with_function("charts_saved_queries")?.call(
                 if save { "save" } else { "list" },
@@ -247,24 +276,10 @@ impl Store {
                 args,
             );
         }
-        let db = self.connect()?;
-        init_sqlite_saved_queries(&db)?;
-        sqlite_saved_queries(&db, board, args, save)
+        let db = self.connect_runtime_state()?;
+        sqlite_saved_queries(&db, page_id, args, save)
     }
-    pub fn is_project(&self) -> bool {
-        self.project_root.is_some()
-    }
-    pub fn connect(&self) -> Result<Connection> {
-        require(
-            self.database.is_none(),
-            "Cloud projects use PostgreSQL transactions",
-            "UNSUPPORTED_OPERATION",
-        )?;
-        let db = Connection::open(&self.path)?;
-        db.busy_timeout(Duration::from_secs(10))?;
-        Ok(db)
-    }
-    /// Reuse the data adapter's private storage client and checked ACL.
+
     pub fn cloud_assets(&self) -> Result<&cloud::CloudAssets> {
         self.data
             .cloud
@@ -277,6 +292,7 @@ impl Store {
                 )
             })
     }
+
     pub fn decode(&self, doc: &Value) -> Result<Value> {
         if self.database.is_some() {
             self.cloud_assets()?.hydrate_document(doc)
@@ -284,107 +300,15 @@ impl Store {
             Ok(doc.clone())
         }
     }
+
     pub fn encode(&self, doc: &Value, previous: Option<&Value>) -> Result<Value> {
         if !self.cos_enabled {
             return Ok(doc.clone());
         }
-        if model::live_datasets(doc)
-            .as_object()
-            .is_some_and(|o| !o.is_empty())
-        {
-            return self.cloud_assets()?.save_document(doc);
-        }
-        let changed = previous
-            .filter(|p| {
-                p.get("computed").is_some()
-                    && model::live_datasets(p)
-                        .as_object()
-                        .is_none_or(|m| m.is_empty())
-            })
-            .and_then(|p| {
-                let same = ["metrics", "datasets", "filters"]
-                    .iter()
-                    .all(|k| p["manifest"][*k] == doc["manifest"][*k])
-                    && ["datasetRefs", "componentDataRefs"]
-                        .iter()
-                        .all(|k| p["snapshot"].get(*k) == doc["snapshot"].get(*k));
-                if same {
-                    Some(
-                        doc["manifest"]["components"]
-                            .as_object()
-                            .into_iter()
-                            .flatten()
-                            .filter(|(k, c)| p["manifest"]["components"].get(*k) != Some(*c))
-                            .map(|(k, _)| k.clone())
-                            .collect::<Vec<_>>(),
-                    )
-                } else {
-                    None
-                }
-            });
-        let view = super::view::LocalView::new(self.data.clone());
-        let prepared = view.prepare_select(doc, None, None, None, changed.as_deref(), false)?;
-        let mut computed = prepared["computed"].clone();
-        if let Some(filters) = doc["manifest"]["filters"].as_array() {
-            for selection in filters {
-                if selection["op"] != "in"
-                    || selection["required"] != true
-                    || selection["selectionMode"] != "single"
-                {
-                    continue;
-                }
-                let id = selection["id"].as_str().unwrap_or("");
-                let unchanged = selection["componentIds"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .all(|v| {
-                        !changed.as_ref().is_some_and(|changed| {
-                            v.as_str().is_some_and(|v| changed.iter().any(|c| c == v))
-                        })
-                    });
-                let previous_page = if changed.is_some() && unchanged {
-                    previous.and_then(|p| p["computed"]["filterPages"].get(id))
-                } else {
-                    None
-                };
-                let page = if let Some(page) = previous_page {
-                    page.clone()
-                } else {
-                    view.filter_options(doc, id, "", 0, 100)?
-                };
-                if page["hasMore"] == false && json_bytes(&page["values"])?.len() <= 4096 {
-                    if !computed["filterPages"].is_object() {
-                        computed["filterPages"] = json!({});
-                    }
-                    computed["filterPages"][id] = page;
-                }
-            }
-        }
-        if let (Some(previous), Some(changed)) = (previous, changed) {
-            for group in ["components", "tables", "grouped", "filterUnavailable"] {
-                let mut values = serde_json::Map::new();
-                if let Some(old) = previous["computed"][group].as_object() {
-                    for (key, value) in old {
-                        if doc["manifest"]["components"].get(key).is_some()
-                            && !changed.contains(key)
-                        {
-                            values.insert(key.clone(), value.clone());
-                        }
-                    }
-                }
-                if let Some(new) = computed[group].as_object() {
-                    values.extend(new.clone());
-                }
-                computed[group] = Value::Object(values);
-            }
-        }
-        let mut saved = doc.clone();
-        saved["computed"] = computed;
-        saved["statisticalArtifacts"] =
-            super::statistics::statistical_artifacts(&self.statistical_document(doc)?);
-        self.cloud_assets()?.save_document(&saved)
+        let _ = previous;
+        self.cloud_assets()?.save_document(doc)
     }
+
     pub fn compact(&self, document: &Value) -> Result<Value> {
         let mut doc = document.clone();
         doc.as_object_mut()
@@ -478,6 +402,7 @@ impl Store {
         model::validate(&doc)?;
         Ok(doc)
     }
+
     pub fn statistical_document(&self, document: &Value) -> Result<Value> {
         let mut doc = document.clone();
         let components = doc["manifest"]["components"]
@@ -501,13 +426,13 @@ impl Store {
         }
         Ok(doc)
     }
+
     pub fn hydrate(&self, document: &Value) -> Result<Value> {
-        let doc = document;
-        let refs = doc["snapshot"]["datasetRefs"]
+        let refs = document["snapshot"]["datasetRefs"]
             .as_object()
             .cloned()
             .unwrap_or_default();
-        let tables = doc["snapshot"]["componentDataRefs"]
+        let tables = document["snapshot"]["componentDataRefs"]
             .as_object()
             .cloned()
             .unwrap_or_default();
@@ -525,6 +450,7 @@ impl Store {
         model::validate(&doc)?;
         Ok(doc)
     }
+
     pub fn embed_publication_rows(&self, document: &Value) -> Result<Value> {
         let mut doc = document.clone();
         let refs = doc["snapshot"]["datasetRefs"]
@@ -558,1038 +484,375 @@ impl Store {
             .remove("componentDataRefs");
         Ok(doc)
     }
+
     pub fn compatible(&self, doc: &Value) -> Result<Value> {
-        if self.is_project() || doc["snapshot"]["localMode"] == true {
-            return Ok(doc.clone());
-        }
-        let count = doc["snapshot"]["datasetRefs"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .chain(
-                doc["snapshot"]["componentDataRefs"]
-                    .as_object()
-                    .into_iter()
-                    .flatten(),
-            )
-            .map(|(_, r)| r["rowCount"].as_u64().unwrap_or(u64::MAX))
-            .fold(0, u64::saturating_add);
-        if count <= model::MAX_ROWS as u64 {
-            self.hydrate(doc)
-        } else {
-            Ok(doc.clone())
-        }
+        Ok(doc.clone())
     }
-    pub fn create(&self, board: &str, title: &str, document: Option<&Value>) -> Result<Value> {
-        model::check_identifier(board)?;
-        let mut doc = if let Some(doc) = document {
-            doc.clone()
-        } else {
-            model::new_document(board, title)?
-        };
-        doc["id"] = json!(board);
-        doc["revision"] = json!(1);
-        model::validate(&doc)?;
-        for (key, c) in doc["manifest"]["components"].as_object().unwrap() {
-            model::validate_component_content(c, key)?;
-        }
-        doc = self.compact(&doc)?;
-        if let Some(db) = &self.database {
-            let mut n = notes(&doc);
-            Self::note_context(&doc, &mut n, &json!([]), document.is_some());
-            doc["manifest"]["annotations"] = n;
-            return self.decode(&db.call(
-                "create",
-                &self.project,
-                &json!({"board":board,"document":self.encode(&doc,None)?,"at":utcnow()}),
-            )?);
-        }
-        let mut db = self.connect()?;
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let raw = raw(&doc)?;
-        match tx.execute("INSERT INTO boards VALUES(?,?,?)", params![board, 1, raw]) {
-            Ok(_) => {}
-            Err(rusqlite::Error::SqliteFailure(e, _))
-                if e.code == rusqlite::ErrorCode::ConstraintViolation =>
-            {
-                return Err(
-                    Error::new("ALREADY_EXISTS", "Dashboard already exists").with_status(409)
-                )
-            }
-            Err(e) => return Err(e.into()),
-        };
-        tx.execute(
-            "INSERT INTO revisions VALUES(?,?,?,?,?)",
-            params![board, 1, utcnow(), "create", raw],
-        )?;
-        if self.is_project() {
-            let mut n = notes(&doc);
-            self.save_notes(&tx, &doc, &mut n, None, document.is_some())?;
-        }
-        tx.commit()?;
-        if self.is_project() {
-            self.sync_mirrors(board, true, true, true, None, false)?;
-            self.get(board, true)
-        } else {
-            self.compatible(&doc)
-        }
-    }
-    pub fn get(&self, board: &str, hydrate: bool) -> Result<Value> {
-        model::check_identifier(board)?;
-        if let Some(db) = &self.database {
-            return self.decode(&db.call("get", &self.project, &json!({"board":board}))?);
-        }
-        let db = self.connect()?;
-        let stored: Option<String> = db
-            .query_row("SELECT document FROM boards WHERE id=?", [board], |r| {
-                r.get(0)
-            })
-            .optional()?;
-        let mut doc = parse(
-            stored
-                .ok_or_else(|| Error::new("NOT_FOUND", "Dashboard not found").with_status(404))?,
-        )?;
-        if self.is_project() {
-            doc["manifest"]["annotations"] = Self::read_notes(&db, board)?;
-        }
-        if hydrate {
-            self.compatible(&doc)
-        } else {
-            Ok(doc)
-        }
-    }
-    pub fn list(&self) -> Result<Value> {
-        if let Some(db) = &self.database {
-            return db.call("list", &self.project, &json!({}));
-        }
-        let db = self.connect()?;
-        let mut statement=db.prepare("SELECT id,revision,json_extract(document,'$.manifest.title') AS title FROM boards ORDER BY id")?;
-        let result=statement.query_map([],|r|Ok(json!({"id":r.get::<_,String>(0)?,"revision":r.get::<_,i64>(1)?,"title":r.get::<_,Option<String>>(2)?})))?.collect::<std::result::Result<Vec<_>,_>>()?;
-        Ok(json!(result))
-    }
-    pub(super) fn read_board_revision(db: &Connection, board: &str) -> Result<Option<i64>> {
-        Ok(db
-            .query_row("SELECT revision FROM boards WHERE id=?", [board], |r| {
-                r.get(0)
-            })
-            .optional()?)
-    }
-    pub(super) fn read_board_document(
-        db: &Connection,
-        board: &str,
-    ) -> Result<Option<(i64, String)>> {
-        Ok(db
-            .query_row(
-                "SELECT revision,document FROM boards WHERE id=?",
-                [board],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?)
-    }
-    pub fn revision(&self, board: &str) -> Result<i64> {
-        model::check_identifier(board)?;
-        if self.database.is_some() {
-            return revision_from(&self.get(board, false)?);
-        }
-        let db = self.connect()?;
-        Self::read_board_revision(&db, board)?
-            .ok_or_else(|| Error::new("NOT_FOUND", "Dashboard not found").with_status(404))
-    }
-    pub fn display_revision(&self, board: &str) -> Result<Option<i64>> {
-        model::check_identifier(board)?;
-        if let Some(db) = &self.database {
-            let r = db.call("display_revision", &self.project, &json!({"board":board}))?;
-            require(r.as_i64().is_some(), "暂无已保存版本", "NO_SAVED_VERSION")?;
-            return Ok(r.as_i64());
-        }
-        let db = self.connect()?;
-        Ok(db.query_row(
-            "SELECT max(revision) FROM revisions WHERE board_id=?",
-            [board],
-            |r| r.get(0),
-        )?)
-    }
-    pub fn readable(&self, board: &str) -> Result<Value> {
-        if let Some(db) = &self.database {
-            let doc = db.call("readable", &self.project, &json!({"board":board}))?;
-            require(!doc.is_null(), "暂无已保存版本", "NO_SAVED_VERSION")?;
-            return self.decode(&doc);
-        }
-        let mut db = self.connect()?;
-        let tx = db.transaction()?;
-        let stored: Option<String> = tx
-            .query_row(
-                "SELECT document FROM revisions WHERE board_id=? ORDER BY revision DESC LIMIT 1",
-                [board],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let mut doc =
-            parse(stored.ok_or_else(|| Error::new("NO_SAVED_VERSION", "暂无已保存版本"))?)?;
-        if self.is_project() {
-            doc["manifest"]["annotations"] = Self::read_notes(&tx, board)?;
-        }
-        Ok(doc)
-    }
-    fn read_notes(db: &Connection, board: &str) -> Result<Value> {
-        let stored: Option<String> = db
-            .query_row(
-                "SELECT payload FROM annotations WHERE board_id=?",
-                [board],
-                |r| r.get(0),
-            )
-            .optional()?;
-        stored
-            .map(parse)
-            .transpose()
-            .map(|v| v.unwrap_or_else(|| json!([])))
-    }
-    pub fn note_context(doc: &Value, notes: &mut Value, previous: &Value, preserve_incoming: bool) {
-        if let Some(notes) = notes.as_array_mut() {
-            for note in notes {
-                let old = previous
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find(|n| n["id"] == note["id"]);
-                if let Some(old) = old {
-                    note["context"] = old.get("context").cloned().unwrap_or_else(|| json!({}));
-                } else if !(preserve_incoming && note["context"].is_object()) {
-                    let filters = doc["manifest"]["filters"]
-                        .as_array()
-                        .cloned()
-                        .or_else(|| note["view"]["filters"].as_array().cloned())
-                        .unwrap_or_default();
-                    note["context"] = json!({"designRevision":doc["revision"],"dataVersions":doc["snapshot"].get("datasetRefs").cloned().unwrap_or_else(||json!({})),"filters":filters});
-                }
-            }
-        }
-    }
-    fn save_notes(
+
+    // --- Dashboard & Page standard working tree operations ---
+
+    pub fn init_dashboard(
         &self,
-        db: &Connection,
-        doc: &Value,
-        notes: &mut Value,
-        previous: Option<&Value>,
-        preserve_incoming: bool,
-    ) -> Result<bool> {
-        let board = doc["id"].as_str().unwrap_or("");
-        let old = if let Some(p) = previous {
-            p.clone()
-        } else {
-            Self::read_notes(db, board)?
-        };
-        Self::note_context(doc, notes, &old, preserve_incoming);
-        if !equivalent_json(notes, &old) {
-            db.execute(
-                "INSERT OR REPLACE INTO annotations VALUES(?,?)",
-                params![board, raw(notes)?],
-            )?;
-            db.execute(
-                "INSERT INTO annotation_events VALUES(?,?,?,?)",
-                params![board, utcnow(), revision_from(doc)?, raw(notes)?],
-            )?;
-            return Ok(true);
-        }
-        Ok(false)
-    }
-    fn annotation_state_db(
-        &self,
-        db: &Connection,
-        board: &str,
-        include_targets: bool,
-    ) -> Result<Value> {
-        // Feedback reads only small metadata; chart declarations and business rows
-        // stay inside SQLite instead of being decoded on every annotation save.
-        let state = db.query_row(
-            "SELECT revision, json_extract(document,'$.manifest.title'), json_extract(document,'$.manifest.viewMode'), json_extract(document,'$.manifest.filters'), json_extract(document,'$.snapshot.datasetRefs') FROM boards WHERE id=?",
-            [board],
-            |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<String>>(4)?)),
-        ).optional()?.ok_or_else(|| Error::new("NOT_FOUND", "Dashboard not found").with_status(404))?;
-        let components = if include_targets {
-            let mut statement = db.prepare("SELECT c.key,json_extract(c.value,'$.title'),json_extract(c.value,'$.kind') FROM boards,json_each(document,'$.manifest.components') AS c WHERE boards.id=?")?;
-            let values = statement.query_map([board], |r| Ok((r.get::<_,String>(0)?,json!({"title":r.get::<_,Option<String>>(1)?.unwrap_or_default(),"kind":r.get::<_,Option<String>>(2)?}))))?
-                .collect::<std::result::Result<serde_json::Map<String,Value>,_>>()?;
-            Value::Object(values)
-        } else {
-            Value::Null
-        };
-        Ok(
-            json!({"id":board,"revision":state.0,"title":state.1,"annotations":Self::read_notes(db,board)?,"components":components,"viewMode":state.2,"filters":parse(state.3.unwrap_or_else(||"[]".into()))?,"datasetRefs":parse(state.4.unwrap_or_else(||"{}".into()))?}),
+        dashboard_id: &str,
+        title: &str,
+        initial_page_id: &str,
+        initial_page_title: &str,
+        view_mode: Option<&str>,
+    ) -> Result<(ProjectManifest, Value)> {
+        let project = self.require_project_root()?;
+        project_store::init_dashboard(
+            project,
+            dashboard_id,
+            title,
+            initial_page_id,
+            initial_page_title,
+            view_mode,
         )
     }
-    pub fn annotation_state(&self, board: &str, include_targets: bool) -> Result<Value> {
-        model::check_identifier(board)?;
-        if let Some(db) = &self.database {
-            return db.call(
-                "annotation_read",
-                &self.project,
-                &json!({"board":board,"includeTargets":include_targets}),
-            );
-        }
-        let mut db = self.connect()?;
-        let tx = db.transaction()?;
-        self.annotation_state_db(&tx, board, include_targets)
+
+    pub fn manifest(&self) -> Result<ProjectManifest> {
+        let project = self.require_project_root()?;
+        project_store::read_manifest(project)
     }
-    pub fn update_annotations(
+
+    pub fn update_dashboard(
         &self,
-        board: &str,
-        expected: i64,
-        previous: &Value,
-        notes: &Value,
-    ) -> Result<Value> {
-        model::check_identifier(board)?;
-        let mut notes = notes.clone();
-        if let Some(db) = &self.database {
-            let state = self.annotation_state(board, true)?;
-            Self::check_annotation_state(&state, expected, previous)?;
-            model::validate_annotations(&notes, Some(&state["components"]))?;
-            let doc = json!({"revision":expected,"snapshot":{"datasetRefs":state["datasetRefs"]},"manifest":{"filters":state["filters"]}});
-            Self::note_context(&doc, &mut notes, previous, false);
-            if equivalent_json(&notes, previous) {
-                return Ok(json!({"dashboardId":board,"revision":expected,"annotations":notes}));
-            }
-            return db.call(
-                "annotation_write",
-                &self.project,
-                &json!({"board":board,"expected":expected,"previousNotes":previous,"at":utcnow(),"notes":notes}),
-            );
-        }
-        let mut db = self.connect()?;
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let state = self.annotation_state_db(&tx, board, true)?;
-        Self::check_annotation_state(&state, expected, previous)?;
-        model::validate_annotations(&notes, Some(&state["components"]))?;
-        let doc = json!({"id":board,"revision":expected,"manifest":{"filters":state["filters"]},"snapshot":{"datasetRefs":state["datasetRefs"]}});
-        self.save_notes(&tx, &doc, &mut notes, Some(previous), false)?;
-        tx.commit()?;
-        self.sync_mirrors(board, false, true, false, Some(&[]), false)?;
-        Ok(json!({"dashboardId":board,"revision":expected,"annotations":notes}))
-    }
-    fn check_annotation_state(state: &Value, expected: i64, previous: &Value) -> Result<()> {
-        if state["revision"] != expected {
-            return Err(Error::new(
-                "REVISION_CONFLICT",
-                "页面已更新，请重新打开批注。当前输入已保留。",
-            )
-            .with_status(409));
-        }
-        if !equivalent_json(&state["annotations"], previous) {
-            return Err(Error::new(
-                "ANNOTATION_CONFLICT",
-                "批注已被其他页面更新，请重新打开批注。当前输入已保留。",
-            )
-            .with_status(409));
-        }
-        Ok(())
-    }
-    pub fn append_annotation(
-        &self,
-        board: &str,
-        note: &Value,
-        context_document: Option<&Value>,
-    ) -> Result<Value> {
-        model::check_identifier(board)?;
-        model::validate_annotations(&json!([note]), None)?;
-        if let Some(context) = context_document {
+        title: Option<&str>,
+        default_page: Option<&str>,
+        page_order: Option<&[String]>,
+        publication: Option<Option<ProjectPublicationConfig>>,
+        collector: Option<Option<ProjectCollectorConfig>>,
+        loading: Option<Value>,
+    ) -> Result<ProjectManifest> {
+        let project = self.require_project_root()?;
+        let mut manifest = project_store::read_manifest(project)?;
+        if let Some(title) = title {
+            let trimmed = title.trim();
             require(
-                context["id"] == board,
-                "Annotation context belongs to another dashboard",
+                !trimmed.is_empty(),
+                "Dashboard title must not be empty",
                 "INVALID_ARGUMENT",
             )?;
-            model::validate_annotations(&json!([note]), context["manifest"].get("components"))?;
+            manifest.title = trimmed.to_owned();
         }
-        if let Some(db) = &self.database {
-            if context_document.is_none() {
-                let mut result = db.call(
-                    "annotation_append",
-                    &self.project,
-                    &json!({"board":board,"note":note,"at":utcnow()}),
-                )?;
-                let limit = result
-                    .as_object_mut()
-                    .and_then(|m| m.remove("limitReached"))
-                    .unwrap_or(Value::Null);
-                require(
-                    !result["annotation"].is_null(),
-                    if limit == true {
-                        "At most 100 annotations per document"
-                    } else {
-                        "Unknown annotation component"
-                    },
-                    "INVALID_DOCUMENT",
-                )?;
-                return Ok(result);
-            }
-            for attempt in 0..5 {
-                let mut doc = db.call("get", &self.project, &json!({"board":board}))?;
-                let previous = notes(&doc);
-                if let Some(existing) = arr(&previous).into_iter().find(|n| n["id"] == note["id"]) {
-                    return Ok(
-                        json!({"dashboardId":board,"revision":doc["revision"],"annotation":existing}),
-                    );
-                }
-                let mut additions = json!([note]);
-                Self::note_context(
-                    context_document.unwrap_or(&doc),
-                    &mut additions,
-                    &json!([]),
-                    false,
-                );
-                let new_note = additions[0].clone();
-                let mut all = arr(&previous);
-                all.push(new_note.clone());
-                let all = json!(all);
-                model::validate_annotations(
-                    &all,
-                    if context_document.is_some() {
-                        None
-                    } else {
-                        doc["manifest"].get("components")
-                    },
-                )?;
-                doc["manifest"]["annotations"] = all;
-                match db.call("commit",&self.project,&json!({"board":board,"expected":doc["revision"],"previousNotes":previous,"document":doc,"at":utcnow()})){Ok(_)=>return Ok(json!({"dashboardId":board,"revision":doc["revision"],"annotation":new_note,"independentSave":true})),Err(e)if ["REVISION_CONFLICT","ANNOTATION_CONFLICT"].contains(&e.code.as_str())=>{if attempt==4{return Err(Error::new("ANNOTATION_SAVE_RETRY","批注暂未保存，请重试。").with_status(503));}},Err(e)=>return Err(e)}
-            }
-            return Err(
-                Error::new("ANNOTATION_SAVE_RETRY", "批注暂未保存，请重试。").with_status(503),
-            );
-        }
-        let mut db = self.connect()?;
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let state = self.annotation_state_db(
-            &tx,
-            board,
-            !note["componentId"].is_null() && note.get("anchor").is_none(),
-        )?;
-        let previous = &state["annotations"];
-        let existing = arr(previous).into_iter().find(|n| n["id"] == note["id"]);
-        let mut saved = note.clone();
-        if existing.is_none() {
-            let mut all = arr(previous);
-            all.push(saved.clone());
-            let mut all = json!(all);
-            model::validate_annotations(
-                &all,
-                if state["components"].is_null() {
-                    None
-                } else {
-                    Some(&state["components"])
-                },
+        if let Some(order) = page_order {
+            let existing: HashSet<&str> = manifest.pages.iter().map(|p| p.id.as_str()).collect();
+            let requested: HashSet<&str> = order.iter().map(String::as_str).collect();
+            require(
+                order.len() == manifest.pages.len() && existing == requested,
+                "pageOrder must list every existing pageId exactly once",
+                "INVALID_ARGUMENT",
             )?;
-            let fallback = json!({"id":board,"revision":state["revision"],"manifest":{"filters":state["filters"]},"snapshot":{"datasetRefs":state["datasetRefs"]}});
-            self.save_notes(
-                &tx,
-                context_document.unwrap_or(&fallback),
-                &mut all,
-                Some(previous),
-                false,
-            )?;
-            saved = all.as_array().unwrap().last().unwrap().clone();
+            let mut by_id: Map<String, Value> = Map::new();
+            for p in &manifest.pages {
+                by_id.insert(p.id.clone(), json!(p.title));
+            }
+            manifest.pages = order
+                .iter()
+                .map(|id| project_store::PageEntry {
+                    id: id.clone(),
+                    title: by_id[id].as_str().unwrap_or(id).to_owned(),
+                })
+                .collect();
         }
-        tx.commit()?;
-        self.sync_mirrors(board, false, true, false, Some(&[]), false)?;
-        Ok(
-            json!({"dashboardId":board,"revision":state["revision"],"annotation":existing.unwrap_or(saved)}),
-        )
+        if let Some(default_page) = default_page {
+            require(
+                manifest.pages.iter().any(|p| p.id == default_page),
+                format!("Unknown defaultPage '{default_page}'"),
+                "INVALID_ARGUMENT",
+            )?;
+            manifest.default_page = default_page.to_owned();
+        }
+        if let Some(pub_cfg) = publication {
+            manifest.publication = pub_cfg;
+        }
+        if let Some(col_cfg) = collector {
+            if let Some(cfg) = &col_cfg {
+                project_store::resolve_collector_files(project, cfg)?;
+            }
+            manifest.collector = col_cfg;
+        }
+        if let Some(load) = loading {
+            require(
+                load.is_object(),
+                "loading must be a JSON object",
+                "INVALID_ARGUMENT",
+            )?;
+            manifest.loading = load;
+        }
+        project_store::write_manifest(project, &manifest)?;
+        Ok(manifest)
     }
-    pub fn mutate(
+
+    pub fn resolve_page_id(&self, requested: Option<&str>) -> Result<String> {
+        let project = self.require_project_root()?;
+        project_store::resolve_page_id(project, requested)
+    }
+
+    pub fn list(&self) -> Result<Vec<Value>> {
+        let project = self.require_project_root()?;
+        let manifest = project_store::read_manifest(project)?;
+        let mut pages = Vec::with_capacity(manifest.pages.len());
+        for (index, entry) in manifest.pages.iter().enumerate() {
+            let doc = project_store::read_page(project, &entry.id)?;
+            pages.push(json!({
+                "id": entry.id,
+                "pageId": entry.id,
+                "title": entry.title,
+                "order": index,
+                "isDefault": manifest.default_page == entry.id,
+                "revision": doc["revision"],
+                "viewMode": doc["viewMode"],
+                "updatedAt": doc["updatedAt"],
+                "dashboardId": manifest.dashboard_id
+            }));
+        }
+        Ok(pages)
+    }
+
+    pub fn create_page(
         &self,
-        board: &str,
-        expected: i64,
-        operations: Option<&[Value]>,
-        restore_revision: Option<i64>,
-        use_current_data: bool,
-        expected_annotations: Option<&Value>,
+        page_id: &str,
+        title: &str,
+        view_mode: Option<&str>,
+        document: Option<&Value>,
     ) -> Result<Value> {
-        model::check_identifier(board)?;
-        require(
-            expected > 0,
-            "expectedRevision is required",
-            "INVALID_DOCUMENT",
-        )?;
-        if self.database.is_some() {
-            return self.cloud_mutate(
-                board,
-                expected,
-                operations,
-                restore_revision,
-                use_current_data,
-                expected_annotations,
-            );
-        }
-        let mut db = self.connect()?;
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let row = Self::read_board_document(&tx, board)?;
-        let (revision, raw_current) =
-            row.ok_or_else(|| Error::new("NOT_FOUND", "Dashboard not found").with_status(404))?;
-        require(revision==expected,format!("Expected revision {expected}; current revision is {revision}. Reload before editing."),"REVISION_CONFLICT")?;
-        let mut current = parse(raw_current)?;
-        if self.is_project() {
-            current["manifest"]["annotations"] = Self::read_notes(&tx, board)?;
-        }
-        let previous = notes(&current);
-        if let Some(expected_notes) = expected_annotations {
-            require(
-                restore_revision.is_none()
-                    && operations.is_some_and(|o| {
-                        !o.is_empty() && o.iter().all(|o| o["op"] == "set_annotations")
-                    }),
-                "Independent annotation saves may only replace annotations",
-                "INVALID_DOCUMENT",
-            )?;
-            require(
-                equivalent_json(&previous, expected_notes),
-                "批注已被其他页面更新，请重试以保留最新批注。",
-                "ANNOTATION_CONFLICT",
-            )?;
-        }
-        let mut doc = if let Some(old) = restore_revision {
-            let mut stored: Option<String> = tx
-                .query_row(
-                    "SELECT document FROM revisions WHERE board_id=? AND revision=?",
-                    params![board, old],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if stored.is_none() && self.is_project() {
-                let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='releases')",[],|r|r.get(0))?;
-                if exists {
-                    stored=tx.query_row("SELECT document FROM releases WHERE board_id=? AND revision=? ORDER BY id DESC LIMIT 1",params![board,old],|r|r.get(0)).optional()?;
-                }
+        let project = self.require_project_root()?;
+        let prepared = if let Some(doc) = document {
+            let mut copy = doc.clone();
+            copy["id"] = json!(page_id);
+            copy["title"] = json!(title);
+            copy["revision"] = json!(1);
+            if let Some(mode) = view_mode {
+                copy["viewMode"] = json!(mode);
             }
-            let mut restored = parse(
-                stored.ok_or_else(|| Error::new("INVALID_DOCUMENT", "Checkpoint not found"))?,
-            )?;
-            if self.is_project() {
-                restored["manifest"]["annotations"] = previous.clone();
-                if use_current_data {
-                    restored["snapshot"] = current["snapshot"].clone();
-                }
+            model::validate(&copy)?;
+            for (key, c) in copy["manifest"]["components"].as_object().unwrap() {
+                model::validate_component_content(c, key)?;
             }
-            restored
+            Some(self.compact(&copy)?)
         } else {
-            let ops = operations
-                .ok_or_else(|| Error::new("INVALID_DOCUMENT", "operations must be an array"))?;
-            let mut changed = model::apply_operations(&current, ops)?;
-            if self.is_project() && !ops.iter().any(|o| o["op"] == "set_annotations") {
-                changed["manifest"]["annotations"] = previous.clone();
-            }
-            changed
+            None
         };
-        if self.is_project() {
-            doc["revision"] = json!(expected);
-            doc = self.compact(&doc)?;
-            if equivalent_json(&doc, &current) {
-                tx.commit()?;
-                return self.compatible(&current);
-            }
-            if expected_annotations.is_none() {
-                doc["revision"] = json!(expected + 1);
-            }
-            let mut new_notes = notes(&doc);
-            let changed = self.save_notes(&tx, &doc, &mut new_notes, Some(&previous), false)?;
-            doc["manifest"]["annotations"] = new_notes;
-            let mut stored = doc.clone();
-            stored["manifest"]
-                .as_object_mut()
-                .unwrap()
-                .remove("annotations");
-            if expected_annotations.is_none() {
-                tx.execute(
-                    "UPDATE boards SET revision=?,document=? WHERE id=?",
-                    params![expected + 1, raw(&stored)?, board],
-                )?;
-            }
-            tx.commit()?;
-            self.sync_mirrors(
-                board,
-                expected_annotations.is_none(),
-                changed,
-                false,
-                Some(&[]),
-                false,
-            )?;
-            Ok(doc)
-        } else {
-            doc["revision"] = json!(expected + 1);
-            doc = self.compact(&doc)?;
-            let raw = raw(&doc)?;
-            tx.execute(
-                "UPDATE boards SET revision=?,document=? WHERE id=?",
-                params![expected + 1, raw, board],
-            )?;
-            let action = restore_revision
-                .map(|r| format!("restore:{r}"))
-                .unwrap_or_else(|| {
-                    operations
-                        .unwrap_or(&[])
-                        .iter()
-                        .filter_map(|o| o["op"].as_str())
-                        .collect::<Vec<_>>()
-                        .join(",")
-                });
-            tx.execute(
-                "INSERT INTO revisions VALUES(?,?,?,?,?)",
-                params![board, expected + 1, utcnow(), action, raw],
-            )?;
-            tx.execute(
-                "DELETE FROM revisions WHERE board_id=? AND revision<=?",
-                params![board, expected + 1 - 100],
-            )?;
-            tx.commit()?;
-            self.compatible(&doc)
-        }
-    }
-    fn cloud_mutate(
-        &self,
-        board: &str,
-        expected: i64,
-        operations: Option<&[Value]>,
-        restore_revision: Option<i64>,
-        use_current_data: bool,
-        expected_annotations: Option<&Value>,
-    ) -> Result<Value> {
-        let db = self.database.as_ref().unwrap();
-        let current = self.get(board, false)?;
-        require(
-            current["revision"] == expected,
-            "Reload before editing",
-            "REVISION_CONFLICT",
-        )?;
-        let previous = notes(&current);
-        if let Some(expected_notes) = expected_annotations {
-            require(
-                restore_revision.is_none()
-                    && operations.is_some_and(|o| {
-                        !o.is_empty() && o.iter().all(|o| o["op"] == "set_annotations")
-                    }),
-                "Independent annotation saves may only replace annotations",
-                "INVALID_DOCUMENT",
-            )?;
-            require(
-                equivalent_json(&previous, expected_notes),
-                "Reload annotations",
-                "ANNOTATION_CONFLICT",
-            )?;
-        }
-        let mut doc = if let Some(revision) = restore_revision {
-            let mut restored = super::versions::Versions::new(self)?.read(board, revision)?;
-            restored["manifest"]["annotations"] = previous.clone();
-            if use_current_data {
-                restored["snapshot"] = current["snapshot"].clone();
-            }
-            restored
-        } else {
-            let ops = operations
-                .ok_or_else(|| Error::new("INVALID_DOCUMENT", "operations must be an array"))?;
-            let mut doc = model::apply_operations(&current, ops)?;
-            if !ops.iter().any(|o| o["op"] == "set_annotations") {
-                doc["manifest"]["annotations"] = previous.clone();
-            }
-            doc
-        };
-        doc["revision"] = json!(expected);
-        doc = self.compact(&doc)?;
-        let mut comparable = current.clone();
-        comparable.as_object_mut().unwrap().remove("computed");
-        if equivalent_json(&doc, &comparable) {
-            return Ok(current);
-        }
-        if expected_annotations.is_none() {
-            doc["revision"] = json!(expected + 1);
-        }
-        let mut new_notes = notes(&doc);
-        Self::note_context(&doc, &mut new_notes, &previous, false);
-        doc["manifest"]["annotations"] = new_notes;
-        self.decode(&db.call("commit",&self.project,&json!({"board":board,"expected":expected,"document":self.encode(&doc,Some(&current))?,"previousNotes":previous,"at":utcnow(),"restore":restore_revision.is_some(),"revision":restore_revision}))?)
-    }
-    pub fn begin(&self, board: &str, expected: i64) -> Result<Value> {
-        if let Some(db) = &self.database {
-            return db.call("begin",&self.project,&json!({"board":board,"expected":expected,"batch":uuid::Uuid::new_v4().simple().to_string()}));
-        }
-        require(
-            self.revision(board)? == expected,
-            "Reload before editing",
-            "REVISION_CONFLICT",
-        )?;
-        let db = self.connect()?;
-        db.execute(
-            "INSERT OR IGNORE INTO batches VALUES(?,?,?)",
-            params![board, uuid::Uuid::new_v4().simple().to_string(), expected],
-        )?;
-        Ok(db.query_row("SELECT * FROM batches WHERE board_id=?",[board],|r|Ok(json!({"board_id":r.get::<_,String>(0)?,"batch_id":r.get::<_,String>(1)?,"base_revision":r.get::<_,i64>(2)?})))?)
-    }
-    pub fn checkpoint(
-        &self,
-        board: &str,
-        expected: i64,
-        name: &str,
-        published: bool,
-        batch_id: Option<&str>,
-    ) -> Result<Value> {
-        if let Some(db) = &self.database {
-            db.call("checkpoint",&self.project,&json!({"board":board,"expected":expected,"name":name,"protected":published,"batch":batch_id,"at":utcnow(),"keep":self.config["history"]["keepCheckpoints"]}))?;
-        } else {
-            let mut db = self.connect()?;
-            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            let row = Self::read_board_document(&tx, board)?;
-            let (revision, document) =
-                row.ok_or_else(|| Error::new("REVISION_CONFLICT", "Reload before checkpoint"))?;
-            require(
-                revision == expected,
-                "Reload before checkpoint",
-                "REVISION_CONFLICT",
-            )?;
-            if let Some(batch) = batch_id {
-                let existing: Option<String> = tx
-                    .query_row(
-                        "SELECT batch_id FROM batches WHERE board_id=?",
-                        [board],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                require(
-                    existing.as_deref() == Some(batch),
-                    "Unknown edit batch",
-                    "INVALID_DOCUMENT",
-                )?;
-            }
-            tx.execute(
-                "INSERT OR IGNORE INTO revisions VALUES(?,?,?,?,?)",
-                params![board, expected, utcnow(), "checkpoint", document],
-            )?;
-            if !name.is_empty() || published {
-                tx.execute(
-                    "INSERT OR REPLACE INTO checkpoint_meta VALUES(?,?,?,?)",
-                    params![board, expected, name, i64::from(published)],
-                )?;
-            }
-            tx.execute("DELETE FROM batches WHERE board_id=?", [board])?;
-            tx.commit()?;
-            self.sync_mirrors(board, false, false, true, Some(&[expected]), false)?;
-        }
-        Ok(json!({"dashboardId":board,"revision":expected,"name":name,"published":published}))
-    }
-    pub fn history(&self, board: &str, offset: usize, limit: usize) -> Result<Value> {
-        require(
-            limit > 0 && limit <= 10000,
-            "Invalid history pagination",
-            "INVALID_DOCUMENT",
-        )?;
-        if let Some(db) = &self.database {
-            return db.call(
-                "history",
-                &self.project,
-                &json!({"board":board,"offset":offset,"limit":limit}),
-            );
-        }
-        if !self.is_project() {
-            self.get(board, false)?;
-        }
-        let db = self.connect()?;
-        let sql = if self.is_project() {
-            "SELECT r.revision,r.created_at,r.action,m.name,coalesce(m.published,0) FROM revisions r LEFT JOIN checkpoint_meta m ON r.board_id=m.board_id AND r.revision=m.revision WHERE r.board_id=? ORDER BY r.revision DESC LIMIT ? OFFSET ?"
-        } else {
-            "SELECT revision,created_at,action,NULL,0 FROM revisions WHERE board_id=? ORDER BY revision DESC LIMIT ? OFFSET ?"
-        };
-        let mut stmt = db.prepare(sql)?;
-        let result=stmt.query_map(params![board,if self.is_project(){limit as i64}else{100_i64},i64::try_from(offset).map_err(|_|Error::new("INVALID_ARGUMENT","History offset is too large"))?],|r|{let mut value=json!({"revision":r.get::<_,i64>(0)?,"created_at":r.get::<_,String>(1)?,"action":r.get::<_,String>(2)?});if self.is_project(){value["name"]=json!(r.get::<_,Option<String>>(3)?);value["published"]=json!(r.get::<_,i64>(4)?);}Ok(value)})?.collect::<std::result::Result<Vec<_>,_>>()?;
-        Ok(json!(result))
-    }
-    pub fn label_checkpoint(
-        &self,
-        board: &str,
-        expected: i64,
-        revision: i64,
-        name: &str,
-        published: bool,
-    ) -> Result<Value> {
-        require(
-            !name.trim().is_empty() || published,
-            "A name or published marker is required",
-            "INVALID_DOCUMENT",
-        )?;
-        if let Some(db) = &self.database {
-            db.call("label",&self.project,&json!({"board":board,"expected":expected,"revision":revision,"name":name,"protected":published}))?;
-        } else {
-            let mut db = self.connect()?;
-            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            let current = Self::read_board_revision(&tx, board)?;
-            require(
-                current == Some(expected),
-                "Reload before labeling",
-                "REVISION_CONFLICT",
-            )?;
-            let exists: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM revisions WHERE board_id=? AND revision=?)",
-                params![board, revision],
-                |r| r.get(0),
-            )?;
-            require(exists, "Checkpoint not found", "INVALID_DOCUMENT")?;
-            tx.execute(
-                "INSERT OR REPLACE INTO checkpoint_meta VALUES(?,?,?,?)",
-                params![board, revision, name, i64::from(published)],
-            )?;
-            tx.commit()?;
-            self.sync_mirrors(board, false, false, true, Some(&[]), false)?;
-        }
-        Ok(json!({"revision":revision,"name":name,"published":published}))
-    }
-    pub fn diff(&self, board: &str, first: i64, second: i64) -> Result<Value> {
-        let mut docs = vec![];
-        if let Some(db) = &self.database {
-            for revision in [first, second] {
-                let current = self.get(board, false)?;
-                docs.push(if current["revision"] == revision {
-                    current
-                } else {
-                    self.decode(&db.call(
-                        "revision_get",
-                        &self.project,
-                        &json!({"board":board,"revision":revision}),
-                    )?)?
-                });
-            }
-        } else {
-            let db = self.connect()?;
-            for revision in [first, second] {
-                let mut stored: Option<String> = db
-                    .query_row(
-                        "SELECT document FROM revisions WHERE board_id=? AND revision=?",
-                        params![board, revision],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                if stored.is_none() {
-                    stored = db
-                        .query_row(
-                            "SELECT document FROM boards WHERE id=? AND revision=?",
-                            params![board, revision],
-                            |r| r.get(0),
-                        )
-                        .optional()?;
-                }
-                docs.push(parse(stored.ok_or_else(|| {
-                    Error::new("INVALID_DOCUMENT", "Checkpoint not found")
-                })?)?);
-            }
-        }
-        let a = sorted_pretty(&docs[0])?;
-        let b = sorted_pretty(&docs[1])?;
-        let diff = similar::TextDiff::from_lines(&a, &b)
-            .unified_diff()
-            .header(&first.to_string(), &second.to_string())
-            .to_string();
-        Ok(
-            json!({"diff":diff.trim_end_matches('\n'),"semanticChanges":semantic_diff(&docs[0],&docs[1])}),
-        )
-    }
-    pub fn sync_mirrors(
-        &self,
-        board: &str,
-        draft: bool,
-        annotations: bool,
-        history: bool,
-        checkpoints: Option<&[i64]>,
-        rewrite: bool,
-    ) -> Result<()> {
-        if !self.is_project() || self.database.is_some() {
-            return Ok(());
-        }
-        let folder = self.root.join(board);
-        fs::create_dir_all(&folder)?;
-        let lock = OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .truncate(false)
-            .open(folder.join(".mirror.lock"))?;
-        lock.lock()?;
-        let mut db = self.connect()?;
-        let tx = db.transaction()?;
-        if draft {
-            let stored: String =
-                tx.query_row("SELECT document FROM boards WHERE id=?", [board], |r| {
-                    r.get(0)
-                })?;
-            write_json(&folder.join("draft.json"), &parse(stored)?)?;
-        }
-        if annotations {
-            write_json(
-                &folder.join("annotations.json"),
-                &Self::read_notes(&tx, board)?,
-            )?;
-            let mut stmt=tx.prepare("SELECT board_id,at,revision,payload FROM annotation_events WHERE board_id=? ORDER BY rowid")?;
-            let events=stmt.query_map([board],|r|Ok(json!({"board_id":r.get::<_,String>(0)?,"at":r.get::<_,String>(1)?,"revision":r.get::<_,i64>(2)?,"payload":r.get::<_,String>(3)?})))?.collect::<std::result::Result<Vec<_>,_>>()?;
-            write_json(&folder.join("annotation-history.json"), &json!(events))?;
-        }
-        if history {
-            let mut stmt=tx.prepare("SELECT r.revision,r.created_at,r.action,m.name,m.published FROM revisions r LEFT JOIN checkpoint_meta m ON r.board_id=m.board_id AND r.revision=m.revision WHERE r.board_id=? ORDER BY r.revision DESC")?;
-            let h=stmt.query_map([board],|r|Ok(json!({"revision":r.get::<_,i64>(0)?,"created_at":r.get::<_,String>(1)?,"action":r.get::<_,String>(2)?,"name":r.get::<_,Option<String>>(3)?,"published":r.get::<_,Option<i64>>(4)?})))?.collect::<std::result::Result<Vec<_>,_>>()?;
-            write_json(&folder.join("history.json"), &json!(h))?;
-        }
-        let directory = folder.join("checkpoints");
-        let revisions = if let Some(revisions) = checkpoints {
-            revisions.to_vec()
-        } else {
-            let mut stmt = tx.prepare("SELECT revision FROM revisions WHERE board_id=?")?;
-            let list = stmt
-                .query_map([board], |r| r.get(0))?
-                .collect::<std::result::Result<Vec<i64>, _>>()?;
-            if directory.exists() {
-                for entry in fs::read_dir(&directory)? {
-                    let path = entry?.path();
-                    if path.extension().and_then(|s| s.to_str()) == Some("json") {
-                        let old = path
-                            .file_stem()
-                            .and_then(|s| s.to_str())
-                            .and_then(|s| s.parse::<i64>().ok());
-                        if rewrite || old.is_none_or(|n| !list.contains(&n)) {
-                            fs::remove_file(path)?;
-                        }
-                    }
-                }
-            }
-            list
-        };
-        for revision in revisions {
-            let path = directory.join(format!("{revision}.json"));
-            let stored: Option<String> = tx
-                .query_row(
-                    "SELECT document FROM revisions WHERE board_id=? AND revision=?",
-                    params![board, revision],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(stored) = stored {
-                if !path.exists() {
-                    write_json(&path, &parse(stored)?)?;
-                }
-            } else if path.exists() {
-                fs::remove_file(path)?;
-            }
-        }
-        tx.commit()?;
-        lock.unlock()?;
-        Ok(())
-    }
-    pub fn migrate(&self, board: &str, expected: i64) -> Result<Value> {
-        require(
-            self.database.is_none(),
-            "Cloud projects already use durable data versions",
-            "ALREADY_MIGRATED",
-        )?;
-        model::check_identifier(board)?;
-        let backup_id = format!("{board}-{}", uuid::Uuid::new_v4().simple());
-        let folder = self.root.join("backups");
-        fs::create_dir_all(&folder)?;
-        let mut db = self.connect()?;
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let row = Self::read_board_document(&tx, board)?;
-        let (revision, document) =
-            row.ok_or_else(|| Error::new("NOT_FOUND", "Dashboard not found"))?;
-        require(
-            revision == expected,
-            "Reload before migrating",
-            "REVISION_CONFLICT",
-        )?;
-        let mut stmt = tx.prepare(
-            "SELECT board_id,revision,created_at,action,document FROM revisions WHERE board_id=?",
-        )?;
-        let revisions=stmt.query_map([board],|r|Ok(json!({"board_id":r.get::<_,String>(0)?,"revision":r.get::<_,i64>(1)?,"created_at":r.get::<_,String>(2)?,"action":r.get::<_,String>(3)?,"document":r.get::<_,String>(4)?})))?.collect::<std::result::Result<Vec<_>,_>>()?;
-        drop(stmt);
-        write_json(
-            &folder.join(format!("{backup_id}.json")),
-            &json!({"board":{"id":board,"revision":revision,"document":document},"revisions":revisions}),
-        )?;
-        let mut current = self.compact(&parse(document)?)?;
-        current["snapshot"]["localMode"] = json!(true);
-        tx.execute(
-            "UPDATE boards SET document=? WHERE id=?",
-            params![raw(&current)?, board],
-        )?;
-        for old in &revisions {
-            let old_doc = parse(old["document"].as_str().unwrap_or("").to_owned())?;
-            let doc = self.compact(&old_doc)?;
-            tx.execute(
-                "UPDATE revisions SET document=? WHERE board_id=? AND revision=?",
-                params![raw(&doc)?, board, old["revision"].as_i64().unwrap_or(0)],
-            )?;
-        }
-        tx.commit()?;
-        self.sync_mirrors(board, true, true, true, None, true)?;
-        Ok(json!({"backupId":backup_id,"revision":expected,"revisionsMigrated":revisions.len()}))
-    }
-    pub fn rollback_migration(&self, board: &str, expected: i64, backup_id: &str) -> Result<Value> {
-        require(
-            self.database.is_none(),
-            "Local SQLite migration backups are not cloud revisions",
-            "UNSUPPORTED_OPERATION",
-        )?;
-        require(
-            backup_id.starts_with(&format!("{board}-"))
-                && backup_id
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || c == '-' || c == '_'),
-            "Invalid migration backup id",
-            "INVALID_DOCUMENT",
-        )?;
-        let path = self.root.join("backups").join(format!("{backup_id}.json"));
-        require(
-            path.is_file(),
-            "Migration backup not found",
-            "INVALID_DOCUMENT",
-        )?;
-        let backup: Value = serde_json::from_slice(&fs::read(path)?)?;
-        let old = &backup["board"];
-        require(
-            old["id"] == board,
-            "Migration backup belongs to another dashboard",
-            "INVALID_DOCUMENT",
-        )?;
-        let mut db = self.connect()?;
-        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let current = Self::read_board_revision(&tx, board)?;
-        require(
-            current == Some(expected),
-            "Reload before rollback",
-            "REVISION_CONFLICT",
-        )?;
-        let mut doc = parse(old["document"].as_str().unwrap_or("").to_owned())?;
-        doc["revision"] = json!(expected + 1);
-        model::validate(&doc)?;
-        let raw = raw(&doc)?;
-        tx.execute(
-            "UPDATE boards SET revision=?,document=? WHERE id=?",
-            params![expected + 1, raw, board],
-        )?;
-        tx.execute(
-            "INSERT INTO revisions VALUES(?,?,?,?,?)",
-            params![board, expected + 1, utcnow(), "migration-rollback", raw],
-        )?;
-        tx.commit()?;
+        let (_, doc) = project_store::create_page(project, page_id, title, view_mode, prepared)?;
         Ok(doc)
     }
-}
-fn sorted_pretty(value: &Value) -> Result<String> {
-    fn sorted(v: &Value) -> Value {
-        match v {
-            Value::Object(m) => {
-                let mut keys: Vec<_> = m.keys().collect();
-                keys.sort();
-                Value::Object(
-                    keys.into_iter()
-                        .map(|k| (k.clone(), sorted(&m[k])))
-                        .collect(),
-                )
+
+    pub fn create(&self, page_id: &str, title: &str, document: Option<&Value>) -> Result<Value> {
+        let project = self.require_project_root()?;
+        match project_store::detect_format(project) {
+            ProjectFormat::Empty => {
+                let dashboard_id = project
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| project_store::validate_id(s, "dashboardId").is_ok())
+                    .unwrap_or(page_id);
+                let view_mode = document.and_then(|d| d["viewMode"].as_str());
+                let (_, mut doc) =
+                    self.init_dashboard(dashboard_id, title, page_id, title, view_mode)?;
+                if let Some(supplied) = document {
+                    let mut copy = supplied.clone();
+                    copy["id"] = json!(page_id);
+                    copy["title"] = json!(title);
+                    copy["revision"] = json!(1);
+                    model::validate(&copy)?;
+                    for (key, c) in copy["manifest"]["components"].as_object().unwrap() {
+                        model::validate_component_content(c, key)?;
+                    }
+                    let compacted = self.compact(&copy)?;
+                    doc = project_store::write_page(project, page_id, &compacted)?;
+                }
+                Ok(doc)
             }
-            Value::Array(a) => json!(a.iter().map(sorted).collect::<Vec<_>>()),
-            _ => v.clone(),
+            ProjectFormat::Standard => self.create_page(page_id, title, None, document),
+            ProjectFormat::Invalid(msg) => Err(Error::new("INVALID_PROJECT_FORMAT", msg)),
         }
     }
-    Ok(serde_json::to_string_pretty(&sorted(value))?)
+
+    pub fn delete_page(&self, page_id: &str) -> Result<ProjectManifest> {
+        let project = self.require_project_root()?;
+        project_store::delete_page(project, page_id)
+    }
+
+    pub fn get(&self, page_id: &str, hydrate: bool) -> Result<Value> {
+        let project = self.require_project_root()?;
+        let doc = project_store::read_page(project, page_id)?;
+        if hydrate {
+            self.hydrate(&doc)
+        } else {
+            Ok(doc)
+        }
+    }
+
+    pub fn readable(&self, page_id: &str) -> Result<Value> {
+        self.get(page_id, false)
+    }
+
+    pub fn revision(&self, page_id: &str) -> Result<i64> {
+        revision_from(&self.get(page_id, false)?)
+    }
+
+    pub fn display_revision(&self, page_id: &str) -> Result<Option<i64>> {
+        Ok(Some(self.revision(page_id)?))
+    }
+
+    pub fn save_page_document(
+        &self,
+        page_id: &str,
+        expected_revision: i64,
+        candidate: &Value,
+    ) -> Result<Value> {
+        let project = self.require_project_root()?;
+        let current = project_store::read_page(project, page_id)?;
+        let current_rev = revision_from(&current)?;
+        require(
+            current_rev == expected_revision,
+            format!("Expected revision {expected_revision}, current is {current_rev}"),
+            "REVISION_CONFLICT",
+        )
+        .map_err(|e| e.with_status(409))?;
+
+        let mut next = candidate.clone();
+        next["id"] = json!(page_id);
+        next["revision"] = json!(current_rev + 1);
+        next["updatedAt"] = json!(utcnow());
+        let compacted = self.compact(&next)?;
+        project_store::write_page(project, page_id, &compacted)
+    }
+
+    pub fn mutate(
+        &self,
+        page_id: &str,
+        expected_revision: i64,
+        operations: &[Value],
+    ) -> Result<Value> {
+        let project = self.require_project_root()?;
+        let current = project_store::read_page(project, page_id)?;
+        let current_rev = revision_from(&current)?;
+        require(
+            current_rev == expected_revision,
+            format!("Expected revision {expected_revision}, current is {current_rev}"),
+            "REVISION_CONFLICT",
+        )
+        .map_err(|e| e.with_status(409))?;
+        let mut updated = model::apply_operations(&current, operations)?;
+        updated["id"] = json!(page_id);
+        updated["revision"] = json!(current_rev + 1);
+        updated["updatedAt"] = json!(utcnow());
+        let compacted = self.compact(&updated)?;
+        project_store::write_page(project, page_id, &compacted)
+    }
+
+    // --- Page-level annotations (`pages/<pageId>/annotations.sqlite3`) ---
+
+    pub fn page_annotations_path(&self, page_id: &str) -> Result<PathBuf> {
+        let project = self.require_project_root()?;
+        let manifest = project_store::read_manifest(project)?;
+        require(
+            manifest.pages.iter().any(|p| p.id == page_id),
+            format!("Unknown page '{page_id}'"),
+            "NOT_FOUND",
+        )?;
+        Ok(project_store::page_annotations_path(project, page_id))
+    }
+
+    pub fn annotation_state(&self, page_id: &str, origin_filter: Option<&str>) -> Result<Value> {
+        let path = self.page_annotations_path(page_id)?;
+        let notes = page_annotations::list(&path, origin_filter, None)?;
+        let history = page_annotations::history(&path, None)?;
+        let doc = self.get(page_id, false)?;
+        Ok(json!({
+            "pageId": page_id,
+            "revision": doc["revision"],
+            "annotations": notes,
+            "history": history
+        }))
+    }
+
+    pub fn public_author_annotations(&self, page_id: &str) -> Result<Vec<Value>> {
+        let path = self.page_annotations_path(page_id)?;
+        page_annotations::list(&path, Some("author"), Some("public"))
+    }
+
+    pub fn append_annotation(
+        &self,
+        page_id: &str,
+        note: &Value,
+        doc: Option<&Value>,
+    ) -> Result<Value> {
+        let path = self.page_annotations_path(page_id)?;
+        let page_doc = match doc {
+            Some(d) => d.clone(),
+            None => self.get(page_id, false)?,
+        };
+        let mut clean = note.clone();
+        if let Some(cid) = clean.get("componentId").and_then(Value::as_str) {
+            require(
+                page_doc["manifest"]["components"].get(cid).is_some(),
+                format!("Unknown component '{cid}' on page '{page_id}'"),
+                "INVALID_ARGUMENT",
+            )?;
+        }
+        if clean.get("context").is_none() {
+            clean["context"] = json!({
+                "designRevision": page_doc["revision"],
+                "dataVersions": page_doc["snapshot"].get("datasetRefs").cloned().unwrap_or_else(|| json!({})),
+                "filters": page_doc["manifest"].get("filters").cloned().unwrap_or_else(|| json!([]))
+            });
+        }
+        let saved = page_annotations::append(&path, clean, "author", "private", None, Some(200))?;
+        let all = page_annotations::list(&path, None, None)?;
+        Ok(json!({
+            "pageId": page_id,
+            "annotation": saved,
+            "annotations": all
+        }))
+    }
+
+    pub fn update_annotations(
+        &self,
+        page_id: &str,
+        expected_annotations: Option<&[Value]>,
+        next_annotations: Vec<Value>,
+    ) -> Result<Value> {
+        let path = self.page_annotations_path(page_id)?;
+        let page_doc = self.get(page_id, false)?;
+        for note in &next_annotations {
+            if let Some(cid) = note.get("componentId").and_then(Value::as_str) {
+                if note.get("origin").and_then(Value::as_str) != Some("reader") {
+                    require(
+                        page_doc["manifest"]["components"].get(cid).is_some()
+                            || note["anchor"].is_object()
+                            || note["context"].is_object(),
+                        format!("Unknown component '{cid}' on page '{page_id}'"),
+                        "INVALID_ARGUMENT",
+                    )?;
+                }
+            }
+        }
+        let updated =
+            page_annotations::replace_author_notes(&path, expected_annotations, next_annotations)?;
+        Ok(json!({
+            "pageId": page_id,
+            "annotations": updated
+        }))
+    }
+
+    pub fn sync_reader_feedback(&self, page_id: &str, reader_notes: &[Value]) -> Result<Value> {
+        let path = self.page_annotations_path(page_id)?;
+        let summary = page_annotations::merge_reader_feedback_to_author(&path, reader_notes)?;
+        let all = page_annotations::list(&path, None, None)?;
+        Ok(json!({
+            "pageId": page_id,
+            "inserted": summary.inserted,
+            "updated": summary.updated,
+            "unchanged": summary.unchanged,
+            "totalReaderFeedback": summary.total_reader,
+            "annotations": all
+        }))
+    }
 }
+
 pub fn semantic_diff(before: &Value, after: &Value) -> Value {
     fn compare(path: Vec<String>, old: &Value, new: &Value, out: &mut Vec<Value>) {
         if equivalent_json(old, new) {
@@ -1605,7 +868,10 @@ pub fn semantic_diff(before: &Value, after: &Value) -> Value {
                 compare(p, &old[key], &new[key], out);
             }
         } else {
-            out.push(json!({"path":path,"change":if new.is_null(){"removed"}else if old.is_null(){"added"}else{"changed"}}));
+            out.push(json!({
+                "path": path,
+                "change": if new.is_null() { "removed" } else if old.is_null() { "added" } else { "changed" }
+            }));
         }
     }
     let a = &before["manifest"];
@@ -1641,221 +907,7 @@ pub fn semantic_diff(before: &Value, after: &Value) -> Value {
     for cid in keys {
         let old = &a["components"][&cid];
         let new = &b["components"][&cid];
-        if old.is_null() || new.is_null() {
-            compare(
-                vec!["components".into(), cid],
-                &if old.is_null() {
-                    Value::Null
-                } else {
-                    json!(true)
-                },
-                &if new.is_null() {
-                    Value::Null
-                } else {
-                    json!(true)
-                },
-                &mut changes,
-            );
-            continue;
-        }
-        for field in ["binding", "datasetId", "measures", "analysis"] {
-            compare(
-                vec!["components".into(), cid.clone(), field.into()],
-                &old[field],
-                &new[field],
-                &mut changes,
-            );
-        }
-        for field in ["explanation", "presentation", "encoding"] {
-            compare(
-                vec![
-                    "components".into(),
-                    cid.clone(),
-                    "config".into(),
-                    field.into(),
-                ],
-                &old["config"][field],
-                &new["config"][field],
-                &mut changes,
-            );
-        }
+        compare(vec!["components".into(), cid], old, new, &mut changes);
     }
-    let count = changes.len();
-    changes.truncate(200);
-    json!({"count":count,"changes":changes,"truncated":count>200})
-}
-
-pub fn migrate_project(
-    source: &Path,
-    project: &Path,
-    runtime: &Path,
-    boards: &[String],
-    apply: bool,
-) -> Result<Value> {
-    let source = Store::new(source, None)?;
-    let mut inventory = vec![];
-    let mut versions = serde_json::Map::new();
-    for board in boards {
-        let doc = source.get(board, false)?;
-        let db = source.connect()?;
-        let mut stmt =
-            db.prepare("SELECT document FROM revisions WHERE board_id=? ORDER BY revision")?;
-        let history = stmt
-            .query_map([board], |r| r.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let mut documents = vec![doc.clone()];
-        for raw in &history {
-            documents.push(serde_json::from_str(raw)?);
-        }
-        for d in documents {
-            for group in ["datasetRefs", "componentDataRefs"] {
-                if let Some(refs) = d["snapshot"][group].as_object() {
-                    for r in refs.values() {
-                        let key = r["version"].as_str().ok_or_else(|| {
-                            Error::new("INVALID_DOCUMENT", "Invalid data version")
-                        })?;
-                        versions.insert(key.into(), r.clone());
-                    }
-                }
-            }
-        }
-        inventory.push(json!({"board":board,"revision":doc["revision"],"components":doc["manifest"]["components"].as_object().map_or(0,|m|m.len()),"annotations":arr(&notes(&doc)).len(),"checkpoints":history.len()}));
-    }
-    let mut summary = json!({"boards":inventory,"dataVersions":versions.len(),"rows":versions.values().map(|r|r["rowCount"].as_u64().unwrap_or(0)).sum::<u64>(),"applied":false});
-    if !apply {
-        return Ok(summary);
-    }
-    let target = Store::new(runtime, Some(project))?;
-    require(
-        !target.list()?.as_array().into_iter().flatten().any(|r| {
-            r["id"]
-                .as_str()
-                .is_some_and(|id| boards.iter().any(|b| b == id))
-        }),
-        "Destination already contains a selected dashboard",
-        "INVALID_DOCUMENT",
-    )?;
-    let legacy = versions
-        .values()
-        .any(|reference| !reference["table"].is_string())
-        .then(|| LocalData::new(source.data.root.as_deref()))
-        .transpose()?;
-    for reference in versions.values_mut() {
-        let source_data = if reference["table"].is_string() {
-            &source.data
-        } else {
-            legacy.as_ref().unwrap()
-        }
-        .clone();
-        let source_ref = reference.clone();
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Value>>(128);
-        let producer = std::thread::spawn(move || {
-            let result = source_data.for_each_row(&source_ref, &[], None, &[], "", |row| {
-                tx.send(Ok(row))
-                    .map_err(|_| Error::new("TRANSFER_CANCELLED", "Dataset receiver closed"))
-            });
-            if let Err(error) = result {
-                let _ = tx.send(Err(error));
-            }
-        });
-        let copied = target.data.import_verified(rx, reference);
-        producer
-            .join()
-            .map_err(|_| Error::new("MIGRATION_FAILED", "Source reader stopped"))?;
-        *reference = copied?;
-    }
-    let apply_references = |doc: &mut Value| -> Result<()> {
-        for group in ["datasetRefs", "componentDataRefs"] {
-            for (_, reference) in doc["snapshot"]
-                .get_mut(group)
-                .and_then(Value::as_object_mut)
-                .into_iter()
-                .flatten()
-            {
-                *reference = versions
-                    .get(reference["version"].as_str().unwrap_or_default())
-                    .ok_or_else(|| {
-                        Error::new(
-                            "INVALID_DOCUMENT",
-                            "Data reference changed during migration",
-                        )
-                    })?
-                    .clone();
-            }
-        }
-        Ok(())
-    };
-    for board in boards {
-        let mut doc = source.get(board, false)?;
-        apply_references(&mut doc)?;
-        let old = source.connect()?;
-        let mut db = target.connect()?;
-        let transaction = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let mut stmt=old.prepare("SELECT revision,created_at,action,document FROM revisions WHERE board_id=? ORDER BY revision")?;
-        let history = stmt
-            .query_map([board], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                ))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        for (revision, at, action, raw_doc) in history {
-            let mut historic: Value = serde_json::from_str(&raw_doc)?;
-            apply_references(&mut historic)?;
-            let notes = historic["manifest"]
-                .as_object_mut()
-                .unwrap()
-                .remove("annotations")
-                .unwrap_or_else(|| json!([]));
-            transaction.execute(
-                "INSERT INTO annotation_events VALUES(?,?,?,?)",
-                params![board, at, revision, raw(&notes)?],
-            )?;
-            transaction.execute(
-                "INSERT INTO revisions VALUES(?,?,?,?,?)",
-                params![board, revision, at, action, raw(&historic)?],
-            )?;
-        }
-        let mut current_notes = doc["manifest"]
-            .as_object_mut()
-            .unwrap()
-            .remove("annotations")
-            .unwrap_or_else(|| json!([]));
-        target.save_notes(&transaction, &doc, &mut current_notes, None, true)?;
-        transaction.execute(
-            "INSERT INTO boards VALUES(?,?,?)",
-            params![board, revision_from(&doc)?, raw(&doc)?],
-        )?;
-        transaction.commit()?;
-        target.sync_mirrors(board, true, true, true, None, false)?;
-        let restored = target.get(board, false)?;
-        let expected = source.get(board, false)?;
-        require(
-            restored["manifest"]["components"] == expected["manifest"]["components"],
-            "Component migration mismatch",
-            "INVALID_DOCUMENT",
-        )?;
-        require(
-            restored["snapshot"] == doc["snapshot"],
-            "Data reference migration mismatch",
-            "INVALID_DOCUMENT",
-        )?;
-        let note_ids = |d: &Value| {
-            arr(&notes(d))
-                .into_iter()
-                .map(|n| n["id"].clone())
-                .collect::<Vec<_>>()
-        };
-        require(
-            note_ids(&restored) == note_ids(&expected),
-            "Annotation migration mismatch",
-            "INVALID_DOCUMENT",
-        )?;
-    }
-    summary["applied"] = json!(true);
-    write_json(&target.root.join("migration-report.json"), &summary)?;
-    Ok(summary)
+    json!(changes)
 }

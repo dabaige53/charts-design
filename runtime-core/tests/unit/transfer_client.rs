@@ -111,7 +111,7 @@ fn native_client_imports_verifies_and_resumes_a_real_project() {
     let (local, reference, manifest) = source(directory.path());
     let note = json!({"id":"review","componentId":"detail","text":"Check totals","createdAt":"2026-11-01T00:00:00Z"});
     local.store.append_annotation("sales", &note, None).unwrap();
-    let source_notes = local.store.annotation_state("sales", false).unwrap()["annotations"].clone();
+    let source_notes = local.store.annotation_state("sales", None).unwrap()["annotations"].clone();
     let path = directory.path().join("manifest.json");
     fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
     let mut options = json!({"manifest":path,"project":"destination","state":directory.path().join("state.json"),"check_only":true});
@@ -123,10 +123,7 @@ fn native_client_imports_verifies_and_resumes_a_real_project() {
         .unwrap()
         .store
         .list()
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .is_empty());
+        .is_err());
     options["check_only"] = json!(false);
     let receipt = command_with(&options, |project| host.connect(project)).unwrap();
     assert_eq!(receipt["state"], "complete");
@@ -144,7 +141,7 @@ fn native_client_imports_verifies_and_resumes_a_real_project() {
         ]
     );
     assert_eq!(
-        destination.store.annotation_state("sales", false).unwrap()["annotations"],
+        destination.store.annotation_state("sales", None).unwrap()["annotations"],
         source_notes
     );
     let state = load_json(&directory.path().join("state.json")).unwrap();

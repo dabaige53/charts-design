@@ -210,7 +210,7 @@ export function DataUpdate({ call, dashboardId, disabled, liveReload, reader = f
             {(published || info.dataUpdatedAt) && <div><dt className="text-xs text-muted-foreground">更新时间</dt><dd className="mt-1"><time dateTime={info.dataUpdatedAt}>{dateLabel(info.dataUpdatedAt)}</time></dd></div>}
           </dl>
           {reader ? !info.canCollect && <p className="text-muted-foreground">此看板尚未启用采集。</p>
-            : !ready && <p className="text-muted-foreground">{!info.collector ? (liveReload ? "当前草稿使用实时数据源。" : "此看板尚未配置采集脚本。") : info.targetWorkspace ? "发布到工作区后可运行此脚本。" : "请先配置默认发布工作区。"}</p>}
+            : !ready && <p className="text-muted-foreground">{!info.collector ? (liveReload ? "当前页面使用实时数据源。" : "此看板尚未配置采集脚本。") : info.targetWorkspace ? "发布到工作区后可运行此脚本。" : "请先配置默认发布工作区。"}</p>}
         </section>
         {ready && <ScheduleEditor saved={savedRule(info)} draft={reader ? savedRule(info) : draft} onChange={setDraft}
           onSave={value => void run(value)} allowCron={info.schedule !== undefined} disabled={reader || busy} nextRunAt={info.nextRunAt} />}

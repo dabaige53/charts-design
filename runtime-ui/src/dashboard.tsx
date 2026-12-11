@@ -123,9 +123,9 @@ export function DashboardApp({
   useEffect(() => {
     if (doc.browserSinglePage || (readOnly ? !staticMode : analytical)) return;
     let live = true;
-    call("dashboard_list")
+    call("page_list")
       .then((r) => {
-        if (live) setBoards(r.dashboards);
+        if (live) setBoards(r.pages ?? []);
       })
       .catch((e) => runtime.setError(String(e)));
     return () => {
@@ -143,11 +143,11 @@ export function DashboardApp({
     headers={annotationHeaders} initiallyOpen={annotationsInitiallyOpen}
     onFullscreen={onFullscreen} pageFullscreen={pageFullscreen} collectionCall={readerCollection ? call : undefined}
     dataCall={call} download={download} error={runtime.error} primaryFilterIds={primaryFilterIds} navigation={boards.length > 1 && <ChoiceSelect
-      label="切换看板" labelHidden value={doc.id} disabled={!!switchingId}
+      label="切换页面" labelHidden value={doc.id} disabled={!!switchingId}
       options={boards.map(board => ({ value: board.id, label: board.title || board.id }))}
       onChange={id => {
         setSwitchingId(id);
-        void call("dashboard_get", { dashboardId: id }).then(result => runtime.accept(result.document))
+        void call("page_get", { pageId: id }).then(result => runtime.accept(result.document))
           .catch(error => runtime.setError(String(error))).finally(() => setSwitchingId(null));
       }} />
     } />;
@@ -194,8 +194,8 @@ export function DashboardApp({
   };
   const deliver = (file: Config) =>
     deliverExport(file, download, (offset, limit) =>
-      call("dashboard_export_read", {
-        dashboardId: doc.id,
+      call("page_export_read", {
+        pageId: doc.id,
         exportId: file.id,
         format: file.format,
         offset,
@@ -205,7 +205,7 @@ export function DashboardApp({
   const exportTable = async (id: string) => {
     const state = runtime.view.tables[id] || doc.computed?.tables?.[id] || {};
     const result = await call("dataset_export", {
-      dashboardId: doc.id,
+      pageId: doc.id,
       expectedRevision: doc.revision,
       ...(doc.dataVersion ? { dataVersion: doc.dataVersion } : {}),
       componentId: id,
@@ -346,8 +346,8 @@ export function DashboardApp({
                   const sequence = ++navigationSequence.current;
                   setSwitchingId(id);
                   try {
-                    const result = await call("dashboard_get", {
-                      dashboardId: id,
+                    const result = await call("page_get", {
+                      pageId: id,
                       dataMode: "local",
                     });
                     if (sequence !== navigationSequence.current) return;
@@ -423,9 +423,9 @@ export function DashboardApp({
                 unavailable={readOnly ? editUnavailable : "请先完成当前操作"}
                 onClick={() =>
                   guard(async () => {
-                    const result = await call("dashboard_get", { dashboardId: doc.id });
+                    const result = await call("page_get", { pageId: doc.id });
                     if (result.document.revision !== doc.revision) {
-                      runtime.setError("草稿与当前保存版本不同，请先完成保存，再重新加载后编辑。");
+                      runtime.setError("页面声明已更新，请重新加载后再编辑。");
                       return;
                     }
                     setEditing(true);
@@ -450,7 +450,7 @@ export function DashboardApp({
         )}
         {editing && (
           <p className="sr-only" role="status">
-            拖动标题旁的手柄，或缩放组件右下角。保存后更新项目草稿。
+            拖动标题旁的手柄，或缩放组件右下角。保存后直接更新页面声明。
           </p>
         )}
         <FilterBar

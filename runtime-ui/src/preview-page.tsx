@@ -100,8 +100,8 @@ function PreviewContent({
     const rows: unknown[][] = [];
     for (let page = 1; totalRows === undefined || rows.length < totalRows; page++) {
       // Use the same scoped read as the table, with the filter and sort state captured at click time.
-      const result = await read("dashboard_view", {
-        dashboardId: doc.id, expectedRevision: doc.revision,
+      const result = await read("page_view", {
+        pageId: doc.id, expectedRevision: doc.revision,
         ...(doc.dataVersion ? { dataVersion: doc.dataVersion } : {}),
         filters, componentIds: [id], responseMode: "patch",
         tableStates: { [id]: { ...settings, page, pageSize } },

@@ -108,8 +108,8 @@ async function dateDefault(doc: Document, filter: Filter, call: ToolCall, now: D
     if (allowedOptions) return allowedOptions.includes(values[0]) ? values : [];
     let offset = 0;
     while (true) {
-      const page = await call("dashboard_filter_options", {
-        dashboardId: doc.id, expectedRevision: doc.revision,
+      const page = await call("page_filter_options", {
+        pageId: doc.id, expectedRevision: doc.revision,
         ...(doc.dataVersion ? { dataVersion: doc.dataVersion } : {}),
         filterId: filter.id, filters: [], search: values[0], offset, limit: 100,
       });

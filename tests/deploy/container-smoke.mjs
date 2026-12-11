@@ -18,20 +18,20 @@ async function check(base, token, commit) {
   const status = await health.json();
   assert.equal(status.role, "publication");
   if (commit) assert.equal(status.release.commit, commit);
-  assert.equal((await fetch(base + "/api/boards")).status, 401);
-  const result = await fetch(base + "/api/boards", { headers: { Authorization: "Bearer " + token } });
+  assert.equal((await fetch(base + "/api/dashboards")).status, 404);
+  const result = await fetch(base + "/api/dashboards", { headers: { Authorization: "Bearer " + token } });
   assert.equal(result.status, 200);
   assert(Array.isArray((await result.json()).dashboards));
   assert.equal((await fetch(base + "/edit/test")).status, 404);
   assert.equal((await fetch(base + "/mcp")).status, 404);
-  const endpoint = base + "/api/dashboard";
-  assert.equal((await fetch(endpoint, { method: "PUT" })).status, 401);
+  const endpoint = base + "/api/dashboards/smoke";
+  assert.equal((await fetch(endpoint, { method: "PUT" })).status, 404);
   const rejected = await fetch(endpoint, {
     method: "PUT",
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     body: "{}",
   });
-  assert.equal(rejected.status, 415);
+  assert.equal(rejected.status, 404);
 }
 
 const { values } = parseArgs({ options: Object.fromEntries(["image","commit","url","token"].map(k => [k, { type:"string" }])) });

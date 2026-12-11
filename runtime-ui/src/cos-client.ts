@@ -7,8 +7,8 @@ import { hasLiveData } from "./types";
 export function readVersionTool(
   name: string, args: Config, doc: Document, query: (args: Config) => Promise<Config>,
 ) {
-  if (name === "dashboard_view") return query(args);
-  if (name === "dashboard_filter_options") return query(args);
+  if (name === "page_view") return query(args);
+  if (name === "page_filter_options") return query(args);
   if (name === "component_data") return query({ ...args, detail: true });
   if (name === "semantic_inspect") {
     const component = doc.manifest.components[args.componentId];
@@ -26,9 +26,9 @@ export function createVersionReader(doc: Document, workerUrl: string, headers: R
   const call: ToolCall = async (name, args = {}) => {
     if (args.expectedRevision != null && args.expectedRevision !== doc.revision)
       throw Error("版本已切换，请重新读取");
-    if (name === "dashboard_list") return { dashboards: [{ id: doc.id, title: doc.manifest.title }] };
-    if (name === "dashboard_get" || name === "dashboard_preview" || name === "dashboard_refresh") return { document: doc };
-    if (name === "runtime_info") return { dashboardRevision: doc.revision };
+    if (name === "page_list") return { pages: [{ id: doc.id, title: doc.manifest.title }] };
+    if (name === "page_get" || name === "page_preview" || name === "page_refresh") return { document: doc };
+    if (name === "runtime_info") return { pageRevision: doc.revision };
     const read = readVersionTool(name, args, doc, query);
     if (read !== undefined) return read;
     if (name === "dataset_export") {
@@ -51,7 +51,7 @@ export function createVersionReader(doc: Document, workerUrl: string, headers: R
 export function createCosTools(remote: ToolCall, workerUrl: string, headers: () => Record<string, string>) {
   const readers = new Map<string, ReturnType<typeof createVersionReader>>();
   const keys = new Map<string, string>();
-  const localTools = new Set(["dashboard_view", "dashboard_filter_options", "component_data", "dataset_export", "semantic_inspect"]);
+  const localTools = new Set(["page_view", "page_filter_options", "component_data", "dataset_export", "semantic_inspect"]);
   function acceptDocument(doc: Document) {
     if (doc.storageFormat === "cos-v1" && !hasLiveData(doc)) {
       const key = JSON.stringify([headers(), doc.versionKey, doc.manifest, doc.staticFiles]);
@@ -67,7 +67,7 @@ export function createCosTools(remote: ToolCall, workerUrl: string, headers: () 
     }
   }
   const call: ToolCall = async (name, args = {}) => {
-    const reader = readers.get(args.dashboardId);
+    const reader = readers.get(args.pageId ?? args.dashboardId);
     if (reader && localTools.has(name)) return reader.call(name, args);
     const result = await remote(name, args);
     if (result.document) acceptDocument(result.document as Document);

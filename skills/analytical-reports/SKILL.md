@@ -11,7 +11,7 @@ For an external report migration, inventory each source page before editing. Map
 
 ## Read the project and evidence
 
-Use the original project's `projectRoot` for each authoring call. On an existing report, read `dashboard_get`, its Markdown, referenced components and data before changing it. Use the returned revision for the next write.
+Use the Dashboard's standard author project directory (`projectRoot`) for each authoring call. MCP and CLI operate exclusively on the standard working tree (`charts-project.json` + `pages/<pageId>/page.json`). On an existing report, read its current declaration via `page_get`, its Markdown, referenced components and data before changing it. Use the returned revision for the next write.
 
 When readers need filter controls, use `filtered-report`. Bind each filter to its field and consuming components, and bind `categoryField` (plus `linkGroup` across datasets when needed) on charts that should support click-to-link with native highlight and dimming. Check both the selected and cleared states. Numeric claims in authored Markdown describe a fixed scope. Name that scope when nearby figures can be filtered.
 
@@ -62,7 +62,7 @@ The renderer numbers notes in a final 注释 section with links back to the text
 
 Preserve accepted Markdown, captions, notes, sources and stable component IDs outside the requested change. For refreshed data, recompute affected statements and figures together. If a report intentionally describes a fixed snapshot, retain and identify that snapshot.
 
-Use `dashboard_annotations` for comments in the original project. Open the published preview to read comments saved in its workspace. Check a questioned number against the source before changing it. The original project holds revision history. Each publication workspace serves the current report.
+Both author and published sides store comments in page-level `annotations.sqlite3` keyed by stable annotation ID, recording author or reader origin, component ID, and source publication version for reader feedback. Republishing merges author annotations by Page ID and annotation ID while preserving reader feedback; retries remain idempotent. Git tracks the history and diffs of formal declarations rather than mirror drafts or file-based revision snapshots. Each publication workspace serves the current published Dashboard.
 
 ## Statistical figures
 

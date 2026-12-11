@@ -29,7 +29,7 @@ for side in ["author", "reader"]:
         )["document"]
     else:
         token = None
-        document = json.load(request(url + "document.json"))
+        document = json.load(request(url + "page.json"))
         api = url + document["dataQueryEndpoint"] + "/"
     result = []
     for index, month in enumerate(("2026-01-01", "2026-02-01")):
@@ -84,7 +84,7 @@ alt = urls["alternate"].rstrip("/").split("/")
 main = urls["reader"].rstrip("/").split("/")
 alt[-1] = main[-1]
 try:
-    request("/".join(alt) + "/document.json").close()
+    request("/".join(alt) + "/page.json").close()
 except urllib.error.HTTPError as error:
     assert error.code == 404
 else:

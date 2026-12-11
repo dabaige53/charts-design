@@ -74,7 +74,7 @@ export function FilterParameters({
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
   const request = useRef(0);
-  const scope = { dashboardId: doc.id, ...(tableId ? { tableId } : {}) };
+  const scope = { pageId: doc.id, ...(tableId ? { tableId } : {}) };
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const opener = useRef<HTMLButtonElement>(null);
@@ -98,7 +98,7 @@ export function FilterParameters({
     if (mode === "search") {
       setQueries([]);
       try {
-        const shared = call ? (await call("dashboard_saved_queries", scope)).queries : [];
+        const shared = call ? (await call("page_saved_queries", scope)).queries : [];
         if (!Array.isArray(shared)) throw Error("服务端未返回查询历史。");
         if (current !== request.current) return;
         setQueries(shared);
@@ -134,7 +134,7 @@ export function FilterParameters({
     const conditions = Object.fromEntries(filters.filter(f => f.values.length).map(f => [f.id, f.values]));
     try {
       if (call) {
-        const result = await call("dashboard_save_query", { ...scope, name, conditions });
+        const result = await call("page_save_query", { ...scope, name, conditions });
         if (result.saved !== true) throw Error("服务端未确认保存，请查看历史后重试。");
       } else {
         const key = prefix + name;

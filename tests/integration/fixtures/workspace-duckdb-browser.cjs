@@ -97,7 +97,7 @@ async function sample(browser, url, reader) {
       return [response];
     }, () => page.getByText(/^第 2 \/ /).first().waitFor());
     if (reader) {
-      const document = await (await context.request.get(new URL('document.json', url).href)).json();
+      const document = await (await context.request.get(new URL('page.json', url).href)).json();
       assert.equal(document.snapshot.datasets, undefined);
     }
     return {first, switchMonth, sorted, nextPage};

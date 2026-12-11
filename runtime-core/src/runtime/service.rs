@@ -2,10 +2,11 @@
 use super::{
     assets, contract, dataset_authoring, discovery, doctor,
     error::{require, Error, Result},
-    exports, model, statistics,
+    exports, model,
+    project_store::{ProjectCollectorConfig, ProjectPublicationConfig},
+    statistics,
     store::Store,
     transport::Transport,
-    versions::Versions,
     view::LocalView,
 };
 use serde_json::{json, Map, Value};
@@ -120,48 +121,40 @@ impl Service {
         let start = Instant::now();
         match self.execute(tool, args, None) {
             Ok(mut result) => {
-                if matches!(tool, "dashboard_view" | "dashboard_filter_options") {
+                if matches!(tool, "page_view" | "page_filter_options") {
                     result["requestId"] = json!(id);
                     if args["compactRecords"] == true {
                         compact_records(&mut result);
                     }
-                    self.transport.log(&id,tool,"query_complete","",0,&json!({"dashboardId":args["dashboardId"],"durationMs":start.elapsed().as_secs_f64()*1000.0,"revision":result["revision"],"cacheHits":result["computed"]["cacheHits"]}))?;
+                    self.transport.log(&id,tool,"query_complete","",0,&json!({"pageId":args["pageId"],"durationMs":start.elapsed().as_secs_f64()*1000.0,"revision":result["revision"],"cacheHits":result["computed"]["cacheHits"]}))?;
                 }
                 Ok(result)
             }
             Err(mut error) => {
                 error.request_id = Some(id.clone());
-                self.transport.log(&id,tool,"failed",&error.code,0,&json!({"dashboardId":args["dashboardId"],"durationMs":start.elapsed().as_secs_f64()*1000.0}))?;
+                self.transport.log(&id,tool,"failed",&error.code,0,&json!({"pageId":args["pageId"],"durationMs":start.elapsed().as_secs_f64()*1000.0}))?;
                 Err(error)
             }
         }
     }
     pub fn reading_document(
         &self,
-        board: &str,
+        page_id: &str,
         args: &Value,
         pinned: Option<&Value>,
     ) -> Result<Value> {
-        let mut doc = if let Some(value) = pinned {
+        let doc = if let Some(value) = pinned {
             value.clone()
         } else {
-            self.store.get(board, false)?
+            self.store.get(page_id, false)?
         };
         let expected = args
             .get("expectedRevision")
             .cloned()
             .unwrap_or_else(|| doc["revision"].clone());
-        if pinned.is_none() && self.project_root.is_some() && expected != doc["revision"] {
-            match self.store.readable(board) {
-                Ok(saved) if saved["revision"] == expected => doc = saved,
-                Ok(_) => {}
-                Err(e) if e.code == "NO_SAVED_VERSION" => {}
-                Err(e) => return Err(e),
-            }
-        }
         require(
             expected == doc["revision"],
-            "Data changed; reload the dashboard",
+            "Data changed; reload the page",
             "REVISION_CONFLICT",
         )
         .map_err(|e| e.with_status(409))?;
@@ -328,20 +321,21 @@ impl Service {
         }
         if result["document"].is_object() {
             let mut doc = result["document"].clone();
-            if self.project_root.is_some() && tool != "dashboard_view" {
+            if self.project_root.is_some() && tool != "page_view" {
+                let loading = self
+                    .store
+                    .manifest()
+                    .ok()
+                    .map(|m| m.loading)
+                    .unwrap_or_else(|| self.store.config["loading"].clone());
                 doc["dataVersion"] = json!(doctor::data_version(&doc)?);
-                doc["loading"] = self.store.config["loading"].clone();
+                doc["loading"] = loading.clone();
                 doc["progressive"] = json!(true);
                 if !self.store.cos_enabled {
                     doc["computed"] = json!({"components":{},"tables":{},"grouped":{},"filterOptions":{},"filterPages":{}});
                 }
-                if !self.store.cos_enabled
-                    && matches!(
-                        tool,
-                        "dashboard_preview" | "dashboard_refresh" | "dashboard_get"
-                    )
-                {
-                    let preload = self.store.config["loading"]["preloadFilterIds"]
+                if !self.store.cos_enabled && matches!(tool, "page_preview" | "page_get") {
+                    let preload = loading["preloadFilterIds"]
                         .as_array()
                         .cloned()
                         .unwrap_or_default();
@@ -377,13 +371,8 @@ impl Service {
                 result["document"] = doc;
                 return Ok(result);
             }
-            if matches!(
-                tool,
-                "dashboard_preview"
-                    | "dashboard_view"
-                    | "dashboard_refresh"
-                    | "dashboard_migration_rollback"
-            ) || args["dataMode"] == "local"
+            if matches!(tool, "page_preview" | "page_view" | "page_refresh")
+                || args["dataMode"] == "local"
                 || doc["snapshot"]["localMode"] == true
                 || doc["snapshot"]["datasetRefs"]
                     .as_object()
@@ -391,7 +380,7 @@ impl Service {
             {
                 let mut tables = args.get("tableStates").cloned();
                 let mut grains = args.get("granularities").cloned();
-                if tool == "dashboard_refresh" {
+                if tool == "page_refresh" {
                     for state in [&mut tables, &mut grains].into_iter().flatten() {
                         if let Some(state) = state.as_object_mut() {
                             state.retain(|key, _| doc["manifest"]["components"].get(key).is_some());
@@ -400,7 +389,7 @@ impl Service {
                 }
                 doc = self.views.prepare(
                     &self.store.compact(&doc)?,
-                    if tool == "dashboard_refresh" {
+                    if tool == "page_refresh" {
                         None
                     } else {
                         args.get("filters")
@@ -425,6 +414,15 @@ impl Service {
         Ok(result)
     }
 
+    fn resolve_page(&self, args: &Value, pinned: Option<&Value>) -> Result<String> {
+        if let Some(doc) = pinned {
+            if let Some(id) = doc["id"].as_str() {
+                return Ok(id.to_owned());
+            }
+        }
+        self.store.resolve_page_id(args["pageId"].as_str())
+    }
+
     fn call_current_query(
         &self,
         tool: &str,
@@ -433,12 +431,12 @@ impl Service {
     ) -> Result<Value> {
         if !matches!(
             tool,
-            "dashboard_view" | "dashboard_filter_options" | "component_data" | "dataset_export"
+            "page_view" | "page_filter_options" | "component_data" | "dataset_export"
         ) {
             return self.call_raw(tool, args, pinned);
         }
-        let board = string(args, "dashboardId")?;
-        let original = self.reading_document(board, args, pinned)?;
+        let page_id = self.resolve_page(args, pinned)?;
+        let original = self.reading_document(&page_id, args, pinned)?;
         if !has_live(&original) {
             return self.call_raw(tool, args, Some(&original));
         }
@@ -454,11 +452,10 @@ impl Service {
         }
         Ok(result)
     }
-    fn document(&self, board: &str, pinned: Option<&Value>) -> Result<Value> {
-        pinned.map_or_else(|| self.store.get(board, false), |v| Ok(v.clone()))
+    fn document(&self, page_id: &str, pinned: Option<&Value>) -> Result<Value> {
+        pinned.map_or_else(|| self.store.get(page_id, false), |v| Ok(v.clone()))
     }
     fn call_raw(&self, tool: &str, args: &Value, pinned: Option<&Value>) -> Result<Value> {
-        let board = args["dashboardId"].as_str().unwrap_or("");
         match tool {
             "runtime_keepalive" => Ok(json!({"ok":true})),
             "runtime_result_chunk" => self.transport.chunk(args),
@@ -493,7 +490,134 @@ impl Service {
                 self.transport.log(id, "preview", "client", code, 0, args)?;
                 Ok(json!({"ok":true}))
             }
-            "dashboard_submit" => {
+            "dashboard_init" => {
+                self.project_required()?;
+                let dashboard_id = string(args, "dashboardId")?;
+                let title = string(args, "title")?;
+                let page_id = args["pageId"].as_str().unwrap_or("overview");
+                let page_title = args["pageTitle"].as_str().unwrap_or(title);
+                let view_mode = args["viewMode"].as_str();
+                let (manifest, page_doc) = self.store.init_dashboard(
+                    dashboard_id,
+                    title,
+                    page_id,
+                    page_title,
+                    view_mode,
+                )?;
+                Ok(json!({
+                    "ok": true,
+                    "dashboard": manifest,
+                    "pageId": page_id,
+                    "revision": page_doc["revision"],
+                    "files": [
+                        "charts-project.json",
+                        format!("pages/{page_id}/page.json")
+                    ]
+                }))
+            }
+            "dashboard_get" => {
+                self.project_required()?;
+                let manifest = self.store.manifest()?;
+                Ok(json!({"dashboard": manifest}))
+            }
+            "dashboard_update" => {
+                self.project_required()?;
+                let title = args.get("title").and_then(Value::as_str);
+                let default_page = args.get("defaultPage").and_then(Value::as_str);
+                let page_order = strings(args.get("pageOrder"))?;
+                let publication = match args.get("publication") {
+                    None => None,
+                    Some(Value::Null) => Some(None),
+                    Some(v) => Some(Some(
+                        serde_json::from_value::<ProjectPublicationConfig>(v.clone()).map_err(
+                            |e| {
+                                Error::new(
+                                    "INVALID_ARGUMENT",
+                                    format!("Invalid publication config: {e}"),
+                                )
+                            },
+                        )?,
+                    )),
+                };
+                let collector = match args.get("collector") {
+                    None => None,
+                    Some(Value::Null) => Some(None),
+                    Some(v) => Some(Some(
+                        serde_json::from_value::<ProjectCollectorConfig>(v.clone()).map_err(
+                            |e| {
+                                Error::new(
+                                    "INVALID_ARGUMENT",
+                                    format!("Invalid collector config: {e}"),
+                                )
+                            },
+                        )?,
+                    )),
+                };
+                let loading = args.get("loading").cloned();
+                let manifest = self.store.update_dashboard(
+                    title,
+                    default_page,
+                    page_order.as_deref(),
+                    publication,
+                    collector,
+                    loading,
+                )?;
+                Ok(json!({"ok": true, "dashboard": manifest}))
+            }
+            "page_list" => {
+                self.project_required()?;
+                let manifest = self.store.manifest()?;
+                Ok(json!({
+                    "dashboardId": manifest.dashboard_id,
+                    "title": manifest.title,
+                    "defaultPage": manifest.default_page,
+                    "pages": self.store.list()?
+                }))
+            }
+            "page_create" => {
+                self.project_required()?;
+                let page_id = string(args, "pageId")?;
+                let title = string(args, "title")?;
+                let view_mode = args["viewMode"].as_str();
+                let mut document = args.get("document").cloned();
+                if let Some(doc) = document.as_mut() {
+                    model::validate_new_dashboard_text(&doc["manifest"], None)?;
+                    require(
+                        !doc["manifest"]["components"]
+                            .as_object()
+                            .is_some_and(|v| v.values().any(|c| c["kind"] == "chart")),
+                        "Use kind=legacy, family=chart with a preset code or config.renderer=echarts/html",
+                        "UNSUPPORTED_CHART_FAMILY",
+                    )?;
+                    if let Some(sources) = doc["manifest"]
+                        .get_mut("sources")
+                        .and_then(Value::as_object_mut)
+                    {
+                        for source in sources.values_mut() {
+                            source["verification"] = json!("supplied");
+                        }
+                    }
+                }
+                let created =
+                    self.store
+                        .create_page(page_id, title, view_mode, document.as_ref())?;
+                Ok(json!({
+                    "ok": true,
+                    "pageId": page_id,
+                    "document": created
+                }))
+            }
+            "page_delete" => {
+                self.project_required()?;
+                let page_id = string(args, "pageId")?;
+                let manifest = self.store.delete_page(page_id)?;
+                Ok(json!({
+                    "ok": true,
+                    "deletedPageId": page_id,
+                    "dashboard": manifest
+                }))
+            }
+            "page_submit" => {
                 self.project_required()?;
                 let creating = args.get("createTitle").is_some();
                 require(
@@ -501,85 +625,113 @@ impl Service {
                     "Supply either createTitle or expectedRevision",
                     "INVALID_ARGUMENT",
                 )?;
+                let page_id = if creating {
+                    string(args, "pageId")?.to_owned()
+                } else {
+                    self.resolve_page(args, None)?
+                };
                 if creating {
                     require(
-                        !string(args, "createTitle")?.is_empty()
-                            && !array(args, "operations")?.is_empty(),
-                        "Creating a dashboard requires a title and initial operations",
+                        !string(args, "createTitle")?.is_empty(),
+                        "Creating a page requires a non-empty createTitle",
                         "INVALID_ARGUMENT",
                     )?;
                 }
-                let mut revision = if creating {
-                    1
-                } else {
-                    integer(args, "expectedRevision")?
-                };
-                if args.get("operations").is_some() {
-                    let mut ops = array(args, "operations")?.to_vec();
+                let mut ops = array(args, "operations")?.to_vec();
+                require(
+                    !ops.iter().any(|v| v["op"] == "set_annotations"),
+                    "Use page_annotations_update for independent annotation edits",
+                    "INVALID_ARGUMENT",
+                )?;
+                for op in ops.iter_mut().filter(|op| op["op"] == "put_dataset_file") {
+                    let name = Path::new(string(op, "file")?);
                     require(
-                        !ops.iter().any(|v| v["op"] == "set_annotations"),
-                        "Use dashboard_annotations_update for independent comment edits",
+                        name.is_relative() && name.extension().is_some_and(|ext| ext == "jsonl"),
+                        "Dataset file must be a project-relative .jsonl path",
                         "INVALID_ARGUMENT",
                     )?;
-                    for op in ops.iter_mut().filter(|op| op["op"] == "put_dataset_file") {
-                        let name = Path::new(string(op, "file")?);
-                        require(
-                            name.is_relative()
-                                && name.extension().is_some_and(|ext| ext == "jsonl"),
-                            "Dataset file must be a project-relative .jsonl path",
-                            "INVALID_ARGUMENT",
-                        )?;
-                        let project = self.project_root.as_ref().unwrap().canonicalize()?;
-                        let path = project.join(name).canonicalize()?;
-                        require(
-                            path.starts_with(&project) && path.is_file(),
-                            "Dataset file must be a regular file inside the project",
-                            "INVALID_ARGUMENT",
-                        )?;
-                        let input = BufReader::new(fs::File::open(path)?);
-                        let rows = serde_json::Deserializer::from_reader(input)
-                            .into_iter::<Value>()
-                            .map(|value| value.map_err(Error::from));
-                        let reference = self.store.data.import_iter(rows, &op["meta"]["fields"])?;
-                        *op = json!({"op":"put_dataset_ref","id":op["id"],"meta":op["meta"],"ref":reference});
-                    }
-                    if creating {
-                        let initial = model::new_document(board, string(args, "createTitle")?)?;
-                        Self::normalize_operations(&initial, &mut ops)?;
-                        let candidate = model::apply_operations(&initial, &ops)?;
-                        let prepared = self.store.compact(&candidate)?;
-                        for op in &mut ops {
-                            if op["op"] != "put_dataset" {
-                                continue;
-                            }
-                            let id = string(op, "id")?;
-                            let rows = candidate["snapshot"]["datasets"].get(id);
-                            let reference = &prepared["snapshot"]["datasetRefs"][id];
-                            if rows.is_some()
-                                && rows == op.get("rows")
-                                && op["meta"]["fields"] == reference["fields"]
-                            {
-                                *op = json!({"op":"put_dataset_ref","id":id,"meta":op["meta"],"ref":reference});
-                            }
-                        }
-                        self.store
-                            .create(board, string(args, "createTitle")?, None)?;
-                    } else {
-                        Self::normalize_operations(&self.store.get(board, false)?, &mut ops)?;
-                    }
-                    revision = self
-                        .store
-                        .mutate(board, revision, Some(&ops), None, false, None)?["revision"]
-                        .as_i64()
-                        .ok_or_else(|| Error::new("INVALID_DOCUMENT", "Missing revision"))?;
+                    let project = self.project_root.as_ref().unwrap().canonicalize()?;
+                    let path = project.join(name).canonicalize()?;
+                    require(
+                        path.starts_with(&project) && path.is_file(),
+                        "Dataset file must be a regular file inside the project",
+                        "INVALID_ARGUMENT",
+                    )?;
+                    let input = BufReader::new(fs::File::open(path)?);
+                    let rows = serde_json::Deserializer::from_reader(input)
+                        .into_iter::<Value>()
+                        .map(|value| value.map_err(Error::from));
+                    let reference = self.store.data.import_iter(rows, &op["meta"]["fields"])?;
+                    *op = json!({"op":"put_dataset_ref","id":op["id"],"meta":op["meta"],"ref":reference});
                 }
-                let mut saved=self.call_raw("dashboard_checkpoint",&json!({"dashboardId":board,"expectedRevision":revision,"name":args["name"].as_str().unwrap_or("")}),None)?;
-                saved["dashboardId"] = json!(board);
-                saved["revision"] = json!(revision);
-                Ok(saved)
+
+                let previous = if creating {
+                    model::new_document(&page_id, string(args, "createTitle")?)?
+                } else {
+                    self.store.get(&page_id, false)?
+                };
+                if !creating {
+                    let expected = integer(args, "expectedRevision")?;
+                    require(
+                        previous["revision"] == expected,
+                        format!(
+                            "Expected revision {expected}, current is {}",
+                            previous["revision"]
+                        ),
+                        "REVISION_CONFLICT",
+                    )
+                    .map_err(|e| e.with_status(409))?;
+                }
+                if !ops.is_empty() {
+                    Self::normalize_operations(&previous, &mut ops)?;
+                }
+                let candidate = if ops.is_empty() {
+                    previous.clone()
+                } else {
+                    model::apply_operations(&previous, &ops)?
+                };
+                let prepared = self.store.compact(&candidate)?;
+                let report = self.doctor(&prepared, "full", true)?;
+                if report["passed"] != true {
+                    return Ok(json!({
+                        "ok": false,
+                        "error": {
+                            "code": "DOCTOR_FAILED",
+                            "message": "Page checks failed; pages/<pageId>/page.json was not modified. Fix the reported issues and retry."
+                        },
+                        "doctor": report,
+                        "nextAction": "page_get"
+                    }));
+                }
+                let saved = if creating {
+                    self.store.create_page(
+                        &page_id,
+                        prepared["title"]
+                            .as_str()
+                            .unwrap_or(string(args, "createTitle")?),
+                        prepared["viewMode"].as_str(),
+                        Some(&prepared),
+                    )?
+                } else {
+                    self.store.save_page_document(
+                        &page_id,
+                        integer(args, "expectedRevision")?,
+                        &prepared,
+                    )?
+                };
+                Ok(json!({
+                    "ok": true,
+                    "pageId": page_id,
+                    "revision": saved["revision"],
+                    "doctor": report,
+                    "semanticChanges": semantic_diff(&previous, &saved),
+                    "document": saved,
+                    "nextAction": "page_preview"
+                }))
             }
-            "dashboard_annotations_update" => {
+            "page_annotations_update" => {
                 self.project_required()?;
+                let page_id = self.resolve_page(args, None)?;
                 if args.get("append").is_some() {
                     require(
                         !["expectedRevision", "expectedAnnotations", "annotations"]
@@ -588,20 +740,37 @@ impl Service {
                         "Send append or a replacement list",
                         "INVALID_ARGUMENT",
                     )?;
-                    self.store.append_annotation(board, &args["append"], None)
+                    self.store
+                        .append_annotation(&page_id, &args["append"], None)
                 } else {
-                    require(
-                        args["expectedAnnotations"].is_array(),
-                        "expectedAnnotations must be an array",
-                        "INVALID_ARGUMENT",
-                    )?;
-                    self.store.update_annotations(
-                        board,
-                        integer(args, "expectedRevision")?,
-                        &args["expectedAnnotations"],
-                        &args["annotations"],
-                    )
+                    let expected = match args.get("expectedAnnotations") {
+                        None | Some(Value::Null) => None,
+                        Some(Value::Array(arr)) => Some(arr.as_slice()),
+                        Some(_) => {
+                            return Err(Error::new(
+                                "INVALID_ARGUMENT",
+                                "expectedAnnotations must be an array",
+                            ))
+                        }
+                    };
+                    let next = args
+                        .get("annotations")
+                        .and_then(Value::as_array)
+                        .ok_or_else(|| {
+                            Error::new("INVALID_ARGUMENT", "annotations must be an array")
+                        })?
+                        .clone();
+                    self.store.update_annotations(&page_id, expected, next)
                 }
+            }
+            "page_feedback_sync" => {
+                self.project_required()?;
+                let page_id = self.resolve_page(args, None)?;
+                super::publication::sync_page_feedback(
+                    self,
+                    &page_id,
+                    args["targetWorkspace"].as_str(),
+                )
             }
             "dataset_storage_inventory"
             | "dataset_repartition"
@@ -612,144 +781,39 @@ impl Service {
                 contract::validate_args(tool, args)?;
                 super::transfer::call(self, tool, args)
             }
-            "dashboard_version_status"
-            | "dashboard_version_get"
-            | "dashboard_version_delete"
-            | "dashboard_version_delete_preview"
-            | "dashboard_version_delete_status"
-            | "dashboard_version_delete_retry"
-            | "dashboard_version_query" => {
-                self.project_required()?;
-                let versions = Versions::new(&self.store)?;
-                match tool {
-                    "dashboard_version_status" => versions.status(board),
-                    "dashboard_version_get" => {
-                        Ok(json!({"version":versions.read(board,integer(args,"revision")?)?}))
-                    }
-                    "dashboard_version_query" => {
-                        let operation = match string(args, "operation")? {
-                            "view" => "dashboard_view",
-                            "options" => "dashboard_filter_options",
-                            "details" => "component_data",
-                            "semantic" => "semantic_inspect",
-                            "export" => "dataset_export",
-                            _ => {
-                                return Err(Error::new(
-                                    "INVALID_ARGUMENT",
-                                    "Unsupported historical operation",
-                                ))
-                            }
-                        };
-                        let doc = versions.read(board, integer(args, "revision")?)?;
-                        let mut request = args.get("request").cloned().unwrap_or_else(|| json!({}));
-                        require(
-                            request.is_object(),
-                            "request must be an object",
-                            "INVALID_ARGUMENT",
-                        )?;
-                        request["dashboardId"] = json!(board);
-                        request["expectedRevision"] = doc["revision"].clone();
-                        self.execute(operation, &request, Some(&doc))
-                    }
-                    "dashboard_version_delete_preview" => versions.delete_preview(
-                        board,
-                        integer(args, "expectedRevision")?,
-                        integer(args, "revision")?,
-                    ),
-                    "dashboard_version_delete_status" | "dashboard_version_delete_retry" => {
-                        versions.delete_status(
-                            board,
-                            string(args, "jobId")?,
-                            tool.ends_with("_retry"),
-                        )
-                    }
-                    "dashboard_version_delete" => versions.delete_checkpoint(
-                        board,
-                        integer(args, "expectedRevision")?,
-                        integer(args, "revision")?,
-                        args["confirmation"].as_str(),
-                    ),
-                    _ => unreachable!("matched project version tools"),
-                }
-            }
-            "dashboard_version_label" => {
-                self.project_required()?;
-                self.store.label_checkpoint(
-                    board,
-                    integer(args, "expectedRevision")?,
-                    integer(args, "revision")?,
-                    args["name"].as_str().unwrap_or(""),
-                    args["published"].as_bool().unwrap_or(false),
-                )
-            }
-            "dashboard_doctor" => self.doctor(
-                &self.document(board, pinned)?,
-                args["mode"].as_str().unwrap_or("full"),
-                false,
-            ),
-            "dashboard_edit_begin"
-            | "dashboard_edit_finish"
-            | "dashboard_checkpoint"
-            | "dashboard_history_diff" => {
-                self.project_required()?;
-                if tool == "dashboard_edit_begin" {
-                    return self.store.begin(board, integer(args, "expectedRevision")?);
-                }
-                if tool == "dashboard_history_diff" {
-                    return self.store.diff(
-                        board,
-                        integer(args, "fromRevision")?,
-                        integer(args, "toRevision")?,
-                    );
-                }
-                let draft = self.store.get(board, false)?;
-                let expected = integer(args, "expectedRevision")?;
-                require(
-                    draft["revision"] == expected,
-                    "Reload before checkpoint",
-                    "REVISION_CONFLICT",
-                )?;
-                let report = self.doctor(&draft, "full", true)?;
-                if report["passed"] != true {
-                    return Ok(
-                        json!({"ok":false,"error":{"code":"DOCTOR_FAILED","message":"Draft checks failed; no checkpoint was created. Read dashboard_get, fix the reported issues, then retry with the latest revision."},"doctor":report,"nextAction":"dashboard_get"}),
-                    );
-                }
-                let previous = match self.store.readable(board) {
-                    Ok(v) => v,
-                    Err(e) if e.code == "NO_SAVED_VERSION" => draft.clone(),
-                    Err(e) => return Err(e),
-                };
-                let checkpoint = self.store.checkpoint(
-                    board,
-                    expected,
-                    args["name"].as_str().unwrap_or(""),
-                    args["published"].as_bool().unwrap_or(false),
-                    args["batchId"].as_str(),
-                )?;
-                Ok(
-                    json!({"ok":true,"checkpoint":checkpoint,"doctor":report,"semanticChanges":semantic_diff(&previous,&draft),"nextAction":"dashboard_preview","displayPolicy":"saved-dashboard-ui"}),
+            "page_doctor" => {
+                let page_id = self.resolve_page(args, pinned)?;
+                self.doctor(
+                    &self.document(&page_id, pinned)?,
+                    args["mode"].as_str().unwrap_or("full"),
+                    false,
                 )
             }
             "runtime_info" => {
-                let revision = if board.is_empty() {
-                    None
-                } else if self.project_root.is_some() {
-                    self.store.display_revision(board)?
+                let page_id = args["pageId"].as_str();
+                let revision = if let Some(pid) = page_id {
+                    self.store.display_revision(pid)?
                 } else {
-                    Some(self.store.revision(board)?)
+                    None
                 };
-                Ok(
-                    json!({"version":env!("CARGO_PKG_VERSION"),"uiBuildId":assets::ui_build_id(),"backendBuildId":assets::backend_build_id(),"moduleRoot":assets::package_root(),"processId":std::process::id(),"projectRoot":self.project_root,"runtimeRoot":self.store.runtime_root,"dashboardRevision":revision,"runtimeLanguage":"rust"}),
-                )
+                Ok(json!({
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "uiBuildId": assets::ui_build_id(),
+                    "backendBuildId": assets::backend_build_id(),
+                    "moduleRoot": assets::package_root(),
+                    "processId": std::process::id(),
+                    "projectRoot": self.project_root,
+                    "runtimeRoot": self.store.runtime_root,
+                    "pageRevision": revision,
+                    "runtimeLanguage": "rust"
+                }))
             }
-            "dashboard_refresh" => {
+            "page_refresh" => {
+                let page_id = self.resolve_page(args, pinned)?;
                 let mut doc = if let Some(v) = pinned {
                     v.clone()
-                } else if self.project_root.is_some() {
-                    self.store.readable(board)?
                 } else {
-                    self.store.get(board, false)?
+                    self.store.get(&page_id, false)?
                 };
                 if args.get("filters").is_some() {
                     let filters = array(args, "filters")?;
@@ -798,34 +862,39 @@ impl Service {
                 }
                 Ok(json!({"document":doc}))
             }
-            "statistical_render" => statistics::render_statistical(
-                &self
-                    .store
-                    .statistical_document(&self.document(board, pinned)?)?,
-                string(args, "componentId")?,
-                args["format"].as_str().unwrap_or("svg"),
-            ),
+            "statistical_render" => {
+                let page_id = self.resolve_page(args, pinned)?;
+                statistics::render_statistical(
+                    &self
+                        .store
+                        .statistical_document(&self.document(&page_id, pinned)?)?,
+                    string(args, "componentId")?,
+                    args["format"].as_str().unwrap_or("svg"),
+                )
+            }
             "generation_examples" => discovery::examples(args["caseId"].as_str()),
             "chart_declarations" => discovery::declarations(args),
             "layout_templates" => Ok(discovery::layouts()),
             "chart_catalog" => Ok(discovery::catalog()),
             "chart_recommend" => {
-                let doc = if board.is_empty() {
-                    None
-                } else {
-                    Some(self.document(board, pinned)?)
-                };
+                let doc =
+                    if args["pageId"].as_str().is_some_and(|s| !s.is_empty()) || pinned.is_some() {
+                        let page_id = self.resolve_page(args, pinned)?;
+                        Some(self.document(&page_id, pinned)?)
+                    } else {
+                        None
+                    };
                 discovery::recommend(args, doc.as_ref())
             }
-            "dashboard_list" => Ok(json!({"dashboards":self.store.list()?})),
-            "dashboard_export_open" | "dashboard_export_read" => {
+            "page_export_open" | "page_export_read" => {
+                let page_id = self.resolve_page(args, pinned)?;
                 let id = string(args, "exportId")?;
                 let format = string(args, "format")?;
-                self.restore_export(board, id, format)?;
-                if tool == "dashboard_export_open" {
+                self.restore_export(&page_id, id, format)?;
+                if tool == "page_export_open" {
                     exports::open_export(
                         &self.store.root,
-                        board,
+                        &page_id,
                         id,
                         format,
                         string(args, "action")?,
@@ -833,7 +902,7 @@ impl Service {
                 } else {
                     exports::read_export(
                         &self.store.root,
-                        board,
+                        &page_id,
                         id,
                         format,
                         unsigned(args, "offset", 0)?,
@@ -841,18 +910,22 @@ impl Service {
                     )
                 }
             }
-            "dashboard_export_site" => super::deployment::export_site(
-                &self.store,
-                board,
-                None,
-                None,
-                args["dataFormat"].as_str().unwrap_or("auto"),
-                false,
-            ),
-            "dashboard_export" => {
+            "page_export_site" => {
+                let page_id = self.resolve_page(args, pinned)?;
+                super::deployment::export_site(
+                    &self.store,
+                    &page_id,
+                    None,
+                    None,
+                    args["dataFormat"].as_str().unwrap_or("auto"),
+                    false,
+                )
+            }
+            "page_export" => {
+                let page_id = self.resolve_page(args, pinned)?;
                 let doc = self
                     .store
-                    .compact(&self.reading_document(board, args, pinned)?)?;
+                    .compact(&self.reading_document(&page_id, args, pinned)?)?;
                 let format = string(args, "format")?;
                 if has_live(&doc) {
                     require(
@@ -874,8 +947,9 @@ impl Service {
                 }
                 exports::export_dashboard(&self.store.root, &view, format)
             }
-            "dashboard_view" => {
-                let doc = self.reading_document(board, args, pinned)?;
+            "page_view" => {
+                let page_id = self.resolve_page(args, pinned)?;
+                let doc = self.reading_document(&page_id, args, pinned)?;
                 let evidence = args.get("includeEvidence").map_or(Ok(false), |v| {
                     v.as_bool().ok_or_else(|| {
                         Error::new("INVALID_ARGUMENT", "includeEvidence must be boolean")
@@ -959,10 +1033,11 @@ impl Service {
                     Ok(json!({"document":doc}))
                 }
             }
-            "dashboard_filter_options" => {
+            "page_filter_options" => {
+                let page_id = self.resolve_page(args, pinned)?;
                 let mut doc = self
                     .store
-                    .compact(&self.reading_document(board, args, pinned)?)?;
+                    .compact(&self.reading_document(&page_id, args, pinned)?)?;
                 if let Some(filters) = args.get("filters") {
                     super::validation::validate_filters(&doc["manifest"], filters)?;
                     let requested = filters.as_array().unwrap();
@@ -1007,8 +1082,9 @@ impl Service {
                 }
                 Ok(result)
             }
-            "dashboard_data_inspect" => {
-                let doc = self.store.compact(&self.document(board, pinned)?)?;
+            "page_data_inspect" => {
+                let page_id = self.resolve_page(args, pinned)?;
+                let doc = self.store.compact(&self.document(&page_id, pinned)?)?;
                 let refs = &doc["snapshot"]["datasetRefs"];
                 let mut shared: BTreeMap<String, Vec<String>> = BTreeMap::new();
                 for (key, reference) in refs.as_object().into_iter().flatten() {
@@ -1017,47 +1093,32 @@ impl Service {
                         .or_default()
                         .push(key.clone());
                 }
-                Ok(
-                    json!({"datasets":refs,"componentData":doc["snapshot"]["componentDataRefs"],"sharedVersions":shared.values().filter(|v|v.len()>1).collect::<Vec<_>>(),"configBytes":super::serialization::python_json(&doc,false,true)?.len(),"dataFileBytes":self.store.data.path.as_ref().map(fs::metadata).transpose()?.map_or(0,|m|m.len())}),
-                )
+                Ok(json!({
+                    "pageId": page_id,
+                    "datasets": refs,
+                    "componentData": doc["snapshot"]["componentDataRefs"],
+                    "sharedVersions": shared.values().filter(|v| v.len() > 1).collect::<Vec<_>>(),
+                    "configBytes": super::serialization::python_json(&doc, false, true)?.len(),
+                    "dataFileBytes": self.store.data.path.as_ref().and_then(|p| fs::metadata(p).ok()).map_or(0, |m| m.len())
+                }))
             }
-            "dashboard_migrate" => {
-                let migration = self
-                    .store
-                    .migrate(board, integer(args, "expectedRevision")?)?;
-                Ok(json!({"document":self.store.get(board,false)?,"migration":migration}))
-            }
-            "dashboard_migration_rollback" => Ok(
-                json!({"document":self.store.rollback_migration(board,integer(args,"expectedRevision")?,string(args,"backupId")?)?}),
-            ),
             "dataset_preview" => {
                 contract::validate_args(tool, args)?;
                 dataset_authoring::preview(self, args, pinned)
             }
-            "component_data" => self.component_data(board, args, pinned),
-            "dataset_export" => self.dataset_export(board, args, pinned),
-            "dashboard_create" => {
-                let mut document = args.get("document").cloned();
-                if let Some(doc) = document.as_mut() {
-                    model::validate_new_dashboard_text(&doc["manifest"], None)?;
-                    require(!doc["manifest"]["components"].as_object().is_some_and(|v|v.values().any(|c|c["kind"]=="chart")),"Use kind=legacy, family=chart with a preset code or config.renderer=echarts/html","UNSUPPORTED_CHART_FAMILY")?;
-                    if let Some(sources) = doc["manifest"]
-                        .get_mut("sources")
-                        .and_then(Value::as_object_mut)
-                    {
-                        for source in sources.values_mut() {
-                            source["verification"] = json!("supplied");
-                        }
-                    }
-                }
-                Ok(
-                    json!({"document":self.store.create(board,args["title"].as_str().unwrap_or("Dashboard"),document.as_ref())?}),
-                )
+            "component_data" => {
+                let page_id = self.resolve_page(args, pinned)?;
+                self.component_data(&page_id, args, pinned)
             }
-            "dashboard_saved_queries" | "dashboard_save_query" => {
+            "dataset_export" => {
+                let page_id = self.resolve_page(args, pinned)?;
+                self.dataset_export(&page_id, args, pinned)
+            }
+            "page_saved_queries" | "page_save_query" => {
                 contract::validate_args(tool, args)?;
-                self.document(board, pinned)?;
-                let save = tool == "dashboard_save_query";
+                let page_id = self.resolve_page(args, pinned)?;
+                self.document(&page_id, pinned)?;
+                let save = tool == "page_save_query";
                 if save {
                     require(
                         !string(args, "name")?.trim().is_empty(),
@@ -1065,61 +1126,49 @@ impl Service {
                         "INVALID_ARGUMENT",
                     )?;
                 }
-                self.store.saved_queries(board, args, save)
+                self.store.saved_queries(&page_id, args, save)
             }
-            "dashboard_annotations" => self.annotations(board, args),
-            "dashboard_preview" => {
+            "page_annotations" => {
+                let page_id = self.resolve_page(args, pinned)?;
+                self.annotations(&page_id, args)
+            }
+            "page_preview" => {
                 assets::require_preview()?;
-                Ok(
-                    json!({"document":if let Some(doc)=pinned{doc.clone()}else if self.project_root.is_some(){self.store.readable(board)?}else{self.store.get(board,false)?}}),
-                )
-            }
-            "dashboard_get" => Ok(
-                json!({"document":if let Some(doc)=pinned{doc.clone()}else{self.store.get(board,args["dataMode"]!="local")?}}),
-            ),
-            "dashboard_validate" => {
-                let doc = args
-                    .get("document")
-                    .cloned()
-                    .map_or_else(|| self.document(board, pinned), Ok)?;
-                model::validate(&doc)?;
-                Ok(json!({"valid":true}))
-            }
-            "dashboard_patch" => {
-                require(
-                    args["operations"].is_array(),
-                    "operations must be an array",
-                    "INVALID_ARGUMENT",
-                )?;
-                let current = self.store.get(board, false)?;
-                let mut operations = array(args, "operations")?.to_vec();
-                Self::normalize_operations(&current, &mut operations)?;
-                if args.get("expectedAnnotations").is_some() {
-                    self.project_required()?;
-                    require(
-                        args["expectedAnnotations"].is_array(),
-                        "expectedAnnotations must be an array",
-                        "INVALID_ARGUMENT",
-                    )?;
+                let page_id = self.resolve_page(args, pinned)?;
+                let mut doc = if let Some(doc) = pinned {
+                    doc.clone()
+                } else {
+                    self.store.get(&page_id, false)?
+                };
+                if let Ok(manifest) = self.store.manifest() {
+                    doc["dashboardId"] = json!(manifest.dashboard_id);
+                    doc["pages"] = json!(manifest.pages);
+                    doc["defaultPage"] = json!(manifest.default_page);
                 }
-                let updated = self.store.mutate(
-                    board,
-                    integer(args, "expectedRevision")?,
-                    Some(&operations),
-                    None,
-                    false,
-                    args.get("expectedAnnotations"),
-                )?;
-                Ok(json!({"semanticChanges":semantic_diff(&current,&updated),"document":updated}))
+                Ok(json!({"pageId": page_id, "document": doc}))
             }
-            "dashboard_history" => Ok(
-                json!({"history":self.store.history(board,unsigned(args,"offset",0)? as usize,unsigned(args,"limit",50)? as usize)?}),
-            ),
-            "dashboard_restore" => Ok(
-                json!({"document":self.store.mutate(board,integer(args,"expectedRevision")?,None,Some(integer(args,"revision")?),args["useCurrentData"].as_bool().unwrap_or(false),None)?}),
-            ),
+            "page_get" => {
+                let page_id = self.resolve_page(args, pinned)?;
+                let doc = if let Some(doc) = pinned {
+                    doc.clone()
+                } else {
+                    self.store.get(&page_id, args["dataMode"] == "snapshot")?
+                };
+                Ok(json!({"pageId": page_id, "document": doc}))
+            }
+            "page_validate" => {
+                let doc = if let Some(supplied) = args.get("document") {
+                    supplied.clone()
+                } else {
+                    let page_id = self.resolve_page(args, pinned)?;
+                    self.document(&page_id, pinned)?
+                };
+                model::validate(&doc)?;
+                Ok(json!({"valid": true}))
+            }
             "query_inspect" | "semantic_inspect" => {
-                let doc = self.reading_document(board, args, pinned)?;
+                let page_id = self.resolve_page(args, pinned)?;
+                let doc = self.reading_document(&page_id, args, pinned)?;
                 let id = string(args, "componentId")?;
                 let info = component_evidence(&doc, id)?;
                 if tool == "query_inspect" {
@@ -1134,7 +1183,8 @@ impl Service {
                 }
             }
             "legacy_render" => {
-                let mut doc = self.document(board, pinned)?;
+                let page_id = self.resolve_page(args, pinned)?;
+                let mut doc = self.document(&page_id, pinned)?;
                 let id = string(args, "componentId")?;
                 let component = &doc["manifest"]["components"][id];
                 require(
@@ -1177,7 +1227,10 @@ impl Service {
                     json!({"html":assets::export_component(&doc,id)?,"scope":"component","componentId":id}),
                 )
             }
-            "dataset_import" => self.import_dataset(tool, board, args),
+            "dataset_import" => {
+                let page_id = self.resolve_page(args, None)?;
+                self.import_dataset(tool, &page_id, args)
+            }
             _ => Err(
                 Error::new("UNKNOWN_TOOL", format!("Unsupported tool: {tool}")).with_status(404),
             ),
@@ -1216,10 +1269,10 @@ impl Service {
                 operations.push(json!({"op":"put_metric","id":id,"value":{"datasetId":ds,"field":key,"aggregation":"sum","label":key,"unit":"","definition":format!("业务定义待确认：字段「{key}」的业务对象、记录粒度、纳入与排除条件尚未说明。当前配置仅对该字段求和。"),"status":"unverified"}}));
             }
         }
-        let updated = self
-            .store
-            .mutate(board, expected, Some(&operations), None, false, None)?;
-        Ok(json!({"semanticChanges":semantic_diff(&doc,&updated),"document":updated}))
+        let updated = self.store.mutate(board, expected, &operations)?;
+        Ok(
+            json!({"semanticChanges":semantic_diff(&doc,&updated),"pageId":board,"document":updated}),
+        )
     }
     fn component_data(&self, board: &str, args: &Value, pinned: Option<&Value>) -> Result<Value> {
         let doc = self
@@ -1348,22 +1401,24 @@ impl Service {
         exported["id"] = json!(id);
         Ok(json!({"export":exported}))
     }
-    fn annotations(&self, board: &str, args: &Value) -> Result<Value> {
+    fn annotations(&self, page_id: &str, args: &Value) -> Result<Value> {
         let targets = args.get("includeTargets").map_or(Ok(true), |v| {
             v.as_bool()
                 .ok_or_else(|| Error::new("INVALID_ARGUMENT", "includeTargets must be a boolean"))
         })?;
-        let state = if self.project_root.is_some() {
-            self.store.annotation_state(board, targets)?
-        } else {
-            let doc = self.store.get(board, false)?;
-            let mut state = doc["manifest"].clone();
-            state["id"] = doc["id"].clone();
-            state["revision"] = doc["revision"].clone();
-            state
-        };
+        let origin_filter = args.get("origin").and_then(Value::as_str);
+        let state = self.store.annotation_state(page_id, origin_filter)?;
+        let doc = self.store.get(page_id, false)?;
         let notes = state["annotations"].as_array().cloned().unwrap_or_default();
-        let mut result = json!({"dashboardId":state["id"],"title":state["title"],"revision":state["revision"],"annotations":notes,"count":notes.len(),"independentSave":self.project_root.is_some()});
+        let mut result = json!({
+            "pageId": page_id,
+            "title": doc["title"],
+            "revision": doc["revision"],
+            "annotations": notes,
+            "history": state["history"],
+            "count": notes.len(),
+            "independentSave": true
+        });
         if !targets {
             return Ok(result);
         }
@@ -1380,7 +1435,7 @@ impl Service {
             let mut target = json!({"scope":scope});
             if let Some(id) = component {
                 target["sourcePath"] = json!(format!("manifest.components.{id}"));
-                if let Some(components) = state["components"].as_object() {
+                if let Some(components) = doc["manifest"]["components"].as_object() {
                     let c = components.get(id);
                     target["componentExists"] = json!(c.is_some());
                     if let Some(c) = c {
@@ -1390,7 +1445,7 @@ impl Service {
                 }
             } else {
                 target["sourcePath"] = json!(if matches!(
-                    state["viewMode"].as_str(),
+                    doc["viewMode"].as_str(),
                     Some("report" | "filtered-report")
                 ) {
                     "manifest.report.markdown"
@@ -1401,7 +1456,7 @@ impl Service {
             resolutions.insert(string(&note, "id")?.into(), target);
         }
         result["targets"] = resolutions.into();
-        result["targetsResolved"] = json!(state["components"].is_object());
+        result["targetsResolved"] = json!(doc["manifest"]["components"].is_object());
         Ok(result)
     }
 }

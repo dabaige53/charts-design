@@ -12,7 +12,6 @@ use super::{
     service::{integer, string, Service},
     share_annotations::ShareAnnotations,
     store::Store,
-    versions::Versions,
 };
 use hmac::{Hmac, Mac};
 use pbkdf2::pbkdf2_hmac;
@@ -445,19 +444,7 @@ impl CloudShares {
             "accessKey must contain exactly eight ASCII digits",
             "INVALID_ARGUMENT",
         )?;
-        let versions = if service.project_root.is_some() {
-            Some(Versions::new(&service.store)?)
-        } else {
-            None
-        };
-        let document = if let Some(versions) = &versions {
-            require(
-                versions.status(board)?["publishedRevision"] == expected,
-                "Publish the saved version before sharing it",
-                "REVISION_CONFLICT",
-            )?;
-            versions.read(board, expected)?
-        } else {
+        let document = {
             let doc = service.store.get(board, false)?;
             require(
                 doc["revision"] == expected,
@@ -468,12 +455,6 @@ impl CloudShares {
         };
         let mut documents = vec![(board.to_owned(), document)];
         if let Some(pages) = pages {
-            let versions = versions.as_ref().ok_or_else(|| {
-                Error::new(
-                    "INVALID_ARGUMENT",
-                    "Multiple pages require a project and a page list",
-                )
-            })?;
             let mut seen = HashSet::from([board.to_owned()]);
             for page in pages {
                 let id = string(page, "dashboardId")?;
@@ -484,12 +465,13 @@ impl CloudShares {
                     "Duplicate share page",
                     "INVALID_ARGUMENT",
                 )?;
+                let page_doc = service.store.get(id, false)?;
                 require(
-                    versions.status(id)?["publishedRevision"] == revision,
-                    "Publish each selected page before sharing it",
+                    page_doc["revision"] == revision,
+                    "Reload each selected page before sharing it",
                     "REVISION_CONFLICT",
                 )?;
-                documents.push((id.into(), versions.read(id, revision)?));
+                documents.push((id.into(), page_doc));
             }
         }
         require(
@@ -1326,16 +1308,10 @@ impl CloudShares {
         let mut pages = vec![];
         if let Some(previous_pages) = previous["pages"].as_array() {
             if previous_pages.len() > 1 {
-                let versions = Versions::new(&service.store)?;
                 for page in previous_pages.iter().skip(1) {
                     let id = string(page, "id")?;
-                    let revision = versions.status(id)?["publishedRevision"].clone();
-                    require(
-                        !revision.is_null(),
-                        "Publish each selected page before sharing it",
-                        "REVISION_CONFLICT",
-                    )?;
-                    pages.push(json!({"dashboardId":id,"expectedRevision":revision}));
+                    let doc = service.store.get(id, false)?;
+                    pages.push(json!({"dashboardId":id,"expectedRevision":doc["revision"]}));
                 }
             }
         }

@@ -55,9 +55,15 @@ export type ComponentSpec = {
 export type Document = {
   annotationAccess?: AnnotationAccess;
   savedQueriesEndpoint?: string;
+  tableSettingsEndpoint?: string;
   readerTableSettingsEndpoint?: string;
   readerTableSettings?: Record<string, Pick<TableState, "columns" | "visible">>;
-  publishedPeers?: { id: string; title: string; viewUrl: string }[];
+  dashboardId?: string;
+  dashboardTitle?: string;
+  defaultPage?: string;
+  publicationVersion?: string;
+  generation?: string;
+  pages?: { id: string; title: string }[];
   publicationAvailable?: boolean;
   publication?: { shareId: string; revision: number };
   browserSinglePage?: boolean;

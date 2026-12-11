@@ -207,7 +207,7 @@ export function PositionComments({
     const load = () => {
       if (document.visibilityState !== "visible" || busyRef.current) return;
       const request = ++noteRequest.current;
-      loadingNotes.current = call("dashboard_annotations", { dashboardId: doc.id, includeTargets: false }).then((value) => {
+      loadingNotes.current = call("page_annotations", { pageId: doc.id, includeTargets: false }).then((value) => {
         if (!Array.isArray(value.annotations)) throw Error("批注服务未返回可用的列表，请重新打开批注");
         const snapshot = { revision: value.revision, annotations: value.annotations, independentSave: value.independentSave === true };
         if (live && request === noteRequest.current) {
@@ -431,13 +431,11 @@ export function PositionComments({
       if (doc.progressive && latest.independentSave !== true)
         throw Error("批注服务需要重启 MCP 后更新；当前输入已保留。");
       const value = change(latest.annotations);
-      const target = { dashboardId: doc.id, expectedRevision: latest.revision };
-      const result = latest.independentSave
-        ? await call("dashboard_annotations_update", { ...target, expectedAnnotations: latest.annotations, annotations: value })
-        : await call("dashboard_patch", { ...target, operations: [{ op: "set_annotations", value }] });
+      const target = { pageId: doc.id, expectedRevision: latest.revision };
+      const result = await call("page_annotations_update", { ...target, expectedAnnotations: latest.annotations, annotations: value });
       if (result.ok === false) throw Error(result.error?.message || "批注保存失败");
-      const saved: Config[] = latest.independentSave ? result.annotations : result.document.manifest.annotations;
-      const revision = latest.independentSave ? result.revision : result.document.revision;
+      const saved: Config[] = result.annotations;
+      const revision = result.revision ?? latest.revision;
       const added = notesRef.current.filter((note) =>
         !latest.annotations.some((item) => item.id === note.id) && !saved.some((item) => item.id === note.id));
       const merged = [...saved, ...added];
@@ -457,7 +455,7 @@ export function PositionComments({
     if (readOnly) return;
     setSubmissions((entries) => [...entries.filter((entry) => entry.note.id !== note.id), { note }]);
     try {
-      const result = await call("dashboard_annotations_update", { dashboardId: doc.id, append: note });
+      const result = await call("page_annotations_update", { pageId: doc.id, append: note });
       if (!result.annotation) throw Error(result.error?.message || "批注保存失败");
       noteRequest.current++;
       const latest = notesRef.current;
@@ -671,9 +669,10 @@ export function PositionComments({
             </form>}
             {!showComposer && current && (
               <>
-                {(current.author || current.view?.revision != null) && <p className="text-xs text-muted-foreground">
-                  {current.author?.name || "访客"}{current.author?.verified === false ? " · 未验证署名" : ""}
-                  {current.view?.revision != null ? ` · 版本 ${current.view.revision}` : ""}
+                {(current.author || current.origin || current.sourcePublicationVersion || current.view?.revision != null) && <p className="text-xs text-muted-foreground">
+                  {current.origin === "reader" ? "读者反馈" : current.origin === "author" ? "作者批注" : (current.author?.name || "访客")}
+                  {current.author?.name ? ` · ${current.author.name}` : ""}
+                  {current.sourcePublicationVersion ? ` · 发布 ${current.sourcePublicationVersion}` : current.view?.revision != null ? ` · 版本 ${current.view.revision}` : ""}
                 </p>}
                 <div className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
                   <MapPin aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />

@@ -1,5 +1,7 @@
 # 配置云端发布工作区
 
+标准工作树与发布工作区结构见 [标准工作树与发布流程规范](project-and-publication.md)。
+
 ## 本地作者端
 
 在运行作者端的本机保存一份发布目标 JSON 文件。在启动作者运行时的环境中，将 `CHARTS_PUBLICATION_TARGETS` 指向这份文件的绝对路径。
@@ -31,10 +33,10 @@
 
 在 GitHub 的 `publication-production` 环境中设置 `CHARTS_PUBLICATION_DEPLOY_TARGET` 和 `CHARTS_DEPLOY_KNOWN_HOST`，把部署密钥存为 `CHARTS_DEPLOY_SSH_KEY`。运行 [Deploy publication workspace](../../.github/workflows/publication-deploy.yml)，选择包含整张 Dashboard 发布功能的版本标签。工作流先启动镜像检查发布接口和预览资源，再把镜像送到部署主机。
 
-从旧的远程作者服务切换时，先用独立端口和发布数据卷启动新版服务。旧工作区的 Postgres 数据与原链接需要单独迁移或继续由旧服务提供。选一张多页 Dashboard 验证首次发布和同链接更新后，再调整域名的反向代理。
-
 ## 发布
 
-将同一 Dashboard 的每个 Page 配置为同一个稳定的 `navigationGroup`。这个值在原项目的 `publication/<页面 ID>/publication.json` 中设置。一张 Dashboard 即使暂时只有一个 Page，也可以先设置分组，让以后新增 Page 时沿用同一分享链接。
+一个标准作者项目目录即一张 Dashboard，由 `charts-project.json` 维护 Dashboard ID、页面顺序、默认页、发布与采集配置，单 Page 与多 Page 使用同一结构。
 
-在作者页打开「发布到工作区」，选择云端目标，核对所有 Page 的同步清单并确认发布。发布成功后点击「复制链接」。可以从任一 Page 再次发布，当前内容会一起更新，分享链接保持不变。
+保存与正式发布分离。发布按 Dashboard 的页面清单打包，将用到的 `pages/<pageId>/page.json`、SQL、指标、资源、Page 级 `annotations.sqlite3`（公开作者批注）、共享 `data/data.duckdb` 与启用时的 `collector/` 一起交付到发布工作区的 `dashboards/<dashboardId>/`。工作区通过 `current.sqlite3` 管理固定链接 `/dashboard/<dashboardId>/<accessKey>/`、访问权限、当前发布版本和采集计划，通过运行目录的 `operations.sqlite3` 记录采集执行。
+
+单页扩成多页、修改标题或调整页面顺序后重发，沿用同一固定读者入口。采集或发布中途失败时，读者继续访问上一次成功的内容和数据。

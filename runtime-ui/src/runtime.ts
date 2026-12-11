@@ -181,8 +181,8 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
                 tableStates[id] = { page: 1, pageSize };
               }
             }
-            return call("dashboard_view", {
-              dashboardId: doc.id,
+            return call("page_view", {
+              pageId: doc.id,
               expectedRevision: doc.revision,
               ...(doc.dataVersion ? { dataVersion: doc.dataVersion } : {}),
               filterSequence: token,
@@ -465,8 +465,8 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
     const doc = current.current;
     try {
       setError("");
-      const result = await call(hasLiveData(doc) ? "dashboard_refresh" : "dashboard_preview", {
-        dashboardId: doc.id,
+      const result = await call(hasLiveData(doc) ? "page_refresh" : "page_preview", {
+        pageId: doc.id,
       });
       if (live.current && current.current === doc) accept(result.document, true);
     } catch (e) {
@@ -480,73 +480,52 @@ export function useDashboardRuntime(initial: Document, call: ToolCall, usePrepar
     const isCurrent = () => live.current && current.current.id === doc.id && current.current.revision === doc.revision;
     let attempt: NonNullable<typeof pendingSave.current> | undefined;
     try {
-      if (doc.progressive) {
-        if (pendingSave.current?.dashboardId === doc.id) {
-          attempt = pendingSave.current;
-          // A retry first recovers a confirmed write whose document read failed.
-          // Never replay operations
-          // from an older editor against a newly read concurrent revision.
-          const result = await call("dashboard_get", { dashboardId: doc.id, dataMode: "local" });
-          if (!isCurrent()) return false;
-          pendingSave.current = null;
-          accept(result.document, true);
-          setSaveRecoveryEpoch((epoch) => epoch + 1);
-          setError(`已同步最新草稿（版本 ${result.document.revision}）。请核对内容后重新进入编辑。`);
-          return false;
-        }
-        let failed = false;
-        let submittedRevision: number | undefined;
-        try {
-          const submitted = await call("dashboard_submit", {
-            dashboardId: doc.id,
-            expectedRevision: doc.revision,
-            operations,
-          });
-          failed = !submitted.ok;
-          submittedRevision = submitted.revision;
-        } catch (e) {
-          // MCP reports failed checks as an error; HTTP returns the receipt.
-          // Both have already persisted the draft and need its new revision.
-          if ((e as { code?: string } | null)?.code !== "DOCTOR_FAILED") throw e;
-          failed = true;
-        }
-        if (!isCurrent()) return false;
-        attempt = { dashboardId: doc.id, outcome: failed ? "failed" : "saved", revision: submittedRevision };
-        pendingSave.current = attempt;
-        const result = await call("dashboard_get", {
-          dashboardId: doc.id,
-          dataMode: "local",
-        });
+      if (pendingSave.current?.dashboardId === doc.id) {
+        attempt = pendingSave.current;
+        const result = await call("page_get", { pageId: doc.id, dataMode: "local" });
         if (!isCurrent()) return false;
         pendingSave.current = null;
         accept(result.document, true);
-        if (failed) {
-          setError("保存的草稿未通过检查，尚未生成检查点。请查看指标定义与数据绑定。");
-          return false;
-        }
-        return true;
-      } else {
-        current.current = (
-          await call("dashboard_patch", {
-            dashboardId: doc.id,
-            expectedRevision: doc.revision,
-            operations,
-          })
-        ).document;
+        setSaveRecoveryEpoch((epoch) => epoch + 1);
+        setError(`已同步最新页面声明（版本 ${result.document.revision}）。请核对内容后重新进入编辑。`);
+        return false;
       }
-      const result = await call("dashboard_get", {
-        dashboardId: doc.id,
+      let failed = false;
+      let submittedRevision: number | undefined;
+      try {
+        const submitted = await call("page_submit", {
+          pageId: doc.id,
+          expectedRevision: doc.revision,
+          operations,
+        });
+        failed = !submitted.ok;
+        submittedRevision = submitted.revision;
+      } catch (e) {
+        if ((e as { code?: string } | null)?.code !== "DOCTOR_FAILED") throw e;
+        failed = true;
+      }
+      if (!isCurrent()) return false;
+      attempt = { dashboardId: doc.id, outcome: failed ? "failed" : "saved", revision: submittedRevision };
+      pendingSave.current = attempt;
+      const result = await call("page_get", {
+        pageId: doc.id,
         dataMode: "local",
       });
+      if (!isCurrent()) return false;
+      pendingSave.current = null;
       accept(result.document, true);
+      if (failed) {
+        setError("页面声明未通过检查，尚未保存。请查看指标定义与数据绑定。");
+        return false;
+      }
       return true;
     } catch (e) {
-      if (live.current && current.current.id === doc.id && (!doc.progressive || current.current.revision === doc.revision)) {
+      if (live.current && current.current.id === doc.id && current.current.revision === doc.revision) {
         const recovery = pendingSave.current;
-        if (doc.progressive && recovery?.dashboardId === doc.id) {
+        if (recovery?.dashboardId === doc.id) {
           const status = recovery.outcome === "saved" ? `提交已保存${recovery.revision ? `（版本 ${recovery.revision}）` : ""}，页面暂未同步。`
-            : "草稿已写入但未通过检查，页面暂未同步。";
-          setError(`${status}再次点击保存将只重新读取最新草稿并结束当前编辑，请核对后继续。${String(e)}`);
+            : "页面检查未通过，当前视图暂未同步。";
+          setError(`${status}再次点击保存将只重新读取最新页面声明并结束当前编辑，请核对后继续。${String(e)}`);
         } else setError(String(e));
       }
       return false;

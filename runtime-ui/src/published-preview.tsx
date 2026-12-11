@@ -8,8 +8,16 @@ import type { Config, Document, ToolCall } from "./types";
 
 type PublishedDocument = Document & { dataQueryEndpoint: string };
 
-async function readDocument(): Promise<PublishedDocument> {
-  const response = await fetch(new URL("document.json", location.href), { cache: "no-store" });
+function initialPageFromUrl(): string | undefined {
+  const value = new URLSearchParams(location.search).get("page")?.trim();
+  return value || undefined;
+}
+
+async function readDocument(pageId?: string): Promise<PublishedDocument> {
+  const target = pageId
+    ? new URL(`pages/${encodeURIComponent(pageId)}/page.json`, location.href)
+    : new URL("page.json", location.href);
+  const response = await fetch(target, { cache: "no-store" });
   if (!response.ok) throw Error("无法读取已发布的看板");
   const document = await response.json();
   if (!document.dataQueryEndpoint) throw Error("看板需要通过当前发布流程发布");
@@ -42,7 +50,7 @@ function PublishedPage({ initial }: { initial: PublishedDocument }) {
     });
     const result = await response.json();
     if (!response.ok) throw Error(result.error?.message ?? "无法读取或更新采集数据");
-    if (update) setDoc(await readDocument());
+    if (update) setDoc(await readDocument(doc.id));
     return update ? result : { ...result, targetWorkspace: location.host };
   };
   const endpoint = doc.savedQueriesEndpoint;
@@ -58,27 +66,32 @@ function PublishedPage({ initial }: { initial: PublishedDocument }) {
     return result;
   };
   const queryCall: ToolCall | undefined = endpoint ? (action, args) => {
-    const path = action === "dashboard_saved_queries" ? "list" : action === "dashboard_save_query" ? "save" : action;
+    const path = action === "page_saved_queries" ? "list" : action === "page_save_query" ? "save" : action;
     return post(`${endpoint}/${path}`, args);
   } : undefined;
-  const peers = doc.publishedPeers ?? [];
-  const navigation = peers.length > 0 && <ChoiceSelect
-    label="切换看板" labelHidden value={doc.id}
-    options={[{ value: doc.id, label: doc.manifest.title }, ...peers.map(peer => ({
-      value: peer.id, label: peer.title,
-    }))]}
-    onChange={id => {
-      const peer = peers.find(peer => peer.id === id);
-      if (peer) location.assign(peer.viewUrl);
+  const pages = doc.pages ?? [];
+  const navigation = pages.length > 1 && <ChoiceSelect
+    label="切换页面" labelHidden value={doc.id}
+    options={pages.map(page => ({ value: page.id, label: page.title }))}
+    onChange={pageId => {
+      void readDocument(pageId).then(next => {
+        const nextUrl = new URL(location.href);
+        nextUrl.searchParams.set("page", pageId);
+        history.replaceState(null, "", nextUrl.toString());
+        document.title = next.manifest.title;
+        setDoc(next);
+      });
     }} />;
+  const tableSettingsEndpoint = doc.tableSettingsEndpoint ?? doc.readerTableSettingsEndpoint;
   return <><PreviewPage document={doc} published collectionCall={collectionCall} queryCall={queryCall}
     dataCall={queryData}
     exportData={async args => (await requestData("dataset_export", args)).blob()}
-    tableSettingsCall={doc.readerTableSettingsEndpoint ? post : undefined} navigation={navigation} /><Toaster /></>;
+    tableSettingsCall={tableSettingsEndpoint ? (_, args) => post(tableSettingsEndpoint, args) : undefined}
+    navigation={navigation} /><Toaster /></>;
 }
 
 const root = createRoot(document.getElementById("root")!);
-void readDocument().then(doc => {
+void readDocument(initialPageFromUrl()).then(doc => {
   document.title = doc.manifest.title;
   root.render(<TooltipProvider><PublishedPage initial={doc} /></TooltipProvider>);
 }).catch(error => root.render(<p role="alert">{String(error.message || error)}</p>));

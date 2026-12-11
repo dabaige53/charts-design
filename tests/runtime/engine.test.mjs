@@ -26,8 +26,8 @@ describe('native dashboard documents', () => {
       {month:'2026-09',region:'East',revenue:96,passengers:80,seats:100},
       {month:'2026-09',region:'South',revenue:74,passengers:46,seats:50},
     ];
-    call('dashboard_create',{dashboardId:'fixture',title:'Synthetic revenue and capacity'});
-    call('dashboard_patch',{dashboardId:'fixture',expectedRevision:1,operations:[
+    call('dashboard_init',{dashboardId:'fixture-dashboard',title:'Synthetic revenue and capacity',pageId:'fixture',pageTitle:'Synthetic revenue and capacity'});
+    call('page_submit',{pageId:'fixture',expectedRevision:1,operations:[
       {op:'put_source',id:'fixture',value:{kind:'fixture',name:'Synthetic acceptance-test data'}},
       {op:'put_dataset',id:'sales',meta:{sourceId:'fixture',fields:Object.fromEntries(Object.keys(rows[0])
         .map(key=>[key,{type:['month','region'].includes(key)?'string':'number'}]))},rows},
@@ -43,8 +43,8 @@ describe('native dashboard documents', () => {
       {op:'set_filters',value:[{id:'region',label:'Region',field:'region',op:'in',values:[],componentIds:['total','trend','details']}]},
       {op:'set_status',value:'fixture'},
     ]});
-    doc=call('dashboard_get',{dashboardId:'fixture'}).document;
-    const preview=call('dataset_preview',{dashboardId:'fixture',datasetId:'sales',expectedRevision:doc.revision,limit:100});
+    doc=call('page_get',{pageId:'fixture'}).document;
+    const preview=call('dataset_preview',{pageId:'fixture',datasetId:'sales',expectedRevision:doc.revision,limit:100});
     assert.equal(preview.totalRows,rows.length);
     doc.snapshot.datasets.sales=preview.rows;
     // The shared grouping helpers consume the category role as x.

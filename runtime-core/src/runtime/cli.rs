@@ -2,9 +2,8 @@
 use super::{
     assets, contract, discovery,
     error::{require, Error, Result},
-    model,
-    service::{integer, string, Service},
-    store,
+    model, project_store,
+    service::{string, Service},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
@@ -12,25 +11,19 @@ use std::{
     collections::BTreeSet,
     fs,
     io::{self, Read},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 const COMMANDS: &[&str] = &[
     "init",
-    "migrate-project",
-    "migrate-query-data",
     "list",
     "get",
     "inspect-filters",
     "audit-project",
     "validate",
-    "history",
-    "patch",
     "submit",
-    "restore",
     "serve",
     "export",
     "import",
-    "import-workspace",
     "call",
     "catalog",
     "contract",
@@ -49,24 +42,20 @@ Usage: charts-design-core [--project-root PATH] [--runtime-root PATH] COMMAND
 Publication workspace service:
   publication-server --config FILE
 
-Authoring:
-  init ID [--title TITLE] [--mode dashboard|report] [--demo]
-  list | get ID | validate ID | history ID
-  inspect-filters ID [--filter FILTER_ID] [--component COMPONENT_ID] [--check [--values JSON_ARRAY]]
+Authoring (standard Dashboard working tree):
+  init PAGE_ID [--dashboard-id ID] [--title TITLE] [--mode dashboard|report] [--demo]
+  list | get PAGE_ID | validate PAGE_ID
+  inspect-filters PAGE_ID [--filter FILTER_ID] [--component COMPONENT_ID] [--check [--values JSON_ARRAY]]
   audit-project --project-root PATH
   validate --file DOCUMENT.json
-  patch ID --expected REVISION --file OPERATIONS.json
-  submit ID --file OPERATIONS.json (--title TITLE | --expected REVISION)
-  restore ID --expected REVISION --revision SAVED_REVISION
+  submit PAGE_ID --file OPERATIONS.json (--title TITLE | --expected REVISION)
   call TOOL [--json-file FILE|-]
-  import ID --file DOCUMENT.json
-  import-workspace ID --path DIRECTORY
-  migrate-project --source-root PATH --board ID [--board ID] [--apply]
-  export ID --output PATH [--format html|json|csv] [--dataset ID|--component ID]
+  import PAGE_ID --file DOCUMENT.json
+  export PAGE_ID --output PATH [--format html|json|csv] [--dataset ID|--component ID]
   catalog | contract
 
 Services and transfer:
-  serve [--port 8765] [--dashboard ID] [--view] [--idle-timeout 60]
+  serve [--port 8765] [--dashboard PAGE_ID] [--view] [--idle-timeout 60]
   mcp [--idle-timeout 60]
   server [--workspace PATH] [--host 127.0.0.1] [--port 8000] [--token TOKEN]
   remote read --project NAME --dashboard ID --output FILE
@@ -74,7 +63,6 @@ Services and transfer:
   transfer --manifest FILE --project NAME --state FILE [--check-only]
 
 Maintenance commands:
-  migrate-query-data author|publication ROOT [OUTPUT_ROOT]
   cleanup                                      Process configured cloud cleanup jobs
   cleanup-server                               Serve scheduled cleanup events using CHARTS_PORT
   healthcheck [--wait-seconds 60]               Check the local CHARTS_PORT endpoint
@@ -83,7 +71,7 @@ Maintenance commands:
   inspect-parquet --input FILE
 
 Use --help with any command. --idle-timeout 0 keeps a local service running.
-Select the authoring project with projectRoot in MCP calls."#
+Select the Dashboard project with projectRoot in MCP calls."#
     );
 }
 pub fn parse(args: &[String]) -> Result<Value> {
@@ -193,17 +181,13 @@ pub fn parse(args: &[String]) -> Result<Value> {
         .into_iter()
         .collect();
     let specifics: &[&str] = match command.as_str() {
-        "init" => &["title", "demo", "mode"],
-        "migrate-project" => &["source_root", "board", "apply"],
-        "patch" => &["expected", "file"],
+        "init" => &["dashboard_id", "title", "demo", "mode"],
         "submit" => &["expected", "file", "title"],
-        "restore" => &["expected", "revision"],
         "serve" => &["port", "dashboard", "view", "idle_timeout"],
         "export" => &["output", "format", "dataset", "component"],
         "import" => &["file"],
         "validate" => &["file"],
         "inspect-filters" => &["filter", "component", "check", "values"],
-        "import-workspace" => &["path"],
         "call" => &["json_file"],
         "mcp" => &["idle_timeout"],
         "transfer" => &[
@@ -255,17 +239,14 @@ pub fn parse(args: &[String]) -> Result<Value> {
         )?;
     }
     let count = match command.as_str() {
-        "init" | "get" | "validate" | "history" | "patch" | "submit" | "restore" | "export"
-        | "import" | "import-workspace" | "call" | "remote" | "inspect-filters" => 1,
+        "init" | "get" | "validate" | "submit" | "export" | "import" | "call" | "remote"
+        | "inspect-filters" => 1,
         "share" => 2,
-        "migrate-query-data" => 2,
         _ => 0,
     };
     let file_validation = command == "validate" && options.get("file").is_some();
     require(
-        positionals.len() == count
-            || command == "migrate-query-data" && positionals.len() == 3
-            || file_validation && positionals.is_empty(),
+        positionals.len() == count || file_validation && positionals.is_empty(),
         format!("{command} expects {count} positional arguments"),
         "INVALID_ARGUMENT",
     )?;
@@ -287,13 +268,6 @@ pub fn parse(args: &[String]) -> Result<Value> {
     if command == "share" {
         options["project"] = json!(positionals[0]);
         options["dashboard"] = json!(positionals[1]);
-    }
-    if command == "migrate-query-data" {
-        options["kind"] = json!(positionals[0]);
-        options["source"] = json!(positionals[1]);
-        if let Some(output) = positionals.get(2) {
-            options["output"] = json!(output);
-        }
     }
     Ok(options)
 }
@@ -346,15 +320,6 @@ pub fn run(args: &[String]) -> Result<()> {
             Error::new("PROJECT_REQUIRED", "audit-project requires --project-root")
         })?;
         println!("{}", super::project_audit::audit(&path(project)?)?);
-        return Ok(());
-    }
-    if command == "migrate-query-data" {
-        let receipt = super::query_migration::migrate(
-            string(&options, "kind")?,
-            &path(string(&options, "source")?)?,
-            options["output"].as_str().map(path).transpose()?.as_deref(),
-        )?;
-        println!("{receipt}");
         return Ok(());
     }
     if command == "validate" && options.get("file").is_some() {
@@ -412,20 +377,14 @@ pub fn run(args: &[String]) -> Result<()> {
                 .store
                 .get(id, false)?
         } else {
-            let directory = project.as_deref().unwrap_or(&root);
+            let directory = project.as_deref().ok_or_else(|| {
+                Error::new(
+                    "PROJECT_REQUIRED",
+                    "inspect-filters requires --project-root",
+                )
+            })?;
             super::publication::check_draft_path(directory)?;
-            let database = if project.is_some() {
-                directory.join("dashboards")
-            } else {
-                directory.to_path_buf()
-            };
-            let db = rusqlite::Connection::open_with_flags(
-                database.join("dashboards.sqlite3"),
-                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-            )?;
-            let (_, raw) = store::Store::read_board_document(&db, id)?
-                .ok_or_else(|| Error::new("NOT_FOUND", "Dashboard not found"))?;
-            serde_json::from_str(&raw)?
+            project_store::read_page(directory, id)?
         };
         println!(
             "{}",
@@ -436,211 +395,209 @@ pub fn run(args: &[String]) -> Result<()> {
     let service = Service::new(&root, project.as_deref())?;
     if project.is_none() && command != "mcp" {
         require(
-            !["init", "import", "import-workspace"].contains(&command),
-            "Specify --project-root for new dashboards",
+            !["init", "import"].contains(&command),
+            "Specify --project-root for Dashboard commands",
             "PROJECT_REQUIRED",
         )?;
     }
     let result = match command {
         "init" => {
             let mode = options["mode"].as_str().unwrap_or("dashboard");
-            require(["dashboard", "report"].contains(&mode), "mode must be dashboard or report", "INVALID_ARGUMENT")?;
-            let title = options["title"].as_str().unwrap_or(if mode == "report" {"Analysis report"} else {"Dashboard"});
-            let mut doc = model::new_document(id, title)?;
+            require(
+                ["dashboard", "report"].contains(&mode),
+                "mode must be dashboard or report",
+                "INVALID_ARGUMENT",
+            )?;
+            let title = options["title"].as_str().unwrap_or(if mode == "report" {
+                "Analysis report"
+            } else {
+                "Dashboard"
+            });
+            let dashboard_id = options["dashboard_id"].as_str().unwrap_or_else(|| {
+                project
+                    .as_deref()
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .filter(|s| project_store::validate_id(s, "dashboardId").is_ok())
+                    .unwrap_or(id)
+            });
+            let init_res = service.call(
+                "dashboard_init",
+                &json!({
+                    "dashboardId": dashboard_id,
+                    "title": title,
+                    "pageId": id,
+                    "pageTitle": title,
+                    "viewMode": mode
+                }),
+            )?;
             if options["demo"] == true {
-                let example = discovery::examples(Some(if mode == "report" {"academic-report"} else {"executive-dashboard"}))?;
-                doc = model::apply_operations(&doc, example["operations"].as_array().unwrap())?;
+                let example = discovery::examples(Some(if mode == "report" {
+                    "academic-report"
+                } else {
+                    "executive-dashboard"
+                }))?;
+                let mut ops = example["operations"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                if let Some(t) = options.get("title") {
+                    ops.push(json!({"op":"set_title","value":t}));
+                }
+                if mode == "report" {
+                    ops.push(json!({"op":"set_view_mode","value":"report"}));
+                }
+                service.call(
+                    "page_submit",
+                    &json!({"pageId":id,"expectedRevision":1,"operations":ops}),
+                )?
+            } else {
+                init_res
             }
-            if let Some(title) = options.get("title") { doc["manifest"]["title"] = title.clone(); }
-            if mode == "report" && doc["manifest"]["viewMode"] != "report" {
-                doc = model::apply_operations(&doc, &[json!({"op":"set_view_mode","value":"report"})])?;
-            }
-            service.call("dashboard_create", &json!({"dashboardId":id,"document":doc}))?
         }
-        "list" => service.call("dashboard_list", &json!({}))?,
-        "get" | "validate" | "history" => service.call(&format!("dashboard_{command}"), &json!({"dashboardId":id}))?,
-        "patch" => service.call("dashboard_patch", &json!({"dashboardId":id,"expectedRevision":integer(&options,"expected")?,"operations":json_input(string(&options,"file")?)?}))?,
+        "list" => service.call("page_list", &json!({}))?,
+        "get" | "validate" => service.call(&format!("page_{command}"), &json!({"pageId":id}))?,
         "submit" => {
-            let mut request = json!({"dashboardId":id,"operations":json_input(string(&options,"file")?)?});
+            let mut request =
+                json!({"pageId":id,"operations":json_input(string(&options,"file")?)?});
             for (option, field) in [("title", "createTitle"), ("expected", "expectedRevision")] {
                 if let Some(value) = options.get(option) {
                     request[field] = value.clone();
                 }
             }
-            service.call("dashboard_submit", &request)?
+            service.call("page_submit", &request)?
         }
-        "restore" => service.call("dashboard_restore", &json!({"dashboardId":id,"expectedRevision":integer(&options,"expected")?,"revision":integer(&options,"revision")?}))?,
         "call" => {
             let tool = string(&options, "tool")?;
-            require(contract::tool_schema(tool).is_some(), format!("Unsupported tool: {tool}"), "UNKNOWN_TOOL")?;
-            service.call(tool, &json_input(options["json_file"].as_str().unwrap_or("-"))?)?
+            require(
+                contract::tool_schema(tool).is_some(),
+                format!("Unsupported tool: {tool}"),
+                "UNKNOWN_TOOL",
+            )?;
+            service.call(
+                tool,
+                &json_input(options["json_file"].as_str().unwrap_or("-"))?,
+            )?
         }
         "catalog" => discovery::catalog(),
         "contract" => contract::discoverable_contract(false),
-        "import" => service.call("dashboard_create", &json!({"dashboardId":id,"document":json_input(string(&options,"file")?)?}))?,
-        "import-workspace" => {
-            let (doc, notes) = import_workspace(&path(string(&options, "path")?)?, id)?;
-            let mut result = service.call("dashboard_create", &json!({"dashboardId":id,"document":doc}))?;
-            result["migrationNotes"] = notes;
-            result
-        }
-        "migrate-project" => {
-            let project = project.as_ref().ok_or_else(|| Error::new("PROJECT_REQUIRED", "Migration requires --project-root"))?;
-            let boards = options["board"].as_array().filter(|v| !v.is_empty())
-                .ok_or_else(|| Error::new("INVALID_ARGUMENT", "Migration requires --board"))?
-                .iter().map(|v| v.as_str().map(String::from).ok_or_else(|| Error::new("INVALID_ARGUMENT", "Invalid board")))
-                .collect::<Result<Vec<_>>>()?;
-            store::migrate_project(&path(string(&options, "source_root")?)?, project, &root, &boards, options["apply"] == true)?
+        "import" => {
+            let doc = json_input(string(&options, "file")?)?;
+            let title = doc["title"].as_str().unwrap_or(id);
+            if matches!(service.store.format()?, project_store::ProjectFormat::Empty) {
+                let dash_id = project
+                    .as_deref()
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .filter(|s| project_store::validate_id(s, "dashboardId").is_ok())
+                    .unwrap_or(id);
+                service.store.init_dashboard(
+                    dash_id,
+                    title,
+                    id,
+                    title,
+                    doc["viewMode"].as_str(),
+                )?;
+                let saved = service.store.save_page_document(id, 1, &doc)?;
+                json!({"ok":true,"pageId":id,"document":saved})
+            } else {
+                service.call(
+                    "page_create",
+                    &json!({"pageId":id,"title":title,"document":doc}),
+                )?
+            }
         }
         "export" => {
             let doc = service.store.get(id, false)?;
             let output = path(string(&options, "output")?)?;
-            if let Some(parent) = output.parent() { fs::create_dir_all(parent)?; }
+            if let Some(parent) = output.parent() {
+                fs::create_dir_all(parent)?;
+            }
             let format = options["format"].as_str().unwrap_or("html");
-            require(["html", "json", "csv"].contains(&format), "format must be html, json or csv", "INVALID_ARGUMENT")?;
+            require(
+                ["html", "json", "csv"].contains(&format),
+                "format must be html, json or csv",
+                "INVALID_ARGUMENT",
+            )?;
             let mut result = json!({"output":output,"revision":doc["revision"],"format":format});
             if format == "csv" {
-                let mut request = json!({"dashboardId":id});
-                if let Some(dataset) = options.get("dataset") { request["datasetId"] = dataset.clone(); }
-                if let Some(component) = options.get("component") { request["componentId"] = component.clone(); }
+                let mut request = json!({"pageId":id});
+                if let Some(dataset) = options.get("dataset") {
+                    request["datasetId"] = dataset.clone();
+                }
+                if let Some(component) = options.get("component") {
+                    request["componentId"] = component.clone();
+                }
                 let mut exported = service.call("dataset_export", &request)?["export"].clone();
                 if let Some(content) = exported.as_object_mut().unwrap().remove("content") {
-                    fs::write(&output, STANDARD.decode(content.as_str().unwrap_or("")).map_err(|e| Error::new("INVALID_RESULT", e.to_string()))?)?;
+                    fs::write(
+                        &output,
+                        STANDARD
+                            .decode(content.as_str().unwrap_or(""))
+                            .map_err(|e| Error::new("INVALID_RESULT", e.to_string()))?,
+                    )?;
                 } else {
-                    let source = exported.as_object_mut().unwrap().remove("path").ok_or_else(|| Error::new("INVALID_RESULT", "Export has no data"))?;
+                    let source = exported
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("path")
+                        .ok_or_else(|| Error::new("INVALID_RESULT", "Export has no data"))?;
                     fs::copy(path(source.as_str().unwrap_or(""))?, &output)?;
                 }
-                result.as_object_mut().unwrap().extend(exported.as_object().unwrap().clone());
+                result
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(exported.as_object().unwrap().clone());
             } else if format == "html" {
-                let exported = service.call("dashboard_export", &json!({"dashboardId":id,"format":"html"}))?;
+                let exported =
+                    service.call("page_export", &json!({"pageId":id,"format":"html"}))?;
                 fs::copy(path(string(&exported["export"], "path")?)?, &output)?;
             } else {
-                fs::write(&output, serde_json::to_vec_pretty(&service.store.hydrate(&doc)?)?)?;
+                fs::write(
+                    &output,
+                    serde_json::to_vec_pretty(&service.store.hydrate(&doc)?)?,
+                )?;
             }
             super::exports::private_file(&output)?;
             result
         }
         "serve" => {
-            let dashboard = options["dashboard"].as_str();
-            require(options["view"] != true || dashboard.is_some(), "Choose --dashboard when opening a saved-version --view", "INVALID_ARGUMENT")?;
-            if let Some(id) = dashboard { service.store.revision(id)?; }
+            let page = options["dashboard"].as_str();
+            require(
+                options["view"] != true || page.is_some(),
+                "Choose --dashboard when opening a --view",
+                "INVALID_ARGUMENT",
+            )?;
+            if let Some(id) = page {
+                service.store.revision(id)?;
+            }
             assets::require_preview()?;
             let port = options["port"].as_u64().unwrap_or(8765);
-            require(port <= u16::MAX as u64, "Port must be from 0 to 65535", "INVALID_ARGUMENT")?;
-            super::server::serve_local(service, port as u16, options["idle_timeout"].as_f64().unwrap_or(60.0), dashboard, options["view"] == true)?;
+            require(
+                port <= u16::MAX as u64,
+                "Port must be from 0 to 65535",
+                "INVALID_ARGUMENT",
+            )?;
+            super::server::serve_local(
+                service,
+                port as u16,
+                options["idle_timeout"].as_f64().unwrap_or(60.0),
+                page,
+                options["view"] == true,
+            )?;
             return Ok(());
         }
         "mcp" => {
             super::mcp::run(service, options["idle_timeout"].as_f64().unwrap_or(60.0))?;
             return Ok(());
         }
-        _ => return Err(Error::new("INVALID_ARGUMENT", format!("Unsupported command: {command}"))),
+        _ => {
+            return Err(Error::new(
+                "INVALID_ARGUMENT",
+                format!("Unsupported command: {command}"),
+            ))
+        }
     };
     println!("{}", serde_json::to_string(&result)?);
     Ok(())
-}
-
-pub fn import_workspace(root: &Path, board: &str) -> Result<(Value, Value)> {
-    let root = root.canonicalize()?;
-    let read = |relative: &str| -> Result<Value> {
-        let target = root.join(relative).canonicalize()?;
-        require(
-            target.starts_with(&root),
-            "Workspace reference escapes its root",
-            "PATH_OUTSIDE_WORKSPACE",
-        )?;
-        Ok(serde_json::from_slice(&fs::read(target)?)?)
-    };
-    let old = read("dashboard.json")?;
-    require(
-        old["schemaVersion"] == 1,
-        "Expected workspace schemaVersion 1",
-        "INVALID_ARGUMENT",
-    )?;
-    let doc = model::new_document(
-        board,
-        old["meta"]["title"]
-            .as_str()
-            .unwrap_or("Imported dashboard"),
-    )?;
-    let mut ops = vec![
-        json!({"op":"put_source","id":"workspace-import","value":{"kind":"file","name":root.file_name().unwrap_or_default().to_string_lossy(),"verification":"supplied"}}),
-    ];
-    let refs = &old["components"];
-    for (collection, family, label) in [("charts", "chart", "title"), ("kpis", "kpi", "label")] {
-        for (index, relative) in refs[collection]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            let item =
-                read(relative.as_str().ok_or_else(|| {
-                    Error::new("INVALID_ARGUMENT", "Invalid workspace reference")
-                })?)?;
-            let id = item["id"]
-                .as_str()
-                .map(String::from)
-                .unwrap_or_else(|| format!("{family}-{index}"));
-            model::check_identifier(&id)?;
-            ops.push(json!({"op":"put_component","id":id,"value":{"kind":"legacy","family":family,"title":item[label].as_str().unwrap_or(&id),"config":item,"sourceId":"workspace-import"}}));
-        }
-    }
-    if let Some(relative) = refs["table"].as_str() {
-        let table = read(relative)?;
-        if table["columns"].as_array().is_some_and(|v| !v.is_empty()) {
-            let id = table["id"].as_str().unwrap_or("import-table");
-            model::check_identifier(id)?;
-            ops.push(json!({"op":"put_component","id":id,"value":{"kind":"legacy","family":"table","title":table["title"].as_str().unwrap_or("Details"),"config":table,"sourceId":"workspace-import"}}));
-        }
-    }
-    let mut result = model::apply_operations(&doc, &ops)?;
-    result["manifest"]["originalWorkspace"] = json!({"meta":old.get("meta").unwrap_or(&json!({})),"manifest":old,"filters":if let Some(path)=refs["filters"].as_str(){read(path)?}else{json!([])}});
-    let mut order = result["manifest"]["components"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .cloned()
-        .collect::<Vec<_>>();
-    order.sort_by_key(
-        |id| match result["manifest"]["components"][id]["family"].as_str() {
-            Some("kpi") => 0,
-            Some("chart") => 1,
-            _ => 2,
-        },
-    );
-    for (breakpoint, columns) in [("desktop", 12), ("tablet", 8), ("mobile", 4)] {
-        let (mut x, mut y, mut height) = (0, 0, 0);
-        let mut positions = Vec::new();
-        for id in &order {
-            let component = &result["manifest"]["components"][id];
-            let kpi = component["family"] == "kpi";
-            let table = component["family"] == "table";
-            let width = if breakpoint == "mobile" || table || component["config"]["colSpan"] == 2 {
-                columns
-            } else if kpi && breakpoint == "desktop" {
-                columns / 4
-            } else {
-                columns / 2
-            };
-            let h = if kpi {
-                4
-            } else if table {
-                12
-            } else {
-                8
-            };
-            if x + width > columns {
-                y += height;
-                x = 0;
-                height = 0;
-            }
-            positions.push(json!({"id":id,"x":x,"y":y,"w":width,"h":h}));
-            x += width;
-            height = height.max(h);
-        }
-        result["manifest"]["layout"][breakpoint] = json!(positions);
-    }
-    model::validate(&result)?;
-    Ok((result,json!(["Original chart, KPI and table configurations are preserved; bind verified data paths before enabling cross-component filters."])))
 }

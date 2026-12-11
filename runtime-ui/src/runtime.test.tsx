@@ -133,7 +133,7 @@ it("reloads live data at the same revision with the active linkage and table sta
   initial.manifest.components.source.binding.categoryField = "region";
   initial.manifest.datasets.sales = { mode: "live", fields: { region: { type: "string" } } };
   let value = 100;
-  const call = mock(async (name: string, args: Config = {}) => name === "dashboard_refresh"
+  const call = mock(async (name: string, args: Config = {}) => name === "page_refresh"
     ? { document: initial }
     : patch(args.componentIds, value));
   const { result } = renderHook(() => useDashboardRuntime(initial, call));
@@ -151,9 +151,9 @@ it("reloads live data at the same revision with the active linkage and table sta
 
   await act(async () => result.current.reload());
 
-  expect(call.mock.calls[0][0]).toBe("dashboard_refresh");
+  expect(call.mock.calls[0][0]).toBe("page_refresh");
   await waitFor(() => expect(result.current.document.computed?.components.total.value).toBe(200));
-  const reads = call.mock.calls.filter(([name]) => name === "dashboard_view");
+  const reads = call.mock.calls.filter(([name]) => name === "page_view");
   expect(reads).toHaveLength(1);
   for (const [, args] of reads) {
     expect(args?.expectedRevision).toBe(initial.revision);
@@ -179,11 +179,11 @@ it("retains publication availability when refreshing the same document", async (
   expect(result.current.document.publicationAvailable).toBeUndefined();
 });
 
-// @wu-test type=integration | scope=作者工作区保存 | protects=一次保存拆成多次修改往返，或省略检查点和版本校验
+// @wu-test type=integration | scope=作者页面保存 | protects=一次保存拆成多次修改往返，或省略版本校验
 it("submits the author edit once and then reads its saved document", async () => {
   const initial = { ...document(), progressive: true };
   const saved = { ...initial, revision: 2 };
-  const call = mock(async (name: string) => name === "dashboard_submit"
+  const call = mock(async (name: string) => name === "page_submit"
     ? { ok: true, revision: 2 }
     : { document: saved });
   const { result } = renderHook(() => useDashboardRuntime(initial, call));
@@ -191,23 +191,23 @@ it("submits the author edit once and then reads its saved document", async () =>
 
   await act(async () => { expect(await result.current.save(operations)).toBe(true); });
 
-  expect(call.mock.calls.map(([name]) => name)).toEqual(["dashboard_submit", "dashboard_get"]);
-  expect(call).toHaveBeenNthCalledWith(1, "dashboard_submit", {
-    dashboardId: initial.id, expectedRevision: 1, operations,
+  expect(call.mock.calls.map(([name]) => name)).toEqual(["page_submit", "page_get"]);
+  expect(call).toHaveBeenNthCalledWith(1, "page_submit", {
+    pageId: initial.id, expectedRevision: 1, operations,
   });
   expect(result.current.document.revision).toBe(2);
 });
 
-// @wu-test type=boundary | scope=保存检查失败 | protects=检查失败后丢失已写入草稿或重试仍携带过期修订号
-it.each(["receipt", "mcp"])("keeps the failed draft revision for repair after %s validation errors", async (transport) => {
+// @wu-test type=boundary | scope=保存检查失败 | protects=检查失败后状态未回读同步或重试携带过期修订号
+it.each(["receipt", "mcp"])("keeps the failed revision for repair after %s validation errors", async (transport) => {
   const initial = { ...document(), progressive: true };
   let revision = 1, fail = true;
   const submissions: number[] = [];
   const call = mock(async (name: string, args: Config = {}) => {
-    if (name === "dashboard_submit") {
+    if (name === "page_submit") {
       submissions.push(args.expectedRevision);
       revision++;
-      if (fail && transport === "mcp") throw Object.assign(Error("Draft checks failed"), { code: "DOCTOR_FAILED" });
+      if (fail && transport === "mcp") throw Object.assign(Error("Page checks failed"), { code: "DOCTOR_FAILED" });
       return { ok: !fail, revision };
     }
     return { document: { ...initial, revision } };
@@ -229,7 +229,7 @@ it.each(["success", "error"])("does not replace a newer document or retain recov
   let complete: ((value: Config) => void) | undefined;
   let reject: ((error: Error) => void) | undefined;
   let reads = 0;
-  const call = mock(async (name: string, args: Config = {}) => name === "dashboard_submit"
+  const call = mock(async (name: string, args: Config = {}) => name === "page_submit"
     ? { ok: true, revision: args.expectedRevision + 1 }
     : reads++ === 0
       ? new Promise<Config>((resolve, fail) => { complete = resolve; reject = fail; })
@@ -247,7 +247,7 @@ it.each(["success", "error"])("does not replace a newer document or retain recov
   expect(result.current.document.revision).toBe(3);
   expect(result.current.error).toBe("");
   await act(async () => { expect(await result.current.save([{ op: "set_title", value: "Fresh edit" }])).toBe(true); });
-  const submits = call.mock.calls.filter(([name]) => name === "dashboard_submit");
+  const submits = call.mock.calls.filter(([name]) => name === "page_submit");
   expect(submits.map(([, args]) => args?.expectedRevision)).toEqual([1, 3]);
   expect(result.current.document.revision).toBe(4);
   expect(result.current.saveRecoveryEpoch).toBe(0);
@@ -259,10 +259,10 @@ it.each(["saved", "receipt", "mcp"])("reconciles a lost document read after %s b
   let remote = initial, readFails = true;
   const submitted: Config[] = [];
   const call = mock(async (name: string, args: Config = {}) => {
-    if (name === "dashboard_submit") {
+    if (name === "page_submit") {
       submitted.push(args);
       remote = { ...remote, revision: remote.revision + 1 };
-      if (outcome === "mcp") throw Object.assign(Error("Draft checks failed"), { code: "DOCTOR_FAILED" });
+      if (outcome === "mcp") throw Object.assign(Error("Page checks failed"), { code: "DOCTOR_FAILED" });
       return { ok: outcome === "saved", revision: remote.revision };
     }
     if (readFails) { readFails = false; throw Error("Temporary read failure"); }
@@ -272,13 +272,13 @@ it.each(["saved", "receipt", "mcp"])("reconciles a lost document read after %s b
   const original = [{ op: "set_title", value: "Original edit" }];
   await act(async () => { expect(await result.current.save(original)).toBe(false); });
   expect(result.current.document.revision).toBe(1);
-  expect(result.current.error).toContain("只重新读取最新草稿");
+  expect(result.current.error).toContain("只重新读取最新页面声明");
 
   remote = { ...remote, revision: 3, manifest: { ...remote.manifest, title: "Concurrent author" } };
   const retry = [{ op: "set_title", value: "Stale retry" }];
   await act(async () => { expect(await result.current.save(retry)).toBe(false); });
   expect(submitted).toHaveLength(1);
-  expect(call.mock.calls.map(([name]) => name)).toEqual(["dashboard_submit", "dashboard_get", "dashboard_get"]);
+  expect(call.mock.calls.map(([name]) => name)).toEqual(["page_submit", "page_get", "page_get"]);
   expect(result.current.document.revision).toBe(3);
   expect(result.current.document.manifest.title).toBe("Concurrent author");
   expect(result.current.saveRecoveryEpoch).toBe(1);
@@ -341,7 +341,7 @@ it("extracts linkage values across chart shapes, converts time-grain clicks to d
 
 // @wu-test type=integration | scope=在线页面版本检查 | protects=页面空闲时持续发送请求或切回页面后未刷新版本
 it("checks only when returning to the visible page", async () => {
-  const call = mock(async () => ({ dashboardRevision: 2 }));
+  const call = mock(async () => ({ pageRevision: 2 }));
   const reload = mock(async () => {});
   const setError = mock(() => {});
   renderHook(() => useVisibleVersionCheck({ call, dashboardId: "board", revision: 1, blocked: false, staticMode: false, reload, setError }));
@@ -353,7 +353,7 @@ it("checks only when returning to the visible page", async () => {
 
 // @wu-test type=boundary | scope=在线页面未保存编辑 | protects=切回页面时新版本自动覆盖未保存的编辑
 it("warns instead of reloading while editing", async () => {
-  const call = mock(async () => ({ dashboardRevision: 2 }));
+  const call = mock(async () => ({ pageRevision: 2 }));
   const reload = mock(async () => {});
   const setError = mock(() => {});
   renderHook(() => useVisibleVersionCheck({ call, dashboardId: "board", revision: 1, blocked: true, staticMode: false, reload, setError }));

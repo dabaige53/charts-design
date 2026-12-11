@@ -264,9 +264,13 @@ pub fn parse_input(args: &Value) -> Result<(Vec<Value>, Value)> {
     Ok((rows, fields))
 }
 pub fn preview(service: &Service, args: &Value, pinned: Option<&Value>) -> Result<Value> {
-    let board = super::service::string(args, "dashboardId")?;
+    let page_id = if let Some(doc) = pinned {
+        super::service::string(doc, "id")?.to_owned()
+    } else {
+        service.store.resolve_page_id(args["pageId"].as_str())?
+    };
     let id = super::service::string(args, "datasetId")?;
-    super::model::check_identifier(board)?;
+    super::model::check_identifier(&page_id)?;
     super::model::check_identifier(id)?;
     let offset = super::service::unsigned(args, "offset", 0)?;
     let limit = super::service::unsigned(args, "limit", 20)?;
@@ -280,7 +284,7 @@ pub fn preview(service: &Service, args: &Value, pinned: Option<&Value>) -> Resul
         "limit must be an integer from 1 to 100",
         "INVALID_ARGUMENT",
     )?;
-    let doc = service.reading_document(board, args, pinned)?;
+    let doc = service.reading_document(&page_id, args, pinned)?;
     let meta = doc["manifest"]["datasets"]
         .get(id)
         .ok_or_else(|| Error::new("NOT_FOUND", format!("Dataset not found: {id}")))?;
@@ -299,7 +303,7 @@ pub fn preview(service: &Service, args: &Value, pinned: Option<&Value>) -> Resul
     };
     let next = offset + result["rows"].as_array().map_or(0, Vec::len) as u64;
     let more = next < result["totalRows"].as_u64().unwrap_or(0);
-    let extra = json!({"dashboardId":board,"datasetId":id,"revision":doc["revision"],"dataVersion":super::doctor::data_version(&doc)?,"fields":meta["fields"],"sourceId":meta["sourceId"],"mode":"snapshot","transient":false,"scope":"unfiltered-dataset","filtersApplied":false,"offset":offset,"limit":limit,"hasMore":more,"nextOffset":if more{json!(next)}else{Value::Null}});
+    let extra = json!({"pageId":page_id,"datasetId":id,"revision":doc["revision"],"dataVersion":super::doctor::data_version(&doc)?,"fields":meta["fields"],"sourceId":meta["sourceId"],"mode":"snapshot","transient":false,"scope":"unfiltered-dataset","filtersApplied":false,"offset":offset,"limit":limit,"hasMore":more,"nextOffset":if more{json!(next)}else{Value::Null}});
     result
         .as_object_mut()
         .unwrap()

@@ -1,10 +1,21 @@
 # Charts Design
 
-Rust Runtime (`runtime-core/`) + React 共享界面 (`runtime-ui/`)。
+Rust Runtime (`runtime-core/`) + React 共享界面 (`runtime-ui/`)。标准工作树与发布流程完整规范见 [docs/reference/project-and-publication.md](docs/reference/project-and-publication.md)。
 
-## 领域约定
-- 涉及项目的 MCP 调用传原项目绝对路径 `projectRoot`；原项目保存草稿、数据与历史，发布工作区提供只读固定预览链接。
-- 修改已有成果时保留稳定 ID、指标口径和筛选联动；未核实的指标和来源保持 `unverified`，不得推造定义或基期。
+## 产品边界与工作树
+- **Dashboard 与 Page**：一个 Dashboard 对应一个标准作者项目目录，即 MCP 的 `projectRoot`。Page 是最小创作单位，拥有稳定 ID，独立管理布局、组件、筛选、数据集定义、SQL、指标、资源和批注。Dashboard 是最小发布和采集单位，共享一套采集任务、一份查询 DuckDB（`data/data.duckdb`）和一个固定读者入口。
+- **单页与多页同构**：单 Page 与多 Page 使用同一目录结构（`charts-project.json` + `pages/<pageId>/page.json`）。单 Page 直接展示该页；多 Page 打开默认页并按声明顺序切换。单页扩成多页、修改标题或调整顺序后，原固定链接继续生效。
+- **正式声明与 Git**：初始化空白 Dashboard 只生成 `charts-project.json` 与首个 `pages/<pageId>/page.json`；保存直接更新正式声明，Git 负责历史、比较与回退。Git 配置和 `.gitignore` 由用户维护。
+- **按需目录与 SQL 边界**：`datasets/`、`sql/`、`metrics/`、`assets/`、`collector/`、`scripts/`、`docs/` 为建议路径，由用户按需维护；产品只解析、检查和使用明确声明的引用，不因目录约定自动创建、整理、搬移或清理。`scripts/` 和 `docs/` 留在作者项目。Page 的 SQL 独立存放在 `pages/<pageId>/sql/`，多个 Page 可直接共查 Dashboard DuckDB 中的表，不引入 `shared/` 或第二级共享机制。
+- **数据口径保真**：`data/` 在实际导入或采集时生成。修改已有成果时保留稳定 ID、统计口径、数据来源、单位、数据版本与筛选联动；缺失或未核实的指标和来源保持 `unverified`，不得推造定义或基期。
+
+## MCP 与 CLI 边界
+- **统一面向新版标准工作树**：MCP 与 CLI 共用新版标准工作树模型（`dashboard_init`/`dashboard_get`/`dashboard_update` + `page_*` + Dashboard 级 `workspace_*`）。彻底退役 `dashboard_migrate`、`dashboard_migration_rollback`、`backupId` 及旧格式兼容/迁移层。打开非标准或旧格式目录时返回明确错误 `INVALID_PROJECT_FORMAT`，保持目录原样。
+
+## 发布、采集、批注与退役机制
+- **发布与采集**：保存与发布分离。发布按 Dashboard 页面清单打包，随包交付用到的页面声明、SQL、指标、资源与采集文件。发布工作区用 `current.sqlite3` 管理固定链接、访问权限、当前发布版本与采集计划，发布运行目录用 `operations.sqlite3` 记录采集执行。一次采集覆盖整张 Dashboard，全部数据校验通过后各 Page 一起切换至同一新数据版本；采集或发布中途失败时，读者继续访问上一次成功的内容与数据。
+- **Page 级批注**：作者端和发布端都使用 Page 级 `annotations.sqlite3`，按稳定批注 ID 记录作者/读者来源、组件 ID 和读者反馈来源发布版本。首次发布携带应发布的作者批注；重发按 Page ID 与批注 ID 合并作者批注并保留已有读者批注；发布重试不得重复写入。
+- **退役旧镜像与备份**：新流程退役 `draft.json` 镜像、批注 JSON 镜像、文件式修订快照、专用于同步镜像的锁，以及 `backups/` 自动写入、`backupId` 与旧迁移回滚管理；已存在的旧文件与备份保留由用户决定。数据库事务、发布暂存与必要并发控制继续由 Runtime 管理，生命周期与 Git 作者文件隔离。
 
 ## 视觉与交互
 

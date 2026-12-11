@@ -7,11 +7,12 @@ export function createAnnotationClient(
   headers: () => Record<string, string> = () => ({}),
 ): ToolCall {
   return async (name, args = {}) => {
-    const writing = name === "dashboard_annotations_update";
-    if (name !== "dashboard_annotations" && !writing) throw Error("此入口仅支持批注");
+    const writing = name === "page_annotations_update";
+    if (name !== "page_annotations" && !writing) throw Error("此入口仅支持批注");
     if (!access.canRead || (writing && !access.canAnnotate)) throw Error("此链接没有提交批注的权限");
     if (writing && !args.append && !access.canManageAnnotations) throw Error("此链接仅允许新增批注");
-    const endpoint = new URL(access.endpoint.replace("{dashboardId}", encodeURIComponent(args.dashboardId)), location.href);
+    const pageId = String(args.pageId ?? args.dashboardId ?? "");
+    const endpoint = new URL(access.endpoint.replace("{dashboardId}", encodeURIComponent(pageId)).replace("{pageId}", encodeURIComponent(pageId)), location.href);
     // A document must never redirect an author token to another origin.
     if (endpoint.origin !== location.origin) throw Error("批注服务须与当前页面同源");
     const targetRevision = revision();
@@ -27,7 +28,7 @@ export function createAnnotationClient(
       request.headers = { ...request.headers, "Content-Type": "application/json" };
       request.body = JSON.stringify(body);
     } else {
-      endpoint.searchParams.set("dashboardId", args.dashboardId);
+      endpoint.searchParams.set("pageId", pageId);
       endpoint.searchParams.set("revision", String(targetRevision));
     }
     const response = await fetch(endpoint, request);

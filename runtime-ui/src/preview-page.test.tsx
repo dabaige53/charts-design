@@ -411,8 +411,8 @@ describe("web access", () => {
       restored: new Headers(init?.headers).get("Authorization") === "Bearer restored-token",
     }));
     expect(requests).toEqual([
-      { url: "/api/v1/p/test/tools/dashboard_preview", restored: false },
-      { url: "/api/v1/p/test/tools/dashboard_preview", restored: true },
+      { url: "/api/v1/p/test/tools/page_preview", restored: false },
+      { url: "/api/v1/p/test/tools/page_preview", restored: true },
     ]);
   });
 
@@ -423,7 +423,7 @@ describe("web access", () => {
     window.__chartsBoot = { mode: "web", projectRoot: "empty", apiBase: "/api/tools/", idleTimeout: null };
     document.body.innerHTML = '<div id="root"></div>';
     const fetchMock = mock(async (url: RequestInfo | URL) => {
-      if (String(url).endsWith("dashboard_list")) return Response.json({ dashboards: [] });
+      if (String(url).endsWith("page_list")) return Response.json({ pages: [] });
       if (String(url).endsWith("workspace_catalog")) return Response.json({ dashboards: [], unavailable: [] });
       throw Error(`Unexpected request ${url}`);
     });
@@ -469,16 +469,24 @@ describe("工作区发布和查看", () => {
   afterEach(cleanup);
 
   const doc = {
-    id: "board", revision: 3,
-    manifest: { title: "当前草稿", components: {}, datasets: {} },
+    id: "overview", revision: 3,
+    manifest: { title: "总览页", components: {}, datasets: {} },
   } as Document;
   const checklist = {
+    targetWorkspace: "A",
     previewToken: "token",
-    summary: {
-      title: "当前草稿", componentCount: 3,
-      datasets: [{ id: "sales", rowCount: 6, fieldCount: 8 }],
-      files: ["publication/board/collect.sh"],
-      collector: { entry: "collect.sh", interpreter: "sh" },
+    dashboard: {
+      dashboardId: "sales-overview",
+      title: "销售总览",
+      defaultPage: "overview",
+      pageOrder: ["overview", "detail"],
+      product: "经营分析",
+      pages: [
+        { pageId: "overview", title: "总览页", revision: 3, files: ["sql/monthly-sales.sql"], publicAnnotations: 1, datasets: ["sales"] },
+        { pageId: "detail", title: "明细页", revision: 2, files: [], publicAnnotations: 0, datasets: ["sales"] },
+      ],
+      collector: { entry: "collector/collect.py", interpreter: "python3", intervalSeconds: 3600 },
+      collectorFiles: ["collector/collect.py"],
     },
   };
   const targets = {
@@ -487,25 +495,18 @@ describe("工作区发布和查看", () => {
   };
   const catalog = {
     dashboards: [{ dashboardId: "old", title: "已发布看板", product: "经营分析", updatedAt: "2026-12-02T05:24:00Z",
-      viewUrl: "https://b.example.com/view/old/abc/" }],
+      viewUrl: "https://b.example.com/dashboard/old/abc/" }],
     unavailable: [],
-    workspace: { canManage: true, directory: "/srv/b-published", file: "current.sqlite3" },
   };
 
-  // @wu-test type=integration | scope=WorkspacePublish 二次确认、发布回执及目录 | protects=首次点击便发布、回执缺少链接和文件夹或发布后目录时间滞后
-  it("checks the selected workspace and requires a second confirmation before publishing", async () => {
-    let resolveCatalog!: (result: Config) => void;
-    const previousCatalog = new Promise<Config>(resolve => { resolveCatalog = resolve; });
-    let contentUpdatedAt = "2026-12-02T05:24:13Z";
-    const call = mock(async (name: string, args?: Config) => {
+  // @wu-test type=integration | scope=WorkspacePublish 整张Dashboard发布 | protects=未二次确认直接发布或发布参数未携带previewToken与targetWorkspace
+  it("checks the selected workspace and publishes the entire Dashboard after confirmation", async () => {
+    const call = mock(async (name: string) => {
       if (name === "workspace_targets") return targets;
       if (name === "workspace_preview") return checklist;
-      if (name === "workspace_catalog") return args?.targetWorkspace === "A" ? previousCatalog : {
-        ...catalog, dashboards: [{ ...catalog.dashboards[0], contentUpdatedAt }],
-      };
+      if (name === "workspace_catalog") return catalog;
       if (name === "workspace_publish") {
-        contentUpdatedAt = "2026-12-02T05:24:27Z";
-        return { viewUrl: "https://b.example.com/view/board/123/", directory: "/srv/b-published/actual" };
+        return { viewUrl: "https://a.example.com/dashboard/sales-overview/fixedkey/", directory: "/srv/a-published" };
       }
       throw Error(`Unexpected tool ${name}`);
     });
@@ -515,172 +516,39 @@ describe("工作区发布和查看", () => {
         <WorkspacePublish document={doc} call={call} />
       </DialogContent>
     </Dialog>);
-    const picker = screen.getByRole("combobox", { name: "目标工作区" });
-    await waitFor(() => expect(picker.textContent).toContain("https://a.example.com"));
-    expect((screen.getByRole("button", { name: "确认发布" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.keyDown(picker, { key: "ArrowDown" });
-    fireEvent.click(await screen.findByRole("option", { name: /^B/ }));
-    await screen.findByText("/srv/b-published");
-    await act(async () => { resolveCatalog({ ...catalog, workspace: { ...catalog.workspace, directory: "/srv/a-published" } }); });
-    expect(screen.queryByText("/srv/a-published")).toBeNull();
-    for (const value of ["current.sqlite3", "publication/board/collect.sh", "当前草稿", "sales", "6 行 · 8 个字段", "sh", "已发布看板"]) {
-      expect(screen.getByText(value)).toBeTruthy();
-    }
-    expect(screen.getByRole("cell", { name: "https://b.example.com/view/old/abc/" })).toBeTruthy();
-    expect(screen.getByRole("cell", { name: /:\d{2}:13$/ })).toBeTruthy();
-    expect(picker.textContent).toContain("https://b.example.com");
-    expect(screen.queryByRole("button", { name: "查看页面" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "预览当前内容" })).toBeNull();
-    expect(call).toHaveBeenCalledWith("workspace_preview", { dashboardId: "board", expectedRevision: 3, summaryOnly: true });
+    await screen.findByText("销售总览");
+    expect(screen.getByText("总览页")).toBeTruthy();
+    expect(screen.getByText("明细页")).toBeTruthy();
+    expect(screen.getByText("sql/monthly-sales.sql")).toBeTruthy();
+    expect(screen.getByText("collector/collect.py")).toBeTruthy();
     expect(call.mock.calls.some(([name]) => name === "workspace_publish")).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "确认发布" }));
-    const confirmation = within(await screen.findByRole("dialog", { name: "确认发布" }));
-    expect(confirmation.getByText("/srv/b-published")).toBeTruthy();
-    expect(call.mock.calls.some(([name]) => name === "workspace_publish")).toBe(false);
-    fireEvent.click(confirmation.getByRole("button", { name: "取消" }));
-    expect(call.mock.calls.some(([name]) => name === "workspace_publish")).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "确认发布" }));
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "确认发布" })).getByRole("button", { name: "确认发布" }));
-    const receipt = within(await screen.findByRole("dialog", { name: "发布成功" }));
-    expect(receipt.getByRole("link", { name: "https://b.example.com/view/board/123/" })).toBeTruthy();
-    expect(receipt.getByText("/srv/b-published/actual")).toBeTruthy();
+    const publishButtons = screen.getAllByRole("button", { name: "发布到工作区" });
+    fireEvent.click(publishButtons[0]);
+    const confirmDialog = within(await screen.findByRole("dialog", { name: "确认发布整张 Dashboard" }));
+    fireEvent.click(confirmDialog.getByRole("button", { name: "确认发布" }));
+    await screen.findByText("https://a.example.com/dashboard/sales-overview/fixedkey/");
     expect(call).toHaveBeenCalledWith("workspace_publish", {
-      dashboardId: "board", expectedRevision: 3, previewToken: "token", targetWorkspace: "B",
-    });
-    fireEvent.click(receipt.getByRole("button", { name: "完成" }));
-    expect(await screen.findByRole("cell", { name: /:\d{2}:27$/ })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "发布回执" }));
-    expect(await screen.findByRole("dialog", { name: "发布成功" })).toBeTruthy();
-  });
-
-  // @wu-test type=integration | scope=WorkspacePublish 批量确认 | protects=选择变化后沿用旧令牌、未确认就写入或回执缺少某张看板的链接
-  it("previews the selected group once and shows each link after one confirmation", async () => {
-    const sales = { dashboardId: "sales", expectedRevision: 5, title: "销售" };
-    const costs = { dashboardId: "costs", expectedRevision: 2, title: "成本" };
-    const call = mock(async (name: string, args?: Config) => {
-      if (name === "workspace_targets") return targets;
-      if (name === "workspace_catalog") return catalog;
-      if (name === "workspace_preview") {
-        if (!args?.dashboards) return { ...checklist, groupMembers: [sales, costs] };
-        return {
-          previewToken: args.dashboards.length === 2 ? "pair-token" : "group-token",
-          dashboards: args.dashboards.map((item: Config) => ({
-            dashboardId: item.dashboardId,
-            summary: { ...checklist.summary, title: [sales, costs].find(peer => peer.dashboardId === item.dashboardId)?.title ?? checklist.summary.title },
-          })),
-        };
-      }
-      if (name === "workspace_publish") return {
-        dashboards: ["sales", "board", "costs"].map(id => ({ sourceDashboardId: id, viewUrl: `https://b.example.com/view/${id}/signed/` })),
-      };
-      throw Error(`Unexpected tool ${name}`);
-    });
-    render(<WorkspacePublish document={doc} call={call} />);
-    fireEvent.click(await screen.findByRole("checkbox", { name: "销售" }));
-    const confirm = screen.getByRole("button", { name: "确认发布" }) as HTMLButtonElement;
-    expect(confirm.disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "预览所选看板" }));
-    await waitFor(() => expect(confirm.disabled).toBe(false));
-    fireEvent.click(screen.getByRole("checkbox", { name: "成本" }));
-    expect(confirm.disabled).toBe(true);
-    const dashboards = [
-      { dashboardId: "board", expectedRevision: 3 }, { dashboardId: "sales", expectedRevision: 5 }, { dashboardId: "costs", expectedRevision: 2 },
-    ];
-    fireEvent.click(screen.getByRole("button", { name: "预览所选看板" }));
-    await waitFor(() => expect(confirm.disabled).toBe(false));
-    expect(call).toHaveBeenCalledWith("workspace_preview", { dashboards, summaryOnly: true });
-    fireEvent.click(confirm);
-    const dialog = within(await screen.findByRole("dialog", { name: "确认发布" }));
-    expect(dialog.getByText("当前草稿、销售、成本")).toBeTruthy();
-    expect(call.mock.calls.filter(([name]) => name === "workspace_publish")).toHaveLength(0);
-    fireEvent.click(dialog.getByRole("button", { name: "确认发布" }));
-    const receipt = within(await screen.findByRole("dialog", { name: "发布成功" }));
-    expect(receipt.getAllByRole("link").map(link => link.getAttribute("href"))).toEqual(
-      ["board", "sales", "costs"].map(id => `https://b.example.com/view/${id}/signed/`),
-    );
-    expect(call.mock.calls.filter(([name]) => name === "workspace_publish")).toEqual([
-      ["workspace_publish", { dashboards, previewToken: "group-token", targetWorkspace: "A" }],
-    ]);
-  });
-
-  // @wu-test type=integration | scope=WorkspacePublish 云端整组发布 | protects=云端发布漏掉同组页面或向作者显示逐页链接
-  it("publishes the entire dashboard to one link for a cloud target", async () => {
-    const viewUrl = "https://charts.example.com/dashboard/group/key/";
-    const call = mock(async (name: string, args?: Config) => {
-      if (name === "workspace_targets") return {
-        defaultWorkspace: "cloud",
-        workspaces: [{ name: "cloud", url: "https://charts.example.com", wholeDashboard: true }],
-      };
-      if (name === "workspace_catalog") return catalog;
-      if (name === "workspace_preview") return args?.wholeDashboard ? {
-        previewToken: "whole-dashboard-token",
-        dashboards: [
-          { dashboardId: "board", summary: checklist.summary },
-          { dashboardId: "sales", summary: { ...checklist.summary, title: "销售" } },
-        ],
-      } : checklist;
-      if (name === "workspace_publish") return { viewUrl, dashboards: [{ viewUrl: "https://charts.example.com/view/sales/key/" }] };
-      throw Error(`Unexpected tool ${name}`);
-    });
-    render(<WorkspacePublish document={doc} call={call} />);
-    await screen.findByText("销售");
-    expect(screen.queryByRole("checkbox")).toBeNull();
-    const confirm = screen.getByRole("button", { name: "确认发布" }) as HTMLButtonElement;
-    await waitFor(() => expect(confirm.disabled).toBe(false));
-    fireEvent.click(confirm);
-    const dialog = within(await screen.findByRole("dialog", { name: "确认发布" }));
-    expect(dialog.getByText("当前草稿、销售")).toBeTruthy();
-    fireEvent.click(dialog.getByRole("button", { name: "确认发布" }));
-    const receipt = within(await screen.findByRole("dialog", { name: "发布成功" }));
-    expect(receipt.getAllByRole("link").map(link => link.getAttribute("href"))).toEqual([viewUrl]);
-    expect(receipt.getByRole("button", { name: "复制链接" })).toBeTruthy();
-    expect(call).toHaveBeenCalledWith("workspace_publish", {
-      dashboardId: "board", expectedRevision: 3, targetWorkspace: "cloud",
-      wholeDashboard: true, previewToken: "whole-dashboard-token",
+      previewToken: "token", targetWorkspace: "A",
     });
   });
 
-  // @wu-test type=integration | scope=WorkspacePublish 发布回执 | protects=发布成功但链接缺失时显示无效链接或允许重复确认
-  it("reports a missing link after a completed publication", async () => {
+  // @wu-test type=boundary | scope=WorkspacePublish 链接安全校验 | protects=服务端返回非法协议链接时渲染为可点击外链
+  it("reports a missing receipt link when workspace_publish omits a valid URL", async () => {
     const call = mock(async (name: string) => {
       if (name === "workspace_targets") return targets;
       if (name === "workspace_preview") return checklist;
       if (name === "workspace_catalog") return catalog;
-      if (name === "workspace_publish") return {};
+      if (name === "workspace_publish") return { viewUrl: "javascript:alert(1)" };
       throw Error(`Unexpected tool ${name}`);
     });
     render(<WorkspacePublish document={doc} call={call} />);
-    await screen.findByText("/srv/b-published");
-    const confirm = screen.getByRole("button", { name: "确认发布" }) as HTMLButtonElement;
-    await waitFor(() => expect(confirm.disabled).toBe(false));
-    fireEvent.click(confirm);
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "确认发布" })).getByRole("button", { name: "确认发布" }));
-    const receipt = within(await screen.findByRole("dialog", { name: "发布成功" }));
-    expect(receipt.getByRole("alert").textContent).toContain("发布成功，但服务未返回有效的预览链接。");
-    expect(receipt.queryByRole("link")).toBeNull();
-    expect(receipt.queryByRole("button", { name: "确认发布" })).toBeNull();
-  });
-
-  // @wu-test type=integration | scope=WorkspacePublish 工作区发布 | protects=切换草稿后旧清单返回并允许发布过期内容
-  it("discards a pending checklist when the draft changes", async () => {
-    let resolveOld!: (result: Config) => void;
-    const pending = new Promise<Config>(resolve => { resolveOld = resolve; });
-    const call = mock(async (name: string, args?: Config) => {
-      if (name === "workspace_targets") return targets;
-      if (name === "workspace_catalog") return catalog;
-      if (name === "workspace_preview") return args?.expectedRevision === 3 ? pending : checklist;
-      throw Error(`Unexpected tool ${name}`);
-    });
-    const view = render(<WorkspacePublish key={3} document={doc} call={call} />);
-    await waitFor(() => expect(call).toHaveBeenCalledWith("workspace_preview", { dashboardId: "board", expectedRevision: 3, summaryOnly: true }));
-    view.rerender(<WorkspacePublish key={4} document={{ ...doc, revision: 4 }} call={call} />);
-    await screen.findByText("当前草稿");
-    await act(async () => {
-      resolveOld({ ...checklist, previewToken: "old", summary: { ...checklist.summary, title: "旧草稿" } });
-    });
-    expect(screen.queryByText("旧草稿")).toBeNull();
-    expect(screen.getByText("当前草稿")).toBeTruthy();
-    expect(call.mock.calls.some(([name]) => name === "workspace_publish")).toBe(false);
+    await screen.findByText("销售总览");
+    const trigger = screen.getByRole("button", { name: "发布到工作区" }) as HTMLButtonElement;
+    await waitFor(() => expect(trigger.disabled).toBe(false));
+    fireEvent.click(trigger);
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "确认发布整张 Dashboard" })).getByRole("button", { name: "确认发布" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("发布成功，但服务未返回有效的预览链接。");
   });
 
   // @wu-test type=integration | scope=WorkspaceCatalog 预览 | protects=目录提供采集写入入口或遗漏跨产品分组

@@ -5,7 +5,7 @@ description: 查询 Charts Design 发布工作区地址、已发布看板、固�
 
 # Charts Design 工作区运维
 
-工作区保存每张看板的当前发布内容。作者在原项目编辑并发布，读者通过工作区返回的固定预览链接查看。
+Dashboard 是最小发布和采集单位。发布工作区通过 `current.sqlite3` 管理固定链接 `/dashboard/<dashboardId>/<accessKey>/`、访问权限、当前发布版本和采集计划，发布运行目录通过 `operations.sqlite3` 记录采集执行；各 Dashboard 发布包位于 `dashboards/<dashboardId>/`，包含 `dashboard.json`、各 Page 声明与 `annotations.sqlite3`、共享 `data/data.duckdb` 与启用时的 `collector/`。作者在标准作者项目编辑并发布，读者通过固定预览链接查看；单 Page 扩成多 Page、改标题或调顺序后沿用同一固定入口。
 
 ## 查地址、项目和链接
 
@@ -22,16 +22,4 @@ description: 查询 Charts Design 发布工作区地址、已发布看板、固�
 
 用户明确要求修改地址时，先从 `workspace_targets` 核对目标名称。仅当当前环境能访问 **MCP 进程实际使用**、且获授权修改的 `CHARTS_PUBLICATION_TARGETS` 配置文件时，更新对应 `workspaces.<名称>.url`，保留其他目标、`defaultWorkspace` 和 `tokenEnv`。回环地址和局域网私有 IPv4 地址可用 HTTP，其他地址用 HTTPS。重新调用 `workspace_targets` 确认新地址。无法访问该配置时，报告工作区名称和需要由部署者更新的字段。
 
-如果用户要更改**读者预览链接的地址**，需要更新发布服务的 `publicUrl`。使用 HTTPS 域名时，将代理指向发布服务。使用局域网 HTTP 时，例如把 `listen` 设为 `192.168.1.20:8000`，把 `publicUrl` 和 MCP 目标工作区的 `url` 设为 `http://192.168.1.20:8000`。配置生效后，用 `workspace_catalog` 查询对应看板的 `viewUrl`，核对返回的地址。
-
-## 迁移旧发布工作区
-
-旧版本的发布工作区在 `current.sqlite3` 保存内嵌数据。先停止发布服务，再用随产品安装的 CLI 原地升级。命令只需现有工作区路径。直接安装原生程序时，将命令名换成 `charts-design-core`。
-
-```sh
-charts-design-runtime migrate-query-data publication "/absolute/workspace"
-```
-
-命令保留工作区路径、固定读者链接及其访问密钥、批注、已保存筛选、列设置和采集计划。完成后用原配置启动新版发布服务，核对固定链接、筛选和导出。
-
-升级原项目时使用同一命令的 `author` 模式，并传入原项目路径。当前看板、修订和发布历史中的查询数据一并升级。
+如果用户要更改**读者预览链接的地址**，需要更新发布服务的 `publicUrl`。使用 HTTPS 域名时，将代理指向发布服务。使用局域网 HTTP 时，例如把 `listen` 设为 `192.168.1.20:8000`，把 `publicUrl` 和 MCP 目标工作区的 `url` 设为 `http://192.168.1.20:8000`。配置生效后，用 `workspace_catalog` 查询对应 Dashboard 的 `viewUrl`，核对返回的地址。

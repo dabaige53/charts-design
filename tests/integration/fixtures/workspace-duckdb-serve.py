@@ -84,23 +84,19 @@ try:
             raise RuntimeError(proc.stderr or proc.stdout)
         return json.loads(proc.stdout)
 
-    published = []
-    for draft in json.loads((root / "fixture.json").read_text())["boards"]:
-        preview = call("workspace_preview", {**draft, "summaryOnly": True})
-        start = time.monotonic()
-        receipt = call(
-            "workspace_publish",
-            {**draft, "previewToken": preview["previewToken"], "encoding": "gzip"},
-        )
-        published.append(
-            dict(url=receipt["viewUrl"], publishMs=(time.monotonic() - start) * 1000)
-        )
-        print(
-            "Published",
-            draft["dashboardId"],
-            round(published[-1]["publishMs"]),
-            flush=True,
-        )
+    preview = call("workspace_preview", {"summaryOnly": True})
+    start = time.monotonic()
+    receipt = call(
+        "workspace_publish",
+        {"previewToken": preview["previewToken"], "encoding": "gzip"},
+    )
+    publish_ms = (time.monotonic() - start) * 1000
+    print(
+        "Published",
+        receipt["dashboardId"],
+        round(publish_ms),
+        flush=True,
+    )
     shutil.copytree(root / "author", root / "mcp-author")
     author = subprocess.Popen(
         [*args, "serve", "--port", "0", "--dashboard", "sales", "--idle-timeout", "0"],
@@ -116,9 +112,9 @@ try:
         json.dumps(
             dict(
                 author=author_url,
-                reader=published[0]["url"],
-                alternate=published[1]["url"],
-                publishMs=published[0]["publishMs"],
+                reader=receipt["viewUrl"],
+                alternate=receipt["viewUrl"] + "?page=west-sales",
+                publishMs=publish_ms,
             )
         )
     )

@@ -63,23 +63,23 @@ codex mcp list
 
 1. 先检查是否已有可用的 Charts Design MCP 连接或 CLI。有 CLI 时，用 charts-design-core --version 和 --help 核对版本及所需命令。任务需要安装 CLI 时，按项目 README 的「CLI 安装手册」使用官方安装包。需要未发布功能且已有源码时，在该仓库构建。
 2. 已有 MCP 连接时沿用。需要新增连接时，使用原生程序的绝对路径，通过 stdio 启动，参数为 --runtime-root、运行缓存的绝对路径、mcp。保留已有的原项目目录、运行缓存路径和发布工作区路径。
-3. 确认原项目资产目录。对本地 MCP 调用传 projectRoot 绝对路径，对 CLI 传 --project-root。用 MCP 的 dashboard_list 或 CLI 的 list 确认可读取的项目和看板。路径无法从现有配置或用户消息确认时，先询问原项目路径。
+3. 确认作者项目目录。一个 Dashboard 对应一个标准作者项目目录，对本地 MCP 调用传该目录的绝对路径 projectRoot，对 CLI 传 --project-root。MCP 与 CLI 统一面向新版标准工作树（charts-project.json + pages/<pageId>/page.json）。路径无法从现有配置或用户消息确认时，先询问项目路径。
 4. 按任务读取安装包或仓库中的 Skill。经营看板读 skills/executive-charts/SKILL.md，分析报告读 skills/analytical-reports/SKILL.md，发布工作区读 skills/workspace-operations/SKILL.md。
-5. 修改已有看板前先读 dashboard_get。沿用看板和组件 ID，保留指标口径、数据来源与筛选联动。筛选故障先查筛选字段及其 componentIds，再按同一数据版本对照目标筛选应用前后的组件结果。CLI 支持 inspect-filters --check 时可用它做对照，也可使用 dashboard_view。
+5. 修改已有看板前先用 page_get 读取当前正式声明。沿用 Dashboard、Page 和组件稳定 ID，保留指标口径、数据来源与筛选联动。筛选故障先查筛选字段及其 componentIds，再按同一数据版本对照目标筛选应用前后的组件结果。CLI 支持 inspect-filters --check 时可用它做对照，也可使用 page_view。
 6. 本次先完成只读自检。交代实际使用的 CLI 或 MCP 入口、原项目路径、可读取的看板及待解决的配置问题。迁移、写入和发布按后续任务授权执行。
 ```
 
 ## 从数据到可交付成果
 
-在原项目编辑看板或报告，通过同一流程发布到配置好的本机或云端工作区。每个工作区为每张看板保留一份当前发布包。产品使用固定链接预览，读者可筛选、查看图表和明细并添加位置批注。工作区可选配置数据采集。查地址、已发布项目或看板链接时，可用[工作区运维 Skill](skills/workspace-operations/SKILL.md)。
+一个 Dashboard 对应一个标准作者项目目录（即 MCP 的 `projectRoot`）。Page 是最小创作单位，各自维护布局、组件、筛选、数据集定义、SQL、指标、资源和 Page 级批注；Dashboard 是最小发布与采集单位，共享一套采集任务、一份查询 DuckDB 和一个固定读者入口。单 Page 与多 Page 使用同一结构，保存直接更新正式声明，由 Git 管理历史和差异。完整目录结构与规则见[标准工作树与发布流程规范](docs/reference/project-and-publication.md)。查地址、已发布项目或看板链接时，可用[工作区运维 Skill](skills/workspace-operations/SKILL.md)。
 
-1. **找到项目与数据。** 修改已有成果先用 `dashboard_get` 读取草稿。新成果在数据和声明已经明确时，可直接用 `dashboard_submit` 的 `createTitle + operations` 初始化；需要先看数据时，创建空容器后调用 `dataset_import`。
+1. **找到项目与数据。** 初始化空白 Dashboard 时只生成 `charts-project.json` 与首个 `pages/<pageId>/page.json`。修改已有成果先读取当前正式声明；新成果在数据和声明明确时可直接提交，需先看数据时导入后调用 `dataset_preview`。
 2. **检查数据。** 导入回执包含字段、来源、实际指标 ID、修订号和 `nextCalls`。直接执行其中的 `dataset_preview`，无需先创建组件。样本保留空值与字段类型，明确标识完整行数、分页和读取范围。
 3. **选择呈现。** 用 `chart_recommend` 的数据形态、绑定要求与设计提示确定候选，再用 `chart_declarations` 批量获取所选图表/KPI 的结构与示例。推荐保留未知条件，自动生成的指标标记为待核实。
-4. **保存。** 用一次 `dashboard_submit` 提交相关改动。文案修改确认保存回执即可交付，指标或筛选改变时查看受影响结果。
-5. **按需交付。** 在原项目打开发布面板，核对目标工作区和同步清单后发布，获取固定链接。也可以按需提供临时预览或导出文件。
+4. **保存。** 一次提交相关改动并直接更新正式声明，Git 差异清晰呈现页面、指标与绑定变更。文案修改确认保存回执即可交付，指标或筛选改变时查看受影响结果。
+5. **按需交付。** 保存与正式发布分离。按 Dashboard 页面清单打包发布到本机或云端工作区，获取固定链接；扩页、改标题或调顺序后重发继续沿用原固定链接。也可以按需提供临时预览或导出文件。
 
-需要把一张 Dashboard 的全部页面发布到同一个链接时，参见[配置云端发布工作区](docs/reference/cloud-publication.md)。
+部署云端发布工作区参见[配置云端发布工作区](docs/reference/cloud-publication.md)。
 
 JSON 对象直接作为 MCP 参数，文件不是创作前提。完整示例和恢复规则见[原生创作](skills/executive-charts/SKILL.md#write--写入与保存)与[共享交付](skills/executive-charts/SKILL.md#保存与交付)。
 
@@ -93,14 +93,14 @@ JSON 对象直接作为 MCP 参数，文件不是创作前提。完整示例和�
 | 统计分析图 | 原始观测的直方图、箱线图和 OLS 回归图；Rust 输出 SVG/PNG |
 | 数据 | 有界 JSON/CSV 导入、已配置 SQLite 表挂接、不可变数据版本、可选发布后采集 |
 | 查看性能 | 按可见组件计算、精确分页、筛选候选项分页、查询缓存、共享 Worker 与 Parquet 分片 |
-| 版本与协作 | 原项目草稿、发布前校验、工作区当前内容与位置批注 |
+| 版本与协作 | Git 管理的正式声明、发布前校验、工作区当前发布版本与 Page 级 `annotations.sqlite3` 批注 |
 | 交付 | 原项目编辑与预览、发布到本机或服务器工作区、产品内嵌预览 |
 
 数据、指标口径、比较基准与来源由项目保存。图表推荐和布局用于辅助选型，作者可根据业务判断选择预设或自定义图形。视觉与交互判断见[设计规范](AGENTS.md#视觉与交互)。
 
 ## CLI
 
-CLI 与 MCP 调用同一 Rust 服务。创建空白成果或打开已有项目：
+CLI 与 MCP 调用同一 Rust 服务，统一面向新版标准工作树。创建空白成果或打开已有项目：
 
 ```sh
 charts-design-core --project-root /absolute/path/project init overview --title "月度经营"
@@ -132,6 +132,7 @@ charts-design-core --project-root "/absolute/project" audit-project
 
 ## Skills 与开发
 
+- [标准工作树与发布流程规范](docs/reference/project-and-publication.md)：作者项目、发布工作区、MCP/CLI 分工、采集与批注规则。
 - [executive-charts](skills/executive-charts/SKILL.md)：从决策问题、数据口径到图表选型、筛选和看板交付。
 - [analytical-reports](skills/analytical-reports/SKILL.md)：以证据组织 Markdown 报告，保持正文、图表和指标定义一致。
 - [开发入口](AGENTS.md)：源码职责、变更边界与验证要求。
@@ -216,19 +217,6 @@ python3 bin/measure-repository.py 44df93b HEAD
 | 修改标题 | 34.82 → 14.71 ms | 43,185 → 1,010 |
 
 在上一组复现命令中给 `measure-mcp-authoring.py` 加 `--project-file` 即可。文件内容由 Runtime 读取，token 计入传送给 MCP 的文件路径、字段、指标、组件和回执。
-
-### DuckDB 查询数据迁移
-
-在原项目或发布工作区停止写入后，用已安装的 CLI 原地升级。命令只需现有目录路径。
-
-```sh
-charts-design-core migrate-query-data author "/absolute/project"
-charts-design-core migrate-query-data publication "/absolute/workspace"
-```
-
-作者模式升级当前看板、修订和发布历史中的查询数据。发布模式从 `current.sqlite3` 迁移内嵌数据，保留发布 ID、访问密钥、批注、已保存筛选、列设置和采集计划。
-
-升级后继续使用原目录、服务配置和固定预览链接。命令在现有目录内写入 DuckDB 查询数据，并返回目录路径、看板数、数据集数和行数。发布工作区的操作步骤见[工作区运维 Skill](skills/workspace-operations/SKILL.md#迁移旧发布工作区)。
 
 ## 开源协议
 
