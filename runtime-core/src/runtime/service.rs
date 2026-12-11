@@ -163,7 +163,8 @@ impl Service {
                 *version == doctor::data_version(&doc)?,
                 "Data version changed; reload",
                 "REVISION_CONFLICT",
-            )?;
+            )
+            .map_err(|e| e.with_status(409))?;
         }
         Ok(doc)
     }

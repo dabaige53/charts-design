@@ -140,7 +140,12 @@ test('publish, replace and collect through two independent publication services'
     expect(doc.snapshot.datasets).toBeUndefined();
     const response = await fetch(new URL(doc.dataQueryEndpoint + '/component_data', receipt.viewUrl), {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({componentId:'table', limit:1}),
+      body:JSON.stringify({
+        componentId:'table',
+        expectedRevision:doc.revision,
+        ...(doc.dataVersion ? {dataVersion:doc.dataVersion} : {}),
+        limit:1,
+      }),
     });
     if(!response.ok) throw Error(await response.text());
     return (await response.json()).rows;
@@ -225,9 +230,34 @@ test('publish, replace and collect through two independent publication services'
     expect(republished.viewUrl).toBe(east.viewUrl);
 
     // Reader triggers collection even after author directory moves offline; only east updates.
+    const beforeCollect = await readPage(east);
     renameSync(project, project + '-offline');
     const collect = await fetch(east.viewUrl + 'collection', {method:'POST'});
     expect(collect.status).toBe(200);
+    const afterCollect = await readPage(east);
+    expect(afterCollect.dataVersion).toBeTruthy();
+    const afterView = await fetch(new URL(afterCollect.dataQueryEndpoint + '/page_view', east.viewUrl), {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({
+        pageId:afterCollect.id,
+        expectedRevision:afterCollect.revision,
+        dataVersion:afterCollect.dataVersion,
+        responseMode:'patch',
+        componentIds:['table'],
+      }),
+    });
+    expect(afterView.status).toBe(200);
+    const staleView = await fetch(new URL(beforeCollect.dataQueryEndpoint + '/page_view', east.viewUrl), {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({
+        pageId:beforeCollect.id,
+        expectedRevision:beforeCollect.revision,
+        responseMode:'patch',
+        componentIds:['table'],
+      }),
+    });
+    expect(staleView.status).toBe(409);
+    expect((await staleView.json()).error?.code).toBe('PUBLICATION_CHANGED');
     expect(await readRows(east)).toEqual([{amount:23}]);
     expect(await readRows(west)).toEqual([{amount:7}]);
     expect(existsSync(path.join(first.runRoot, 'operations.sqlite3'))).toBe(true);

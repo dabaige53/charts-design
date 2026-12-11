@@ -773,6 +773,10 @@ impl Workspace {
                 "expectedRevision".to_owned(),
                 page.document["revision"].clone(),
             );
+            // Reader freshness is enforced by `generation` above; strip Dashboard-level
+            // `dataVersion` so `Service::reading_document` does not compare it against
+            // a single-page snapshot hash.
+            obj.remove("dataVersion");
         }
         service.execute(tool, &req, Some(&page.document))
     }
