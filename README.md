@@ -52,7 +52,7 @@ codex mcp add charts-design -- \
 codex mcp list
 ```
 
-从源码构建时，将命令中的可执行文件换成构建输出的绝对路径。新开 Codex 会话后，在已确认的原项目上调用 `dashboard_list`，用 `projectRoot` 传原项目资产目录的绝对路径。一个本地 MCP 连接可以按请求读取多个原项目。[Codex MCP 配置说明](https://learn.chatgpt.com/docs/extend/mcp?surface=cli#configure-with-the-cli)
+从源码构建时，将命令中的可执行文件换成构建输出的绝对路径。新开 Codex 会话后，在已确认的标准作者项目上调用 `dashboard_get` 或 `page_list`，用 `projectRoot` 传原项目目录的绝对路径。一个本地 MCP 连接可以按请求读取多个原项目。[Codex MCP 配置说明](https://learn.chatgpt.com/docs/extend/mcp?surface=cli#configure-with-the-cli)
 
 ## 可复制的 Agent 配置提示词
 
@@ -113,7 +113,7 @@ charts-design-core --project-root /absolute/path/project serve --dashboard overv
 
 ```sh
 charts-design-core --project-root /absolute/path/project get overview
-charts-design-core --project-root /absolute/path/project call dashboard_submit --json-file submit.json
+charts-design-core --project-root /absolute/path/project call page_submit --json-file submit.json
 charts-design-core --project-root /absolute/path/project validate overview
 charts-design-core --project-root /absolute/path/project export overview --format json --output overview.json
 ```
@@ -160,7 +160,7 @@ charts-design-core --project-root "/absolute/project" audit-project
 
 同一份约 41 MB 的发布数据改用本地磁盘交接后，首次发布实测 **5.77 秒**，含打包、校验和工作区入库。固定读者页的两个月汇总及二月 714,286 行导出与之前一致。发布完成后暂存目录为空。
 
-用同一份千万行项目从冷启动打开 MCP，完成初始化并取得 `dashboard_preview` 结果用时 **270 ms**。固定读者链接获取配置并查询首屏两个汇总及明细第一页，HTTP 用时 **87 ms**。这两项计时分别覆盖 MCP 和读者 HTTP 请求。
+用同一份千万行项目从冷启动打开 MCP，完成初始化并取得 `page_preview` 结果用时 **270 ms**。固定读者链接获取配置并查询首屏两个汇总及明细第一页，HTTP 用时 **87 ms**。这两项计时分别覆盖 MCP 和读者 HTTP 请求。
 
 ### 复现
 

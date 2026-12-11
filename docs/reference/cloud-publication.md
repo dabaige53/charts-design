@@ -12,8 +12,7 @@
   "workspaces": {
     "cloud": {
       "url": "https://charts.example.com",
-      "tokenEnv": "CHARTS_CLOUD_PUBLISH_TOKEN",
-      "wholeDashboard": true
+      "tokenEnv": "CHARTS_CLOUD_PUBLISH_TOKEN"
     }
   }
 }

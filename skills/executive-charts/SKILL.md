@@ -24,7 +24,7 @@ description: 使用 Charts Design MCP 或 CLI 创建、修改、刷新、迁移�
 
 按[共享交付](#保存与交付)选择保存回执、结果核对、临时预览、导出或工作区固定链接。
 
-需要查字段时，只读本次操作的声明。例 `charts://contract?tools=dashboard_submit&operations=put_component`。多项用逗号分隔。`charts://contract` 提供完整声明，`tools/list` 列出工具。
+需要查字段时，只读本次操作的声明。例 `charts://contract?tools=page_submit&operations=put_component`。多项用逗号分隔。`charts://contract` 提供完整声明，`tools/list` 列出工具。
 
 ## 专项命令
 
@@ -42,10 +42,10 @@ description: 使用 Charts Design MCP 或 CLI 创建、修改、刷新、迁移�
 
 | 条件 | 操作 |
 | --- | --- |
-| 新建，字段和口径已知 | `dashboard_submit(projectRoot, dashboardId, createTitle, operations)`；同批提交来源、数据、指标、组件、筛选和布局 |
-| 新建，需先检查数据 | `dashboard_create` → 按回执修订导入 → `dataset_preview`。CSV 或行用 `dataset_import`（二选一，空行集需 `fields`） |
-| 修改或刷新 | `dashboard_get` → `dashboard_submit(expectedRevision, operations)`。同一看板串行写入；刷新后重算受影响的指标与正文 |
-| 已有 JSON 或旧工作区 | 按[文件命令](#声明文件与-cli)验证、导入或提交 |
+| 新建，字段和口径已知 | `dashboard_init(projectRoot, dashboardId, title, pageId, pageTitle)`（新增页用 `page_create`）→ `page_submit(pageId, expectedRevision, operations)`；同批提交来源、数据、指标、组件、筛选和布局 |
+| 新建，需先检查数据 | `dashboard_init` / `page_create` → 按回执修订导入 → `dataset_preview`。CSV 或行用 `dataset_import`（二选一，空行集需 `fields`） |
+| 修改或刷新 | `page_get` → `page_submit(pageId, expectedRevision, operations)`（调整 Dashboard 标题、默认页、页面顺序或采集配置用 `dashboard_get` / `dashboard_update`）。同一页串行写入；刷新后重算受影响的指标与正文 |
+| 已有 JSON 声明 | 按[文件命令](#声明文件与-cli)验证、导入或提交 |
 
 ### 操作约定
 
@@ -72,9 +72,9 @@ description: 使用 Charts Design MCP 或 CLI 创建、修改、刷新、迁移�
 | `set_filters` | 完整筛选数组；每个条件指定字段、操作、选值和目标组件 ID |
 | `set_layout` | `breakpoint` 和完整位置数组 `value`；每项填写 `id, x, y, w, h` |
 
-把操作按引用顺序放入 `dashboard_submit.operations`。新建传 `dashboardId`、`createTitle`，修改传原 ID 和 `expectedRevision`。字段类型与必填项取当前连接的 `charts://contract`。
+把操作按引用顺序放入 `page_submit.operations`。新建空白 Dashboard 先用 `dashboard_init`，新增页用 `page_create`，再传 `pageId` 和 `expectedRevision` 调用 `page_submit`。字段类型与必填项取当前连接的 `charts://contract`。
 
-`put_dataset_file` 用于 `dashboard_submit` 和 CLI 的 `submit`。它接受 `id`、`meta` 和项目内相对路径 `file`，例如 `data/sales.jsonl`。JSONL 每行一个 JSON 对象，`meta` 与 `put_dataset` 相同。Runtime 直接读取文件并保存到数据集。
+`put_dataset_file` 用于 `page_submit` 和 CLI 的 `submit`。它接受 `id`、`meta` 和项目内相对路径 `file`，例如 `pages/overview/datasets/sales.jsonl`。JSONL 每行一个 JSON 对象，`meta` 与 `put_dataset` 相同。Runtime 直接读取文件并保存到数据集。
 
 ## 上传大文件
 
@@ -92,16 +92,15 @@ description: 使用 Charts Design MCP 或 CLI 创建、修改、刷新、迁移�
 charts-design-runtime --project-root "$project" get overview
 charts-design-runtime --project-root "$project" export overview --format json --output overview.json
 charts-design-runtime validate --file overview.json
-charts-design-runtime --project-root "$project" call dashboard_submit --json-file submit.json
+charts-design-runtime --project-root "$project" call page_submit --json-file submit.json
 charts-design-runtime --project-root "$project" submit overview --title "经营看板" --file operations.json
 charts-design-runtime --project-root "$project" submit overview --expected "$revision" --file edits.json
 charts-design-runtime --project-root "$project" import imported --file overview.json
-charts-design-runtime --project-root "$project" import-workspace imported --path "$workspace"
 ```
 
-`get` 输出回执，JSON 导出输出完整文档；`--json-file -` 读取标准输入。每批最多 200 项操作，分批沿用返回修订。局部修改用 `patch ID --expected REVISION --file operations.json`；`set_meta` 和 `put_component` 整体替换。导入已有资产用新 ID，核对迁移说明、字段和绑定后保存。
+`get` 输出回执，JSON 导出输出完整文档；`--json-file -` 读取标准输入。每批最多 200 项操作，分批沿用返回修订；`set_meta` 和 `put_component` 整体替换。导入已有资产用新 Page ID，核对字段、口径和绑定后保存。
 
-`submit --file` 直接读取操作数组，也可用 `--file -` 读取标准输入。新建时传标题，修改时传回执中的修订。两种操作都走 `dashboard_submit` 的检查和保存。
+`submit --file` 直接读取操作数组，也可用 `--file -` 读取标准输入。新建页时传标题，修改时传回执中的修订。两种操作都走 `page_submit` 的检查和保存。
 
 CSV 通过 `fields` 控制编号、日期、布尔和数值类型；保留空值和前导零。JSON 标量须匹配类型。完整数据导出用 `export ID --format csv --dataset DATASET --output PATH`，按表格范围导出改用 `--component TABLE`。
 
@@ -118,9 +117,9 @@ CSV 通过 `fields` 控制编号、日期、布尔和数值类型；保留空值
 
 ## 迁移非 MCP 看板
 
-先列出授权范围内的页面与入口，再逐页建立下方审查表。以原件的区块顺序、指标口径、图表系列、筛选消费者、明细与跨页操作为基准。把每个源项映射到目标声明 ID；用户明确要求的改动单独注明。
+**作者目录按 Dashboard 组织，迁移按 Page 验收。** 先列出授权范围内的页面与入口，再逐页建立对照审查表。以原件的区块顺序、指标口径、图表系列、筛选消费者、明细与跨页操作为基准，保留组件稳定 ID、指标口径、布局和联动；把每个源项映射到目标 Page 及组件 ID，用户明确要求的改动单独注明。
 
-按[原生制作规则](#write--写入与保存)保存可编辑看板。沿交付入口核对页面加载的看板 ID 和版本。交付时逐页列出源项总数、已核对一致数和剩余差异。缺同比基期、图表系列、下钻或导出字段均算缺项。无法验证的部分标记“未核实”；有缺项或未核实项时保留“未完成”。缩减范围须经用户明确同意。
+按[原生制作规则](#write--写入与保存)保存可编辑看板（`datasets/`、`sql/`、`metrics/`、`assets/`、`collector/`、`scripts/`、`docs/` 按实际引用维护，`scripts/` 和 `docs/` 留在作者项目，不要求作者根目录与发布目录逐文件相同）。沿交付入口核对页面加载的 Dashboard/Page ID 和版本。交付时逐页列出源项总数、已核对一致数和剩余差异。缺同比基期、图表系列、下钻或导出字段均算缺项。数据或交互尚未核实的页面标记“未核实”并保留“未完成”。缩减范围须经用户明确同意。
 
 ## 映射组件
 
@@ -212,7 +211,7 @@ python3 scripts/card.py mc02 --info
 python3 scripts/card.py --list
 ```
 
-`--info` 同时给出用途、所需数据、字段和可绑定目标。名称片段只在唯一匹配时返回组件。把操作中的演示值、来源、数据集和指标 ID 换成项目实际值，再加入 `dashboard_submit.operations`。需要联动时检查 `filterBinding`。`mc07`、`mc08`、`mc09`、`mc10` 和 `mc15` 只支持快照。
+`--info` 同时给出用途、所需数据、字段和可绑定目标。名称片段只在唯一匹配时返回组件。把操作中的演示值、来源、数据集和指标 ID 换成项目实际值，再加入 `page_submit.operations`。需要联动时检查 `filterBinding`。`mc07`、`mc08`、`mc09`、`mc10` 和 `mc15` 只支持快照。
 
 ## 按问题与证据选图
 
@@ -260,16 +259,16 @@ KPI 常用 4 行，大字或清单卡 5 行，图表 8 行，主图 10 行。保
 
 ## Edit, check and display
 
-沿用原项目的 `projectRoot`、`dashboardId` 和成功回执的修订。只改标题、文案或说明时，确认回执后交付。计算或绑定改变时，用 `dashboard_view` 的 `responseMode: "patch"`、`componentIds` 和 `includeEvidence: true` 读取受影响结果。对照同一数据版本确认改动的指标、期间或筛选；筛选变化同时检查选中、清除及受影响组件。布局和呈现变化在所需预览中确认。
+沿用原项目的 `projectRoot`、`pageId` 和成功回执的修订。只改标题、文案或说明时，确认回执后交付。计算或绑定改变时，用 `page_view` 的 `responseMode: "patch"`、`componentIds` 和 `includeEvidence: true` 读取受影响结果。对照同一数据版本确认改动的指标、期间或筛选；筛选变化同时检查选中、清除及受影响组件。布局和呈现变化在所需预览中确认。
 
 ## Export and publication
 
 | 用户要什么 | 调用 |
 | --- | --- |
-| 已保存版本的临时预览 | `dashboard_preview`，取 `browserLinks.viewUrl` |
-| JSON 或当前视图 HTML | `dashboard_export` |
+| 已保存版本的临时预览 | `page_preview`，取 `browserLinks.viewUrl` |
+| JSON 或当前视图 HTML | `page_export` |
 | 全部匹配行 CSV | `dataset_export` |
-| 独立交互站点 ZIP | `dashboard_export_site`，确认交付范围和分片访问权限 |
+| 独立交互站点 ZIP | `page_export_site`，确认交付范围和分片访问权限 |
 | 工作区固定链接 | 用 `workspace_preview` 核对待发布清单并取得 `previewToken`。确认后调用 `workspace_publish` 按 Dashboard 页面清单打包发布到选定的 `targetWorkspace`，交付回执的 `viewUrl` |
 | 单页扩成多页后更新 | 在同一作者项目中新增 Page 并更新 `charts-project.json` 页面清单后重发，沿用同一 Dashboard 固定链接 |
 | 浏览已发布页面 | `workspace_catalog` |
@@ -291,7 +290,7 @@ KPI 常用 4 行，大字或清单卡 5 行，图表 8 行，主图 10 行。保
 | 入口 | 使用方式 |
 | --- | --- |
 | 作者编辑页 | 打开作者项目，按 `charts-project.json` 声明顺序切换 Dashboard 内的 Page。筛选栏里的命名查询保存在作者项目。 |
-| 临时预览 | 用 `dashboard_preview` 查看已保存版本，或用 `workspace_preview` 核对待发布清单和发布令牌。 |
+| 临时预览 | 用 `page_preview` 查看已保存版本，或用 `workspace_preview` 核对待发布清单和发布令牌。 |
 | 工作区正式页 | 打开 `workspace_publish` 回执中的 `viewUrl`。单 Page 直接显示该页；多 Page 打开默认页，按声明顺序切换。筛选栏的「保存」和「历史」由发布工作区提供。 |
 
 单 Page 与多 Page 使用同一标准作者项目结构。改标题、调整页面顺序或从单 Page 增加到多 Page 后重发，继续沿用 Dashboard 的固定读者链接；页面与组件关联始终使用稳定 ID。
@@ -310,7 +309,7 @@ KPI 常用 4 行，大字或清单卡 5 行，图表 8 行，主图 10 行。保
 
 | 回执 | 下一步 |
 | --- | --- |
-| `REVISION_CONFLICT` 或写入结果不明 | 用 `dashboard_get` 读取当前声明 |
+| `REVISION_CONFLICT` 或写入结果不明 | 用 `page_get` 读取当前 Page 声明 |
 | `DOCTOR_FAILED` | 按返回问题和修订修正声明 |
 | `SNAPSHOT_REQUIRED` | 在原项目准备固定数据，再预览并发布 |
 | `PREVIEW_CHANGED` | 用当前修订重新预览并确认 |
@@ -323,12 +322,13 @@ KPI 常用 4 行，大字或清单卡 5 行，图表 8 行，主图 10 行。保
 
 | 查什么 | 调用 | 取什么 |
 | --- | --- | --- |
-| 已有看板 | `dashboard_get` | 当前修订、组件 ID、数据引用、筛选消费者 |
+| Dashboard 清单 | `dashboard_get` | `dashboardId`、标题、页面顺序、默认页、发布与采集配置 |
+| 已有页面 | `page_get` | 当前修订、组件 ID、数据引用、筛选消费者 |
 | 字段与样本 | `dataset_preview(datasetId)` | 沿用写入回执的 `nextCalls`。默认 20 行，最多 100 行；行数看回执，分布查全量统计 |
 | 可绑定的图形 | `chart_recommend` | 要求筛选时传 `requiresFilterBinding: true`，检查 `requirements`、`cautions`、`bindingMode` |
 | 预设声明 | `chart_declarations` | 单项传 `code`，批量传 `codes`（1–8 项）。按声明填写 encoding |
-| 筛选结果 | `dashboard_view` | 传 `responseMode: "patch"`、`componentIds`、`includeEvidence: true`；临时条件复制完整筛选数组，仅改 `values` |
-| 明细、选项 | `component_data`、`dashboard_filter_options` | 按需分页。全部匹配行用 `dataset_export` |
+| 筛选结果 | `page_view` | 传 `responseMode: "patch"`、`componentIds`、`includeEvidence: true`；临时条件复制完整筛选数组，仅改 `values` |
+| 明细、选项 | `component_data`、`page_filter_options` | 按需分页。全部匹配行用 `dataset_export` |
 
 图表与卡型的字段及绑定目标取当前连接的 `chart_declarations`。自动求和指标标为 `unverified`，绑定前确认业务含义。
 
@@ -345,12 +345,12 @@ KPI 常用 4 行，大字或清单卡 5 行，图表 8 行，主图 10 行。保
 - SQLite 表挂接使用已配置的只读来源别名。日期和布尔值需要时显式声明字段类型。
 - 发布前确认原项目的固定数据版本。发布后如需定期更新，在原项目维护可选采集脚本，由目标工作区运行。
 - 配置编辑沿用不可变数据引用。数据集自身的 `version` 与看板的 `dataVersion` 分开；预览传回执中的 `expectedRevision`、`dataVersion`。恢复历史配置时使用该版引用。
-- `dashboard_view.tableStates` 按组件设置页码、页长、排序、关键词；`granularities` 设置粒度。完整表格导出传 `componentId`、筛选及列、排序、搜索条件。统计组件最多 5,000 条原始观测。
+- `page_view.tableStates` 按组件设置页码、页长、排序、关键词；`granularities` 设置粒度。完整表格导出传 `componentId`、筛选及列、排序、搜索条件。统计组件最多 5,000 条原始观测。
 - 标准作者项目中，`charts-project.json` 保存 Dashboard ID、页面顺序、默认页、发布与采集配置；`pages/<pageId>/page.json` 保存该页声明；`pages/<pageId>/sql/` 保存该页 SQL；`data/data.sqlite3` 记录 Dashboard 数据版本清单；`data/data.duckdb` 为所有 Page 共享的查询库。多个 Page 可直接查询同一 DuckDB 表，不新增 `shared/`。`datasets/`、`sql/`、`metrics/`、`assets/`、`collector/`、`scripts/` 和 `docs/` 为按需建议路径，产品不因目录约定自动创建、整理、搬移或清理。
 
 ## 原生筛选器配置
 
-用 `dashboard_get` 读取当前配置，再通过 `dashboard_submit` 的 `set_filters` 整体提交。保留未修改的筛选器、稳定 ID 和 `componentIds`。
+用 `page_get` 读取当前配置，再通过 `page_submit` 的 `set_filters` 整体提交。保留未修改的筛选器、稳定 ID 和 `componentIds`。
 
 ```json
 {
@@ -395,14 +395,14 @@ charts-design-runtime --project-root "/absolute/project" inspect-filters sales -
 
 加 `--check` 后，用同一数据版本计算两次，只改变目标筛选器。查看每个组件的前后行数、图表数据点数或指标值，以及变化、无匹配数据、被其他必选筛选阻止等结果。`--values` 是类型匹配的 JSON 数组，省略时用已保存值，选择筛选器没有保存值时取首个候选项。`--component` 可只检查一个组件。
 
-本机进程正在使用 DuckDB 时，可在已连接的 MCP 会话做同样的对照。用 `dashboard_get` 确定绑定，向 `dashboard_view` 传同一 `expectedRevision`、`dataVersion` 和目标 `componentIds`。保留其他筛选条件，第一次将目标筛选器的 `values` 设为 `[]` 并临时设 `required: false`，第二次传实际测试值。用 `computed.filterUnavailable` 和计算结果确认生效情况。
+本机进程正在使用 DuckDB 时，可在已连接的 MCP 会话做同样的对照。用 `page_get` 确定绑定，向 `page_view` 传同一 `expectedRevision`、`dataVersion` 和目标 `componentIds`。保留其他筛选条件，第一次将目标筛选器的 `values` 设为 `[]` 并临时设 `required: false`，第二次传实际测试值。用 `computed.filterUnavailable` 和计算结果确认生效情况。
 
 | 现象 | 快速检查 |
 | --- | --- |
 | 改筛选后某张图不动 | 用 `inspect-filters --filter … --component … --check` 查该图的声明和实际变化。结果相同可换一个能区分数据范围的测试值。 |
-| 搜不到一个筛选值 | 用 `dashboard_filter_options` 传相同的 `filters` 和搜索词。再用 `filters: []` 查看没有其他条件时是否存在；同时检查 `hiddenOptions` 和用户可选值清单。 |
+| 搜不到一个筛选值 | 用 `page_filter_options` 传相同的 `filters` 和搜索词。再用 `filters: []` 查看没有其他条件时是否存在；同时检查 `hiddenOptions` 和用户可选值清单。 |
 | 点图后联动范围不对 | 查源图的 `binding.categoryField`，再查目标图的数据集、字段类型和 `linkGroup`。页面筛选的 `componentIds` 只描述该筛选器的作用范围。 |
-| 筛选选项正常，结果为空 | 用 `dashboard_view` 带当前条件，只查受影响的 `componentIds`，查看 `computed.filterUnavailable`。有数据和布局问题时，再用 `dashboard_doctor` 查诊断。 |
+| 筛选选项正常，结果为空 | 用 `page_view` 带当前条件，只查受影响的 `componentIds`，查看 `computed.filterUnavailable`。有数据和布局问题时，再用 `page_doctor` 查诊断。 |
 
 ### 检查项目文件和数据来源
 
