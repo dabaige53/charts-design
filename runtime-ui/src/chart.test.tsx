@@ -17,6 +17,44 @@ describe("图表组件", () => {
       expect(series.every((item: { type: string }) => typeof item.type === "string"), definition.code).toBe(true);
     }
   });
+  // @wu-test type=behavior | scope=chartOption tooltipFields | protects=某种预设无法显示配置字段或配置改变系列和转表结果
+  it("adds the configured tooltip format to every registered preset", () => {
+    for (const preset of Object.values(definitions)) {
+      const config = { ...preset, tooltipMode:"replace", tooltipFields:[{ key:"city" }],
+        tooltipData:{ A:{ city:"上海" } } };
+      const option = chartOption(config);
+      expect(option.tooltip.formatter({name:"A"}), preset.code).toContain("city：上海");
+      expect(option.series.map((series: Config) => series.type)).toEqual(chartOption(preset).series.map((series: Config) => series.type));
+      expect(chartData(config)).toEqual(chartData(preset));
+    }
+  });
+
+  // @wu-test type=behavior | scope=chart tooltip formatter | protects=追加内容覆盖比较提示、遗漏零值或让文本字段被当成 HTML
+  it("preserves comparison content and displays ordered, safe rows for an active point", () => {
+    const config = { ...definitions.c07,
+      tooltipFields:[{ key:"city", label:"城市" }, { key:"baseline", label:"同期" }, { key:"ratio", label:"份额", metricId:"share" }],
+      tooltipData:[{ category:42, values:{ city:"<b>上海</b>", baseline:0, ratio:null } }],
+    };
+    const document = { manifest:{ components:{}, metrics:{ share:{ aggregation:"ratio" } } } } as unknown as Document;
+    const option = chartOption(config, "month", { document, id:"chart" });
+    const html = option.tooltip.formatter([
+      { name:"42", axisValue:"42", value:12, seriesName:"去年同期" },
+      { name:"42", axisValue:"42", value:17, seriesName:"本期" },
+    ]);
+    expect(html).toContain("去年同期");
+    expect(html).toContain(">12<");
+    expect(html).toContain(">17<");
+    expect(html).toContain("城市：&lt;b&gt;上海&lt;/b&gt;<br>同期：0<br>份额：不可比");
+    const pie = chartOption({
+      code:"custom-pie", renderer:"echarts",
+      echarts:{ tooltip:{ formatter:"{b}: {c}% 营收配比" }, series:[{ type:"pie", data:[{name:"A",value:25}] }] },
+      tooltipFields:[{ key:"city" }], tooltipData:{ A:{ city:"<b>上海</b>" } },
+    });
+    const pieHtml = pie.tooltip.formatter({ name:"A", value:25, $vars:["seriesName","name","value"] });
+    expect(pieHtml).toContain("A: 25% 营收配比");
+    expect(pieHtml).toContain("city：&lt;b&gt;上海&lt;/b&gt;");
+  });
+
   // @wu-test type=behavior | scope=chartData | protects=图表切换数据表时丢失明细或表头
   it("为预设示例生成明细和表头", () => {
     for (const definition of Object.values(definitions)) {

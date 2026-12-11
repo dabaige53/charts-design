@@ -7,6 +7,7 @@ import path from 'node:path';
 import {nativeRuntime} from '../../bin/native-runtime.js';
 import {aggregate,visibleRows,grouped,compatible,csv,formatComparison} from '../../runtime-ui/shared/engine.mjs';
 import {resolveOriginal} from '../../runtime-ui/shared/bindings.mjs';
+import {createStaticQuery} from '../../runtime-ui/shared/static-query.mjs';
 import {encodingRecords,encodingTable} from '../../runtime-ui/shared/encoding.mjs';
 import {applyEChartsOptions} from '../../runtime-ui/shared/echarts-options.mjs';
 
@@ -97,6 +98,31 @@ test('original bars and table use the same explicit filter without mutating the 
  const d=structuredClone(source);d.manifest.filters=[{componentIds:['bar'],field:'region',op:'in',values:['East']}];
  assert.deepEqual(resolveOriginal(d,'bar').data,{categories:['East'],values:[120]});assert.equal(d.manifest.components.bar.config.data.values[0],999);
 });
+// @wu-test type=integration | scope=browser chart tooltip binding | protects=浏览器端提示字段沿用上次筛选或把缺失属性当成首条记录
+test('tooltip fields follow the same browser-side filters as the plotted values', async () => {
+  const d = structuredClone(source);
+  d.manifest.components.bar.config.tooltipFields = [
+    { key:'share', metricId:'ratio' },
+    { key:'date', field:'date' },
+  ];
+  d.manifest.components.history = {
+    kind:'chart', datasetId:'ds', chartType:'bar', x:'region', measures:['revenue'],
+    config:{ tooltipFields:d.manifest.components.bar.config.tooltipFields },
+  };
+  const query = createStaticQuery(d);
+  const all = (await query.query({})).computed.components.bar;
+  assert.deepEqual(all.tooltipData[0], { category:'East', values:{ share:91/110, date:null } });
+  const filters = [{ componentIds:['bar','history'], field:'date', op:'in', values:['2026-02-01'] }];
+  const { bar:filtered, history } = (await query.query({filters})).computed.components;
+  assert.deepEqual(filtered.data, { categories:['East','West'], values:[20,35] });
+  assert.deepEqual(filtered.tooltipData, [
+    { category:'East', values:{ share:.1, date:'2026-02-01' } },
+    { category:'West', values:{ share:.7, date:'2026-02-01' } },
+  ]);
+  assert.deepEqual(history.tooltipData, filtered.tooltipData);
+  assert.equal(d.manifest.components.bar.config.tooltipData, undefined);
+});
+
 // @wu-test type=behavior | scope=KPI binding | protects=筛选后KPI沿用旧比例或旧同比
 test('original KPI ratio recomputes numerator/denominator',()=>{
  const d=structuredClone(source);d.manifest.components.kpi={kind:'legacy',family:'kpi',datasetId:'ds',config:{type:'mc01',value:'old',yoy:'+123%'},binding:{datasetId:'ds',measures:{value:'ratio'}}};

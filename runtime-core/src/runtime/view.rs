@@ -487,6 +487,35 @@ impl LocalView {
                 computed["components"][&key] = raw;
                 continue;
             }
+            let grain = binding
+                .filter(|b| family == "chart" && b["timeGrain"] == true)
+                .map(|_| {
+                    granularities
+                        .get(&key)
+                        .and_then(Value::as_str)
+                        .or_else(|| raw["defaultGranularity"].as_str())
+                        .unwrap_or("month")
+                        .to_owned()
+                });
+            let tooltip_category = if kind == "chart" {
+                c["x"].as_str()
+            } else {
+                binding.and_then(|b| b["categoryField"].as_str())
+            };
+            if let Some(category) = tooltip_category.filter(|_| raw.get("tooltipFields").is_some())
+            {
+                if let Some(data) = super::encoding::resolve_tooltip_data(
+                    self,
+                    &reference,
+                    &m["metrics"],
+                    &raw,
+                    category,
+                    &active,
+                    grain.as_deref(),
+                )? {
+                    raw["tooltipData"] = data;
+                }
+            }
             if binding.is_some() && raw.get("encoding").is_some() {
                 raw["data"] = json!({"records":super::encoding::resolve_encoding(self,&reference,&m,c,&active)?});
                 computed["components"][&key] = raw;
@@ -665,18 +694,6 @@ impl LocalView {
             }
             if let Some(b) = binding {
                 let category = b["categoryField"].as_str().unwrap_or("");
-                let grain = if b["timeGrain"].as_bool().unwrap_or(false) {
-                    Some(
-                        granularities
-                            .get(&key)
-                            .and_then(Value::as_str)
-                            .or_else(|| raw["defaultGranularity"].as_str())
-                            .unwrap_or("month")
-                            .to_string(),
-                    )
-                } else {
-                    None
-                };
                 if let Some(g) = &grain {
                     raw["defaultGranularity"] = json!(g);
                 }
@@ -846,6 +863,9 @@ impl LocalView {
                     self.aggregate(&reference, &definitions_value, &active, &groups, None)?;
                 hits += u64::from(hit);
                 computed["grouped"][&key]=json!(grouped.iter().map(|r|json!({"x":r[&groups[0]],"group":groups.get(1).map(|k|r[k].clone()),"values":definitions.keys().map(|k|(k.clone(),r[k].clone())).collect::<Map<_,_>>()})).collect::<Vec<_>>());
+                if raw.get("tooltipData").is_some() {
+                    computed["components"][&key] = raw;
+                }
             }
         }
         if include_filter_options {

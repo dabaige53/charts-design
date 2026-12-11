@@ -17,6 +17,24 @@
 | **MCP** | 日常创作、编辑、查询、发布和批注（`dashboard_init`/`dashboard_get`/`dashboard_update`、`page_*`、`workspace_*`） | 仅面向新版标准工作树；不暴露 `dashboard_migrate`、`dashboard_migration_rollback`、`backupId` 及旧草稿/文件快照工具。输入旧目录或非标准目录时返回 `INVALID_PROJECT_FORMAT`，原目录保持不变。 |
 | **CLI** | 与 MCP 共用同一 Rust Runtime，提供命令行初始化、查询、校验、导出、项目审计与服务启动 | 统一使用新版标准工作树模型，不维护旧目录或旧发布工作区迁移兼容层。 |
 
+### 图表悬停字段
+
+在图表的 `config.tooltipFields` 中按显示顺序列出字段。默认在原提示后追加。将 `config.tooltipMode` 设为 `replace` 可只显示类别和所选字段。通过 `chart_declarations` 查看图表配置结构。
+
+```json
+{
+  "tooltipFields": [
+    { "key": "city", "field": "city", "label": "城市" },
+    { "key": "sales", "metricId": "net_sales", "label": "净销量", "decimals": 0 },
+    { "key": "share", "metricId": "sales_share", "label": "销售份额", "format": "percent", "decimals": 1 }
+  ]
+}
+```
+
+- `metricId` 引用图表数据集中的已定义指标。提示采用当前筛选及时间粒度，默认继承指标名称、单位和格式。百分比以小数比例为输入，比如 `0.125` 显示为 `12.5%`。
+- `field` 引用同一数据集的字段。按悬停类别取唯一值。当前筛选下有多个值或值缺失时，显示「缺失」。零值按指定格式显示，无法计算的比率显示「不可比」。
+- 使用显式数据的预设和自由 ECharts 可在 `config.tooltipData` 中按类别提供字段值，例如 `{"上海":{"sales":80}}`。也可用从零起算的 `系列索引:数据项索引` 指定单个数据项，例如 `{"0:2":{"sales":80}}`。自由 ECharts 还可直接读取数据项上的同名属性。
+
 ## 目标工作树
 
 ### 作者项目

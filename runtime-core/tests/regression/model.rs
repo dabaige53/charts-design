@@ -382,6 +382,93 @@ fn dynamic_encoding_and_packed_records_preserve_category_series_and_attributes()
     assert_eq!(packed["rows"].as_array().unwrap().len(), records.len());
 }
 
+// @wu-test type=integration | scope=chart tooltip fields | protects=筛选后提示指标沿用旧值、零值被吞掉或专用字段混进图表系列
+#[test]
+fn chart_tooltip_fields_follow_filters_without_changing_series() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::new(root.path(), None).unwrap();
+    let mut doc = base();
+    doc["manifest"]["datasets"]["data"]["fields"]["active"] = json!({"type":"boolean"});
+    for row in doc["snapshot"]["datasets"]["data"].as_array_mut().unwrap() {
+        row["active"] = json!(false);
+    }
+    doc["manifest"]["metrics"]["share"] = json!({
+        "datasetId":"data","numerator":"amount","denominator":"prior","aggregation":"ratio",
+        "label":"Ratio","format":"percent","scale":"fraction","unit":"","definition":"Amount divided by baseline"
+    });
+    let fields = json!([
+        {"key":"baseline","metricId":"baseline"},
+        {"key":"ratio","metricId":"share"},
+        {"key":"product","field":"product"},
+        {"key":"active","field":"active"}
+    ]);
+    let mut config = original("c01");
+    config["tooltipFields"] = fields.clone();
+    doc = add(
+        &doc,
+        "bar",
+        json!({
+            "kind":"legacy","family":"chart","title":"Sales","datasetId":"data","config":config,
+            "binding":{"datasetId":"data","categoryTarget":"categories","categoryField":"region","measures":{"values":"total"}}
+        }),
+    );
+    let mut stacked = dynamic();
+    stacked["config"]["tooltipFields"] = fields.clone();
+    doc = add(&doc, "stacked", stacked);
+    doc = add(
+        &doc,
+        "history",
+        json!({
+            "kind":"chart","chartType":"bar","title":"Sales history","datasetId":"data","x":"region",
+            "measures":["total"],"config":{"tooltipFields":fields}
+        }),
+    );
+    doc = model::apply_operations(&doc, &[json!({"op":"set_filters","value":[
+        {"id":"product","field":"product","op":"in","values":[],"componentIds":["bar","stacked","history"]}
+    ]})]).unwrap();
+    let mut invalid = doc.clone();
+    invalid["manifest"]["components"]["bar"]["config"]["tooltipFields"][0]["metricId"] =
+        json!("unknown");
+    assert!(model::validate(&invalid).is_err());
+    let compact = store.compact(&doc).unwrap();
+    let view = LocalView::new(store.data.clone());
+    let initial = view.prepare(&compact, None, None, None).unwrap();
+    let components = &initial["computed"]["components"];
+    assert_eq!(
+        components["bar"]["data"],
+        json!({"categories":["East","West"],"values":[30.0,20.0]})
+    );
+    assert_eq!(
+        components["bar"]["tooltipData"],
+        json!([
+            {"category":"East","values":{"baseline":25.0,"ratio":1.2,"product":null,"active":false}},
+            {"category":"West","values":{"baseline":0.0,"ratio":null,"product":"A","active":false}}
+        ])
+    );
+    assert_eq!(
+        components["stacked"]["tooltipData"],
+        components["bar"]["tooltipData"]
+    );
+    let filter = json!([{
+        "id":"product","field":"product","op":"in","values":["A"],"componentIds":["bar","stacked","history"]
+    }]);
+    let filtered = view.prepare(&compact, Some(&filter), None, None).unwrap();
+    let components = &filtered["computed"]["components"];
+    assert_eq!(components["bar"]["data"]["values"], json!([12.0, 20.0]));
+    assert_eq!(
+        components["bar"]["tooltipData"][0],
+        json!({"category":"East","values":{"baseline":10.0,"ratio":1.2,"product":"A","active":false}})
+    );
+    assert_eq!(
+        components["stacked"]["tooltipData"],
+        components["bar"]["tooltipData"]
+    );
+    assert_eq!(
+        components["history"]["tooltipData"],
+        components["bar"]["tooltipData"]
+    );
+}
+
 // @wu-test type=boundary | scope=dynamic encoding validation | protects=unknown fields, nonadditive stacks and unbound tooltip or size values cannot produce misleading charts
 #[test]
 fn encoding_contract_rejects_unbound_values_and_incompatible_aggregations() {

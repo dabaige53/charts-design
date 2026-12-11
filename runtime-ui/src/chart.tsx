@@ -5,6 +5,7 @@ import { definitions } from "./charts";
 import { encodingOption } from "./charts/encoding";
 import { adaptOption } from "./charts/adaptive";
 import { encodingTable } from "../../runtime-ui/shared/encoding.mjs";
+import { format } from "../../runtime-ui/shared/engine.mjs";
 import { applyEChartsOptions } from "../../runtime-ui/shared/echarts-options.mjs";
 import { chartAnnotationRendered } from "./chart-annotation";
 import type { Config, Document } from "./types";
@@ -79,6 +80,84 @@ function tooltip(params: any) {
     ),
   ].join("\n");
 }
+
+function configuredTooltip(
+  value: Config,
+  config: Config,
+  option: Config,
+  context?: ChartContext,
+): Config {
+  const base = value.formatter;
+  const richText = value.renderMode === "richText";
+  const escape = richText ? text : echarts.format.encodeHTML;
+  const separator = richText ? "\n" : "<br>";
+  const manifest = context?.document.manifest;
+  const component = context && manifest?.components[context.id];
+  const datasetId = component?.datasetId;
+  const data = Array.isArray(config.tooltipData) ? undefined : config.tooltipData;
+  const boundRows = new Map<string, Config>(
+    Array.isArray(config.tooltipData)
+      ? config.tooltipData.map(({ category, values }) => [String(category), values])
+      : [],
+  );
+  const columns = config.tooltipFields.map((spec: Config) => {
+    const metric = spec.metricId && manifest?.metrics?.[spec.metricId];
+    const field = spec.field && datasetId && manifest?.datasets?.[datasetId]?.fields[spec.field];
+    return {
+      spec,
+      label: spec.label ?? metric?.label ?? field?.label ?? spec.key,
+      format: { ...metric, ...spec },
+      missing: ["ratio", "entity_ratio"].includes(metric?.aggregation) ? "不可比" : "缺失",
+    };
+  });
+  return {
+    ...value,
+    formatter: (params: Config | Config[]) => {
+      const points = Array.isArray(params) ? params : [params];
+      const point = points.find(item => item.data?.record) ?? points[0];
+      if (!point) return "";
+      const historicalCategory = component?.kind === "chart"
+        ? point.seriesType === "scatter" ? point.value?.[0]
+          : point.seriesType === "heatmap" ? option.xAxis?.data?.[point.value?.[0]]
+          : undefined
+        : undefined;
+      const category = point.data?.record?.category ?? historicalCategory ?? point.axisValue ??
+        tupleCategoryLabel(point.value) ?? point.name;
+      const categoryKey = category == null ? "" : String(category);
+      const pointKey = `${point.seriesIndex}:${point.dataIndex}`;
+      const row = boundRows.get(categoryKey) ?? (data && (
+        Object.hasOwn(data, pointKey) ? data[pointKey]
+        : Object.hasOwn(data, categoryKey) ? data[categoryKey] : undefined
+      ));
+      const lines = columns.map(({ spec, label, format: settings, missing }: Config) => {
+        const key = spec.key;
+        const datum = point.data;
+        const raw = row && Object.hasOwn(row, key) ? row[key]
+          : spec.metricId || spec.field ? null
+          : datum && Object.hasOwn(datum, key) ? datum[key]
+          : ["name", "seriesName", "value"].includes(key) ? point[key] : null;
+        const shown = raw == null ? missing
+          : typeof raw === "number" && settings.format !== "text" ? format(raw, settings)
+          : text(raw);
+        return `${escape(label)}：${escape(shown)}`;
+      });
+      let heading = categoryKey ? escape(categoryKey) : "";
+      if (config.tooltipMode !== "replace") {
+        if (typeof base === "function") {
+          heading = String(base(params));
+        } else if (typeof base === "string") {
+          const template = point.axisType?.startsWith("time")
+            ? echarts.time.format(point.axisValue, base, !!option.useUTC)
+            : base;
+          heading = echarts.format.formatTpl(template, params as Parameters<typeof echarts.format.formatTpl>[1], !richText);
+        } else {
+          heading = tooltip(params).split("\n").map(escape).join(separator);
+        }
+      }
+      return [heading, ...lines].filter(Boolean).join(separator);
+    },
+  };
+}
 function encodedOption(config: Config, context?: ChartContext): Config {
   if (!["r02", "c03", "r03", "k01", "f02"].includes(config.code))
     throw Error(`图表 ${config.code} 不支持当前动态编码`);
@@ -98,7 +177,15 @@ export function chartOption(
     ? encodedOption(config, context)
     : definition.optionBuilder(config.data, grain, tokens, config);
   const option = applyEChartsOptions(preset, config.echarts);
-  const secureTooltip = (value: Config = {}) => {
+  applyChartTooltip(option, config, context);
+  option.aria = { enabled: true, decal: { show: !!config.accessibleTexture } };
+  return option;
+}
+export function applyChartTooltip(option: Config, config: Config, context?: ChartContext): Config {
+  const secureTooltip = (original: Config = {}) => {
+    const value = config.tooltipFields?.length
+      ? configuredTooltip(original, config, option, context)
+      : original;
     const formatter = value.formatter;
     // Keep each chart's fields, units and layout; sanitize the final HTML at its boundary.
     return {
@@ -107,7 +194,9 @@ export function chartOption(
       ...(typeof formatter === "function"
         ? {
             formatter: (...args: any[]) =>
-              DOMPurify.sanitize(String(formatter(...args))),
+              config.tooltipFields?.length && value.renderMode === "richText"
+                ? String(formatter(...args))
+                : DOMPurify.sanitize(String(formatter(...args))),
           }
         : !formatter
           ? { renderMode: "richText", formatter: tooltip }
@@ -117,7 +206,6 @@ export function chartOption(
   option.tooltip = Array.isArray(option.tooltip)
     ? option.tooltip.map(secureTooltip)
     : secureTooltip(option.tooltip);
-  option.aria = { enabled: true, decal: { show: !!config.accessibleTexture } };
   return option;
 }
 export function chartData(

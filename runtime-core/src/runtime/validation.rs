@@ -81,6 +81,105 @@ pub fn validate_comparisons(c: &Value, path: &str) -> Result<()> {
         "KPI_COMPARISON_INVALID",
     )
 }
+fn validate_chart_tooltip(doc: &Value, c: &Value) -> Result<()> {
+    let config = &c["config"];
+    let Some(fields) = config.get("tooltipFields") else {
+        need(
+            config.get("tooltipMode").is_none() && config.get("tooltipData").is_none(),
+            "tooltipMode and tooltipData require tooltipFields",
+        )?;
+        return Ok(());
+    };
+    need(
+        c["family"].as_str().unwrap_or("chart") == "chart" && config["renderer"] != "html",
+        "tooltipFields requires a preset or ECharts chart",
+    )?;
+    need(
+        choice(config, "tooltipMode", "append", &["append", "replace"]),
+        "tooltipMode must be append or replace",
+    )?;
+    let fields = fields
+        .as_array()
+        .filter(|fields| !fields.is_empty())
+        .ok_or_else(|| {
+            Error::new(
+                "INVALID_DOCUMENT",
+                "tooltipFields must be a non-empty array",
+            )
+        })?;
+    let binding = &c["binding"];
+    let historical = c["kind"] == "chart";
+    let dataset = if historical {
+        &c["datasetId"]
+    } else {
+        &binding["datasetId"]
+    };
+    let manifest = &doc["manifest"];
+    let mut keys = HashSet::new();
+    for spec in fields {
+        let properties = object(spec, "Tooltip field must be an object")?;
+        let key = model::identifier(&spec["key"], "Tooltip field key")?;
+        need(keys.insert(key), "Tooltip field keys must be unique")?;
+        need(
+            properties.keys().all(|k| {
+                [
+                    "key", "metricId", "field", "label", "format", "decimals", "unit",
+                ]
+                .contains(&k.as_str())
+            }),
+            "Unknown tooltip field option",
+        )?;
+        need(
+            spec.get("label").is_none_or(Value::is_string)
+                && spec.get("unit").is_none_or(Value::is_string)
+                && spec
+                    .get("decimals")
+                    .is_none_or(|v| v.as_u64().is_some_and(|n| n <= 20))
+                && choice(spec, "format", "number", &["number", "percent", "text"]),
+            "Invalid tooltip field label, format, decimals or unit",
+        )?;
+        if let Some(metric) = spec.get("metricId") {
+            let id = metric.as_str().unwrap_or("");
+            need(
+                spec.get("field").is_none()
+                    && dataset.is_string()
+                    && manifest["metrics"]
+                        .get(id)
+                        .is_some_and(|m| m["datasetId"] == *dataset),
+                format!("Tooltip metric must belong to the bound dataset: {metric}"),
+            )?;
+        }
+        if let Some(field) = spec.get("field") {
+            need(
+                dataset.is_string(),
+                "Tooltip dataset fields require a binding",
+            )?;
+            model::field(
+                &manifest["datasets"][dataset.as_str().unwrap()],
+                field,
+                false,
+            )?;
+        }
+    }
+    if let Some(data) = config.get("tooltipData") {
+        need(
+            binding.is_null() && !historical,
+            "tooltipData is for charts with explicit data",
+        )?;
+        let categories = object(data, "tooltipData must map categories to field values")?;
+        need(
+            categories.values().all(|row| {
+                row.as_object().is_some_and(|row| {
+                    row.iter()
+                        .all(|(key, v)| keys.contains(key) && !v.is_array() && !v.is_object())
+                })
+            }),
+            "tooltipData entries must use configured keys and scalar values",
+        )?;
+    }
+    Ok(())
+}
+
 pub fn validate_original(c: &Value) -> Result<()> {
     let config = &c["config"];
     need(
@@ -1045,6 +1144,7 @@ pub fn validate(doc: &Value) -> Result<()> {
         }
         if kind == "legacy" {
             validate_original(c)?;
+            validate_chart_tooltip(doc, c)?;
             if !c["binding"].is_null() {
                 validate_binding(doc, c)?;
             }
@@ -1064,6 +1164,9 @@ pub fn validate(doc: &Value) -> Result<()> {
             }
         }
         if ["chart", "kpi"].contains(&kind) {
+            if kind == "chart" {
+                validate_chart_tooltip(doc, c)?;
+            }
             let measures = c["measures"]
                 .as_array()
                 .filter(|a| !a.is_empty())

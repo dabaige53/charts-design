@@ -23,7 +23,7 @@ import { Skeleton } from "./components/ui/skeleton";
 import { MetricCard } from "./metric";
 import { DataTable } from "./table";
 import { downloadPivot, PivotTable, type PivotResult } from "./pivot";
-import { EChartSurface, chartOption, chartData, palette } from "./chart";
+import { EChartSurface, applyChartTooltip, chartOption, chartData, palette } from "./chart";
 import { historicalOption, historicalData } from "./historical-chart";
 import { ChartToolbar, IconAction } from "./controls";
 import { browserDownload, csvBlob, type Download } from "./host";
@@ -84,10 +84,12 @@ function ChartBody({
   const customHtml = config.renderer === "html";
   const grouped = context.document.computed?.grouped?.[context.id];
   const option = useMemo(
-    () =>
-      customHtml ? null : historical
-        ? historicalOption(context.document, context.id, palette)
-        : chartOption(config, grain, context),
+    () => {
+      if (customHtml) return null;
+      if (!historical) return chartOption(config, grain, context);
+      const option = historicalOption(context.document, context.id, palette);
+      return config.tooltipFields ? applyChartTooltip(option, config, context) : option;
+    },
     [config, grain, context.document.manifest, context.id, grouped],
   );
   const data = useMemo(

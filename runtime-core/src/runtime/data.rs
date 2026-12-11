@@ -1193,7 +1193,14 @@ impl LocalData {
                 let mut row = Map::new();
                 for (i, key) in keys.iter().enumerate() {
                     let mut value = json_sql(record.get_ref(i)?)?;
-                    if i < groups.len() && fields[key]["type"] == "boolean" && !value.is_null() {
+                    let field = if i < groups.len() {
+                        Some(key.as_str())
+                    } else if metrics[key]["aggregation"] == "unique" {
+                        metrics[key]["field"].as_str()
+                    } else {
+                        None
+                    };
+                    if field.is_some_and(|name| fields[name]["type"] == "boolean") && !value.is_null() {
                         value = json!(value.as_i64().unwrap_or(0) != 0);
                     }
                     row.insert(key.clone(), value);

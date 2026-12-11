@@ -17,6 +17,20 @@ export function resolveOriginal(doc,id,granularity='month'){
     }
     return raw;
   }
+  if (raw.tooltipFields && (b || c.kind === 'chart')) {
+    const definitions = {};
+    for (const spec of raw.tooltipFields) {
+      if (spec.metricId) definitions[spec.key] = doc.manifest.metrics[spec.metricId];
+      else if (spec.field) definitions[spec.key] = { aggregation: 'unique', field: spec.field };
+    }
+    if (Object.keys(definitions).length) {
+      const groups = aggregateGroups(visibleRows(doc,id), [b?.categoryField ?? c.x], definitions, {
+        skipNull: true,
+        timeGrain: b?.timeGrain ? granularity : null,
+      });
+      raw.tooltipData = groups.map(group => ({ category: group.keys[0], values: group.values }));
+    }
+  }
   if(!b)return raw;
   if(raw.encoding){raw.data={records:encodingRecords(doc,id)};return raw;}
   const rows=visibleRows(doc,id),metrics=doc.manifest.metrics;

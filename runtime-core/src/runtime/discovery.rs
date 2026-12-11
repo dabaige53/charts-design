@@ -11,6 +11,30 @@ pub fn data() -> &'static Value {
     DATA.get_or_init(|| {
         let mut data: Value = serde_json::from_str(include_str!("../../resources/discovery.json"))
             .expect("packaged chart declarations");
+        let properties =
+            &mut data["declarations"]["legacy"]["families"]["chart"]["componentSchema"]
+                ["properties"]["config"]["properties"];
+        properties["tooltipFields"] = json!({
+            "type":"array","minItems":1,
+            "description":"Ordered hover rows. metricId selects a metric of the bound dataset; field selects a unique value per chart category after filtering. Otherwise key reads explicit tooltipData or a datum property.",
+            "items":{
+                "type":"object","required":["key"],"additionalProperties":false,
+                "not":{"required":["metricId","field"]},
+                "properties":{
+                    "key":{"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_-]{0,79}$"},
+                    "metricId":{"type":"string"},"field":{"type":"string"},
+                    "label":{"type":"string"},"format":{"enum":["number","percent","text"]},
+                    "decimals":{"type":"integer","minimum":0,"maximum":20},"unit":{"type":"string"}
+                }
+            },
+            "examples":[[{"key":"sales","metricId":"net_sales"},{"key":"city","field":"city","label":"城市"}]]
+        });
+        properties["tooltipMode"] = json!({"enum":["append","replace"],"default":"append"});
+        properties["tooltipData"] = json!({
+            "type":"object",
+            "description":"Explicit chart data only. Map a category, or a seriesIndex:dataIndex pair, to hover values by configured key.",
+            "additionalProperties":{"type":"object","additionalProperties":{"type":["string","number","boolean","null"]}}
+        });
         for example in data["examples"]
             .as_object_mut()
             .expect("packaged examples")

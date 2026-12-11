@@ -246,7 +246,10 @@ export function createStaticQuery(document,read){
         if(!calculate&&targets.size)page=calculateTableRows(page,presentation,false);
         // Isolate only the returned page and presentation, never the full dataset.
         computed.components[id]=structuredClone({...c.presentation,...c.config,columns,rows:calculateTableRows(page,presentation)});computed.tables[id]=state;
-      }else if(c.kind==='chart')computed.grouped[id]=grouped(doc,id);
+      }else if(c.kind==='chart'){
+        computed.grouped[id]=grouped(doc,id);
+        if(c.config?.tooltipFields) computed.components[id]=resolveOriginal(doc,id);
+      }
       else computed.components[id]=resolveOriginal(doc,id,args.granularities?.[id]||'month');
     }
     return {id:document.id,revision:document.revision,computed};
