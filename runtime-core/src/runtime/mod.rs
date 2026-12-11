@@ -6,6 +6,7 @@ pub mod cloud_assets;
 pub mod cloud_data;
 pub mod contract;
 mod dashboard_package;
+mod dashboard_package_check;
 mod dashboard_package_migration;
 pub mod data;
 pub mod dataset_authoring;

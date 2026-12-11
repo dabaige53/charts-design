@@ -114,7 +114,7 @@ fn has_table(db: &Connection, name: &str) -> Result<bool> {
     )?)
 }
 
-fn inventory(db: &Connection) -> Result<Vec<Value>> {
+pub(super) fn inventory(db: &Connection) -> Result<Vec<Value>> {
     let tracks_packages = has_table(db, "dashboard_packages")?;
     let mut statement = db.prepare(
         "SELECT id,revision,json_extract(document,'$.manifest.title') FROM boards ORDER BY id",

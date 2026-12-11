@@ -22,6 +22,7 @@ const COMMANDS: &[&str] = &[
     "migrate-project",
     "migrate-dashboard-packages",
     "migrate-publication-packages",
+    "check-dashboard-packages",
     "redesign-dashboard-project",
     "verify-dashboard-package",
     "serve-dashboard-package",
@@ -74,6 +75,8 @@ Authoring:
   catalog | contract
 
 Dashboard packages:
+  check-dashboard-packages (--project-root PATH | --path WORKSPACE)
+      Check current packages and report repair guidance without changing files.
   migrate-dashboard-packages --project-root PATH [--apply] [--available-only]
       Preview the migration for all dashboards in the project. Use --apply to write packages.
       Use --available-only to skip dashboards whose data is unavailable.
@@ -217,6 +220,7 @@ pub fn parse(args: &[String]) -> Result<Value> {
         "migrate-project" => &["source_root", "board", "apply"],
         "migrate-dashboard-packages" => &["apply", "available_only"],
         "migrate-publication-packages" => &["path", "apply"],
+        "check-dashboard-packages" => &["path"],
         "redesign-dashboard-project" => &["output"],
         "verify-dashboard-package" => &["path"],
         "serve-dashboard-package" => &["path", "port"],
@@ -427,6 +431,27 @@ pub fn run(args: &[String]) -> Result<()> {
     let options = parse(args)?;
     let command = string(&options, "command")?;
     match command {
+        "check-dashboard-packages" => {
+            let author = options["project_root"].is_string();
+            require(
+                author != options["path"].is_string(),
+                "check-dashboard-packages requires exactly one of --project-root or --path",
+                "INVALID_ARGUMENT",
+            )?;
+            let report = if author {
+                let root = required_path(&options, "project_root", "PROJECT_REQUIRED")?;
+                super::dashboard_package_check::author(&root)?
+            } else {
+                let root = required_path(&options, "path", "INVALID_ARGUMENT")?;
+                super::dashboard_package_check::publication(&root)?
+            };
+            println!("{report}");
+            return require(
+                report["ok"] == true,
+                "Package check found issues. See findings in the JSON report.",
+                "PACKAGE_CHECK_FAILED",
+            );
+        }
         "migrate-publication-packages" => {
             let root = required_path(&options, "path", "INVALID_ARGUMENT")?;
             println!(

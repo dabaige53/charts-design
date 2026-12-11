@@ -66,6 +66,24 @@ The authoring runtime keeps the current Page package. With unsaved changes, it a
 
 Publishing again activates the replacement and retires the superseded files. A Page that still has its own current reader link keeps a current package. The workspace removes unreferenced package directories when it starts.
 
+## Check package compliance
+
+```sh
+charts-design-core check-dashboard-packages --project-root /path/to/project
+charts-design-core check-dashboard-packages --path /path/to/workspace
+```
+
+The check reads the packages registered for current author revisions or active publications. It checks package paths, manifests, required files and DuckDB table definitions and row counts. For grouped publications it also checks the group manifest and entry Page. For a consistent result, use a workspace copy or run while there are no writes.
+
+The command returns a JSON report with the Page ID, path, reason and repair guidance for each finding. It exits with a nonzero status if it finds an issue. Run the same check again after making repairs.
+
+| Finding | Repair rule |
+| --- | --- |
+| Current Page has no registered package | Preview the migration for the environment. If the publication still embeds its data, first migrate query data. Apply the publication migration with the service stopped. |
+| Package is missing files, contains extra paths or uses symlinks | Rebuild or restore the complete directory. Keep definitions and data in the required files. Declare each SQL and collector file in the manifest and match its executable permissions. |
+| Package identity or group membership disagrees with the index or manifest | Restore the original Page ID and author revision. Register each group Page once and use a registered Page as the entry. Republish from the author project with the original share name to keep the reader links. |
+| DuckDB tables, fields or row counts disagree with the dataset definitions | Rebuild the package from verified source data so the DuckDB file and dataset definitions are generated together. |
+
 ## Migrate a local historical project
 
 Run the same commands for each project root. The first command reports every Page without writing a package. The second installs the current Page directories in that project. Use the `packageDirectory` in the receipt, relative to the project.

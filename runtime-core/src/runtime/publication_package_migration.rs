@@ -57,11 +57,7 @@ pub(super) fn migrate(root: &Path, apply: bool) -> Result<Value> {
     } else {
         TransactionBehavior::Deferred
     })?;
-    let has_package_path: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('current_boards') WHERE name='package_path')",
-        [],
-        |row| row.get(0),
-    )?;
+    let has_package_path = has_package_path(&tx)?;
 
     let mut pages = Vec::new();
     let mut new_package_root = None;
@@ -190,7 +186,15 @@ pub(super) fn migrate(root: &Path, apply: bool) -> Result<Value> {
     }))
 }
 
-fn snapshot_wal(index: &Path) -> Result<Option<tempfile::TempDir>> {
+pub(super) fn has_package_path(db: &Connection) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('current_boards') WHERE name='package_path')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+pub(super) fn snapshot_wal(index: &Path) -> Result<Option<tempfile::TempDir>> {
     let mut header = [0; 20];
     File::open(index)?.read_exact(&mut header)?;
     // SQLite marks WAL mode in header bytes 18 and 19. A read-only
@@ -200,11 +204,11 @@ fn snapshot_wal(index: &Path) -> Result<Option<tempfile::TempDir>> {
     }
 
     let snapshot = tempfile::tempdir()?;
-    fs::copy(index, snapshot.path().join(INDEX))?;
+    fs::copy(index, snapshot.path().join(index.file_name().unwrap()))?;
     let wal = index.with_extension("sqlite3-wal");
     if wal.try_exists()? {
         require_file(&wal)?;
-        fs::copy(wal, snapshot.path().join("current.sqlite3-wal"))?;
+        fs::copy(&wal, snapshot.path().join(wal.file_name().unwrap()))?;
     }
     Ok(Some(snapshot))
 }
