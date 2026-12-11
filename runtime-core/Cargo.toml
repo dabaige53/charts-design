@@ -1,6 +1,6 @@
 [package]
 name = "charts-design-core"
-version = "1.2.69"
+version = "2.0.0"
 edition = "2021"
 rust-version = "1.91.1"
 publish = false
