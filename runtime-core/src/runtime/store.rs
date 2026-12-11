@@ -104,6 +104,7 @@ pub(crate) fn sqlite_saved_queries(
     }
     Ok(json!({"queries":queries}))
 }
+#[derive(Clone)]
 pub struct Store {
     pub root: PathBuf,
     pub path: PathBuf,
@@ -111,6 +112,7 @@ pub struct Store {
     pub runtime_root: PathBuf,
     pub config: Value,
     pub data: LocalData,
+    author_input: Option<LocalData>,
     pub database: Option<CloudDatabase>,
     pub project: String,
     pub cos_enabled: bool,
@@ -118,13 +120,13 @@ pub struct Store {
 }
 impl Store {
     pub fn new(root: &Path, project: Option<&Path>) -> Result<Self> {
-        Self::new_with_data_root(root, project, None)
+        Self::new_with_data(root, project, None)
     }
 
-    pub(super) fn new_with_data_root(
+    pub(super) fn new_with_data(
         root: &Path,
         project: Option<&Path>,
-        data_root: Option<&Path>,
+        data: Option<LocalData>,
     ) -> Result<Self> {
         super::publication::check_draft_path(root)?;
         if let Some(project) = project {
@@ -167,6 +169,7 @@ impl Store {
                 runtime_root,
                 config,
                 data,
+                author_input: None,
                 database: Some(database),
                 project,
                 cos_enabled,
@@ -204,13 +207,25 @@ impl Store {
         } else {
             runtime_root.clone()
         };
-        let data_root = data_root.map(Path::to_path_buf).unwrap_or_else(|| {
-            project_root
-                .as_ref()
-                .map(|p| p.join("data"))
-                .unwrap_or_else(|| root.clone())
-        });
-        let data = LocalData::new_query_store(&data_root)?;
+        let data = match data {
+            Some(data) => data,
+            None => {
+                let data_root = project_root.as_ref().map_or_else(
+                    || root.clone(),
+                    |path| {
+                        let legacy = path.join("data");
+                        if legacy.join("data.sqlite3").is_file()
+                            || legacy.join("data.duckdb").is_file()
+                        {
+                            legacy
+                        } else {
+                            runtime_root.join("dataset-input")
+                        }
+                    },
+                );
+                LocalData::new_query_store(&data_root)?
+            }
+        };
         let store = Self {
             path: root.join("dashboards.sqlite3"),
             root,
@@ -223,6 +238,7 @@ impl Store {
             runtime_root,
             config,
             data,
+            author_input: None,
             database: None,
             cos_enabled: false,
             versions_initialized: OnceLock::new(),
@@ -231,6 +247,12 @@ impl Store {
         db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS boards(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,document TEXT NOT NULL);CREATE TABLE IF NOT EXISTS revisions(board_id TEXT NOT NULL,revision INTEGER NOT NULL,created_at TEXT NOT NULL,action TEXT NOT NULL,document TEXT NOT NULL,PRIMARY KEY(board_id,revision));")?;
         if store.is_project() {
             db.execute_batch("CREATE TABLE IF NOT EXISTS checkpoint_meta(board_id TEXT,revision INTEGER,name TEXT,published INTEGER DEFAULT 0,PRIMARY KEY(board_id,revision));CREATE TABLE IF NOT EXISTS batches(board_id TEXT PRIMARY KEY,batch_id TEXT,base_revision INTEGER);CREATE TABLE IF NOT EXISTS annotations(board_id TEXT PRIMARY KEY,payload TEXT);CREATE TABLE IF NOT EXISTS annotation_events(board_id TEXT,at TEXT,revision INTEGER,payload TEXT);CREATE INDEX IF NOT EXISTS annotation_events_board ON annotation_events(board_id);")?;
+            db.execute_batch(
+                "CREATE TABLE IF NOT EXISTS dashboard_packages (
+                    board_id TEXT NOT NULL, revision INTEGER NOT NULL, directory TEXT NOT NULL,
+                    PRIMARY KEY(board_id, revision)
+                )",
+            )?;
         }
         #[cfg(unix)]
         {
@@ -253,6 +275,46 @@ impl Store {
     }
     pub fn is_project(&self) -> bool {
         self.project_root.is_some()
+    }
+    pub(super) fn needs_authoring_data(&self) -> bool {
+        self.is_project() && self.database.is_none() && self.author_input.is_none()
+    }
+    pub(super) fn with_authoring_data(&self) -> Result<Self> {
+        let mut store = self.clone();
+        store.data = LocalData::temporary_query_store(&self.runtime_root)?;
+        store.author_input = Some(self.data.clone());
+        Ok(store)
+    }
+    pub(super) fn mount_authoring_package(
+        &self,
+        directory: Option<&Path>,
+        document: &Value,
+    ) -> Result<()> {
+        if let Some(directory) = directory.filter(|_| self.author_input.is_some()) {
+            self.data.mount_dashboard_package(directory, document)?;
+        }
+        Ok(())
+    }
+    fn mount_authoring_inputs(&self, references: &[Value]) -> Result<()> {
+        let Some(input) = &self.author_input else {
+            return Ok(());
+        };
+        let mut imported = Vec::new();
+        for reference in references {
+            let version = super::service::string(reference, "version")?;
+            if self.data.find_local_reference(version)?.is_none() {
+                let stored = input.describe(version)?;
+                require(
+                    stored == *reference,
+                    "Local data reference does not match its immutable version",
+                    "INVALID_DOCUMENT",
+                )?;
+                imported.push(stored);
+            }
+        }
+        let root = input.root.as_deref().expect("local author input directory");
+        self.data
+            .mount_query_references(&root.join("data.duckdb"), &imported)
     }
     pub fn connect(&self) -> Result<Connection> {
         require(
@@ -449,19 +511,9 @@ impl Store {
             .as_object_mut()
             .unwrap()
             .retain(|k, _| names.contains(k));
-        for reference in doc["snapshot"]["datasetRefs"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(_, v)| v)
-            .chain(
-                doc["snapshot"]["componentDataRefs"]
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .map(|(_, v)| v),
-            )
-        {
+        let references = super::data::query_references(&doc);
+        self.mount_authoring_inputs(&references)?;
+        for reference in &references {
             let version = reference["version"].as_str().ok_or_else(|| {
                 Error::new(
                     "INVALID_DOCUMENT",
@@ -582,6 +634,9 @@ impl Store {
     }
     pub fn create(&self, board: &str, title: &str, document: Option<&Value>) -> Result<Value> {
         model::check_identifier(board)?;
+        if self.needs_authoring_data() {
+            return self.with_authoring_data()?.create(board, title, document);
+        }
         let mut doc = if let Some(doc) = document {
             doc.clone()
         } else {
@@ -626,7 +681,9 @@ impl Store {
             let mut n = notes(&doc);
             self.save_notes(&tx, &doc, &mut n, None, document.is_some())?;
         }
+        let package = self.stage_dashboard_package(&tx, &doc)?;
         tx.commit()?;
+        Self::keep_dashboard_package(package);
         if self.is_project() {
             self.sync_mirrors(board, true, true, true, None, false)?;
             self.get(board, true)
@@ -639,20 +696,22 @@ impl Store {
         if let Some(db) = &self.database {
             return self.decode(&db.call("get", &self.project, &json!({"board":board}))?);
         }
-        let db = self.connect()?;
-        let stored: Option<String> = db
-            .query_row("SELECT document FROM boards WHERE id=?", [board], |r| {
-                r.get(0)
-            })
-            .optional()?;
-        let mut doc = parse(
-            stored
-                .ok_or_else(|| Error::new("NOT_FOUND", "Dashboard not found").with_status(404))?,
-        )?;
+        let mut db = self.connect()?;
+        let tx = db.transaction()?;
+        let (revision, stored) = Self::read_board_document(&tx, board)?
+            .ok_or_else(|| Error::new("NOT_FOUND", "Dashboard not found").with_status(404))?;
+        let directory = self.dashboard_package_at(&tx, board, revision)?;
+        let mut doc = Self::package_document(board, revision, stored, directory.as_deref())?;
         if self.is_project() {
-            doc["manifest"]["annotations"] = Self::read_notes(&db, board)?;
+            doc["manifest"]["annotations"] = Self::read_notes(&tx, board)?;
         }
+        tx.commit()?;
         if hydrate {
+            if let Some(directory) = directory {
+                let mut store = self.clone();
+                store.data = LocalData::dashboard_package(&directory.join("data.duckdb"), &doc)?;
+                return store.compatible(&doc);
+            }
             self.compatible(&doc)
         } else {
             Ok(doc)
@@ -685,6 +744,200 @@ impl Store {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?)
+    }
+
+    pub(super) fn dashboard_package(
+        &self,
+        board: &str,
+        revision: Option<i64>,
+    ) -> Result<Option<PathBuf>> {
+        if !self.is_project() || self.database.is_some() {
+            return Ok(None);
+        }
+        let db = self.connect()?;
+        match revision.or(Self::read_board_revision(&db, board)?) {
+            Some(revision) => self.dashboard_package_at(&db, board, revision),
+            None => Ok(None),
+        }
+    }
+
+    fn dashboard_package_at(
+        &self,
+        db: &Connection,
+        board: &str,
+        revision: i64,
+    ) -> Result<Option<PathBuf>> {
+        if !self.is_project() || self.database.is_some() {
+            return Ok(None);
+        }
+        let directory: Option<String> = db
+            .query_row(
+                "SELECT directory FROM dashboard_packages WHERE board_id=? AND revision=?",
+                params![board, revision],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(directory.map(|directory| self.root.join(directory)))
+    }
+
+    fn package_document(
+        board: &str,
+        revision: i64,
+        stored: String,
+        directory: Option<&Path>,
+    ) -> Result<Value> {
+        let Some(directory) = directory else {
+            return parse(stored);
+        };
+        let document = super::dashboard_package::load(directory)?.document;
+        require(
+            document["id"] == board && document["revision"] == revision,
+            "Dashboard package identity does not match the project index",
+            "INVALID_DOCUMENT",
+        )?;
+        Ok(document)
+    }
+
+    pub(super) fn stage_dashboard_package(
+        &self,
+        db: &Connection,
+        document: &Value,
+    ) -> Result<Option<tempfile::TempDir>> {
+        let Some(project_root) = self
+            .project_root
+            .as_deref()
+            .filter(|_| self.database.is_none())
+        else {
+            return Ok(None);
+        };
+        let board = super::service::string(document, "id")?;
+        let revision = revision_from(document)?;
+        let previous: Option<String> = db
+            .query_row(
+                "SELECT directory FROM dashboard_packages WHERE board_id=? AND revision<=?
+                 ORDER BY revision DESC LIMIT 1",
+                params![board, revision],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let previous = previous.map(|directory| self.root.join(directory));
+        let prior_bundle = previous
+            .as_deref()
+            .map(super::dashboard_package::load)
+            .transpose()?;
+        let mut document = document.clone();
+        document["manifest"]
+            .as_object_mut()
+            .unwrap()
+            .remove("annotations");
+        let snapshot = previous.as_deref().filter(|_| {
+            prior_bundle.as_ref().is_some_and(|bundle| {
+                ["datasetRefs", "componentDataRefs"]
+                    .iter()
+                    .all(|key| bundle.document["snapshot"][key] == document["snapshot"][key])
+            })
+        });
+        let bundle = super::publication::author_bundle(
+            project_root,
+            &self.project,
+            super::publication::ensure_origin(db)?,
+            document,
+            prior_bundle,
+        )?;
+        let parent = self.root.join(board).join("packages");
+        fs::create_dir_all(&parent)?;
+        let directory = tempfile::Builder::new()
+            .prefix(&format!("current-r{revision}-"))
+            .rand_bytes(16)
+            .tempdir_in(&parent)?;
+        super::dashboard_package::write_with_snapshot(
+            directory.path(),
+            &bundle,
+            &self.data,
+            snapshot,
+        )?;
+        let relative = directory
+            .path()
+            .strip_prefix(&self.root)
+            .expect("package below dashboard root");
+        db.execute(
+            "INSERT INTO dashboard_packages VALUES (?,?,?) ON CONFLICT(board_id,revision)
+             DO UPDATE SET directory=excluded.directory",
+            params![
+                board,
+                revision,
+                relative
+                    .to_str()
+                    .expect("dashboard package names are UTF-8")
+            ],
+        )?;
+        Ok(Some(directory))
+    }
+
+    pub(super) fn keep_dashboard_package(package: Option<tempfile::TempDir>) {
+        if let Some(directory) = package {
+            let _ = directory.keep();
+        }
+    }
+
+    fn retire_author_packages(&self, board: &str) {
+        if let Err(error) = self.remove_superseded_packages(board) {
+            eprintln!(
+                "Author package cleanup for {board} failed: {}",
+                error.message
+            );
+        }
+    }
+
+    fn remove_superseded_packages(&self, board: &str) -> Result<()> {
+        if !self.is_project() || self.database.is_some() {
+            return Ok(());
+        }
+        let parent = Path::new(board).join("packages");
+        let directory = self.root.join(&parent);
+        if !directory.is_dir() || directory.canonicalize()? != directory {
+            return Ok(());
+        }
+        let mut db = self.connect()?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let kept = {
+            let mut statement = tx.prepare(
+                "SELECT directory FROM dashboard_packages WHERE board_id=?1 AND revision IN (
+                     (SELECT revision FROM boards WHERE id=?1),
+                     (SELECT max(revision) FROM revisions WHERE board_id=?1)
+                 )",
+            )?;
+            let rows = statement.query_map([board], |row| row.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<HashSet<_>>>()?
+        };
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let Some((revision, suffix)) = name
+                .strip_prefix("current-r")
+                .and_then(|s| s.split_once('-'))
+            else {
+                continue;
+            };
+            let managed = revision.parse::<i64>().is_ok()
+                && suffix.len() == 16
+                && suffix.bytes().all(|b| b.is_ascii_alphanumeric());
+            let relative = parent.join(name);
+            if managed && entry.file_type()?.is_dir() && !kept.contains(relative.to_str().unwrap())
+            {
+                fs::remove_dir_all(entry.path())?;
+            }
+        }
+        tx.execute(
+            "DELETE FROM dashboard_packages WHERE board_id=?1
+               AND directory GLOB ?2
+               AND revision <> (SELECT revision FROM boards WHERE id=?1)
+               AND revision <> coalesce((SELECT max(revision) FROM revisions WHERE board_id=?1), -1)",
+            params![board, format!("{board}/packages/current-r*")],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
     pub fn revision(&self, board: &str) -> Result<i64> {
         model::check_identifier(board)?;
@@ -724,8 +977,12 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?;
-        let mut doc =
-            parse(stored.ok_or_else(|| Error::new("NO_SAVED_VERSION", "暂无已保存版本"))?)?;
+        let stored = stored.ok_or_else(|| Error::new("NO_SAVED_VERSION", "暂无已保存版本"))?;
+        let mut doc = parse(stored)?;
+        let revision = revision_from(&doc)?;
+        if let Some(directory) = self.dashboard_package_at(&tx, board, revision)? {
+            doc = super::dashboard_package::load(&directory)?.document;
+        }
         if self.is_project() {
             doc["manifest"]["annotations"] = Self::read_notes(&tx, board)?;
         }
@@ -1018,13 +1275,25 @@ impl Store {
                 expected_annotations,
             );
         }
+        if self.needs_authoring_data() {
+            return self.with_authoring_data()?.mutate(
+                board,
+                expected,
+                operations,
+                restore_revision,
+                use_current_data,
+                expected_annotations,
+            );
+        }
         let mut db = self.connect()?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let row = Self::read_board_document(&tx, board)?;
         let (revision, raw_current) =
             row.ok_or_else(|| Error::new("NOT_FOUND", "Dashboard not found").with_status(404))?;
         require(revision==expected,format!("Expected revision {expected}; current revision is {revision}. Reload before editing."),"REVISION_CONFLICT")?;
-        let mut current = parse(raw_current)?;
+        let directory = self.dashboard_package_at(&tx, board, revision)?;
+        let mut current =
+            Self::package_document(board, revision, raw_current, directory.as_deref())?;
         if self.is_project() {
             current["manifest"]["annotations"] = Self::read_notes(&tx, board)?;
         }
@@ -1044,6 +1313,7 @@ impl Store {
                 "ANNOTATION_CONFLICT",
             )?;
         }
+        let mut source_package = directory.clone();
         let mut doc = if let Some(old) = restore_revision {
             let mut stored: Option<String> = tx
                 .query_row(
@@ -1065,6 +1335,8 @@ impl Store {
                 restored["manifest"]["annotations"] = previous.clone();
                 if use_current_data {
                     restored["snapshot"] = current["snapshot"].clone();
+                } else {
+                    source_package = self.dashboard_package_at(&tx, board, old)?;
                 }
             }
             restored
@@ -1078,6 +1350,12 @@ impl Store {
             changed
         };
         if self.is_project() {
+            if source_package == directory {
+                self.mount_authoring_package(directory.as_deref(), &current)?;
+            } else if let Some(source_package) = source_package.as_deref() {
+                let bundle = super::dashboard_package::load(source_package)?;
+                self.mount_authoring_package(Some(source_package), &bundle.document)?;
+            }
             doc["revision"] = json!(expected);
             doc = self.compact(&doc)?;
             if equivalent_json(&doc, &current) {
@@ -1095,13 +1373,21 @@ impl Store {
                 .as_object_mut()
                 .unwrap()
                 .remove("annotations");
-            if expected_annotations.is_none() {
+            let package = if expected_annotations.is_none() {
                 tx.execute(
                     "UPDATE boards SET revision=?,document=? WHERE id=?",
                     params![expected + 1, raw(&stored)?, board],
                 )?;
-            }
+                self.stage_dashboard_package(&tx, &stored)?
+            } else {
+                None
+            };
             tx.commit()?;
+            let saved_package = package.is_some();
+            Self::keep_dashboard_package(package);
+            if saved_package {
+                self.retire_author_packages(board);
+            }
             self.sync_mirrors(
                 board,
                 expected_annotations.is_none(),
@@ -1267,6 +1553,7 @@ impl Store {
             }
             tx.execute("DELETE FROM batches WHERE board_id=?", [board])?;
             tx.commit()?;
+            self.retire_author_packages(board);
             self.sync_mirrors(board, false, false, true, Some(&[expected]), false)?;
         }
         Ok(json!({"dashboardId":board,"revision":expected,"name":name,"published":published}))
@@ -1481,6 +1768,9 @@ impl Store {
             "ALREADY_MIGRATED",
         )?;
         model::check_identifier(board)?;
+        if self.needs_authoring_data() {
+            return self.with_authoring_data()?.migrate(board, expected);
+        }
         let backup_id = format!("{board}-{}", uuid::Uuid::new_v4().simple());
         let folder = self.root.join("backups");
         fs::create_dir_all(&folder)?;
@@ -1503,21 +1793,31 @@ impl Store {
             &folder.join(format!("{backup_id}.json")),
             &json!({"board":{"id":board,"revision":revision,"document":document},"revisions":revisions}),
         )?;
-        let mut current = self.compact(&parse(document)?)?;
+        let directory = self.dashboard_package_at(&tx, board, revision)?;
+        let current = parse(document)?;
+        self.mount_authoring_package(directory.as_deref(), &current)?;
+        let mut current = self.compact(&current)?;
         current["snapshot"]["localMode"] = json!(true);
         tx.execute(
             "UPDATE boards SET document=? WHERE id=?",
             params![raw(&current)?, board],
         )?;
         for old in &revisions {
+            let revision = old["revision"].as_i64().expect("stored revision");
+            if self.dashboard_package_at(&tx, board, revision)?.is_some() {
+                continue;
+            }
             let old_doc = parse(old["document"].as_str().unwrap_or("").to_owned())?;
             let doc = self.compact(&old_doc)?;
             tx.execute(
                 "UPDATE revisions SET document=? WHERE board_id=? AND revision=?",
-                params![raw(&doc)?, board, old["revision"].as_i64().unwrap_or(0)],
+                params![raw(&doc)?, board, revision],
             )?;
         }
+        let package = self.stage_dashboard_package(&tx, &current)?;
         tx.commit()?;
+        Self::keep_dashboard_package(package);
+        self.retire_author_packages(board);
         self.sync_mirrors(board, true, true, true, None, true)?;
         Ok(json!({"backupId":backup_id,"revision":expected,"revisionsMigrated":revisions.len()}))
     }
@@ -1527,6 +1827,11 @@ impl Store {
             "Local SQLite migration backups are not cloud revisions",
             "UNSUPPORTED_OPERATION",
         )?;
+        if self.needs_authoring_data() {
+            return self
+                .with_authoring_data()?
+                .rollback_migration(board, expected, backup_id);
+        }
         require(
             backup_id.starts_with(&format!("{board}-"))
                 && backup_id
@@ -1557,8 +1862,13 @@ impl Store {
             "REVISION_CONFLICT",
         )?;
         let mut doc = parse(old["document"].as_str().unwrap_or("").to_owned())?;
+        let directory = self.dashboard_package_at(&tx, board, revision_from(&doc)?)?;
+        self.mount_authoring_package(directory.as_deref(), &doc)?;
         doc["revision"] = json!(expected + 1);
         model::validate(&doc)?;
+        if self.author_input.is_some() {
+            doc = self.compact(&doc)?;
+        }
         let raw = raw(&doc)?;
         tx.execute(
             "UPDATE boards SET revision=?,document=? WHERE id=?",
@@ -1568,7 +1878,10 @@ impl Store {
             "INSERT INTO revisions VALUES(?,?,?,?,?)",
             params![board, expected + 1, utcnow(), "migration-rollback", raw],
         )?;
+        let package = self.stage_dashboard_package(&tx, &doc)?;
         tx.commit()?;
+        Self::keep_dashboard_package(package);
+        self.retire_author_packages(board);
         Ok(doc)
     }
 }

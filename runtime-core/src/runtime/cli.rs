@@ -11,16 +11,26 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeSet,
     fs,
-    io::{self, Read},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
+const REDESIGN_PROMPT: &str =
+    include_str!("../../../docs/migrations/redesign-dashboard-project-prompt.md");
+
 const COMMANDS: &[&str] = &[
     "init",
     "migrate-project",
+    "migrate-dashboard-packages",
+    "migrate-publication-packages",
+    "check-dashboard-packages",
+    "redesign-dashboard-project",
+    "verify-dashboard-package",
+    "serve-dashboard-package",
     "migrate-query-data",
     "list",
     "get",
     "inspect-filters",
+    "audit-project",
     "validate",
     "history",
     "patch",
@@ -52,6 +62,7 @@ Authoring:
   init ID [--title TITLE] [--mode dashboard|report] [--demo]
   list | get ID | validate ID | history ID
   inspect-filters ID [--filter FILTER_ID] [--component COMPONENT_ID] [--check [--values JSON_ARRAY]]
+  audit-project --project-root PATH
   validate --file DOCUMENT.json
   patch ID --expected REVISION --file OPERATIONS.json
   submit ID --file OPERATIONS.json (--title TITLE | --expected REVISION)
@@ -62,6 +73,19 @@ Authoring:
   migrate-project --source-root PATH --board ID [--board ID] [--apply]
   export ID --output PATH [--format html|json|csv] [--dataset ID|--component ID]
   catalog | contract
+
+Dashboard packages:
+  check-dashboard-packages (--project-root PATH | --path WORKSPACE)
+      Check current packages and report repair guidance without changing files.
+  migrate-dashboard-packages --project-root PATH [--apply] [--available-only]
+      Preview the migration for all dashboards in the project. Use --apply to write packages.
+      Use --available-only to skip dashboards whose data is unavailable.
+  migrate-publication-packages --path ROOT [--apply]
+      Preview the publication workspace migration. Stop the publication service before using --apply.
+  redesign-dashboard-project --project-root PATH [--output FILE]
+      Print a redesign prompt. Use --output to write it to a new file instead.
+  verify-dashboard-package --path DIRECTORY
+  serve-dashboard-package --path DIRECTORY [--port 8765]
 
 Services and transfer:
   serve [--port 8765] [--dashboard ID] [--view] [--idle-timeout 60]
@@ -102,6 +126,7 @@ pub fn parse(args: &[String]) -> Result<Value> {
             if [
                 "demo",
                 "apply",
+                "available-only",
                 "view",
                 "stateless",
                 "insecure-no-auth",
@@ -193,6 +218,12 @@ pub fn parse(args: &[String]) -> Result<Value> {
     let specifics: &[&str] = match command.as_str() {
         "init" => &["title", "demo", "mode"],
         "migrate-project" => &["source_root", "board", "apply"],
+        "migrate-dashboard-packages" => &["apply", "available_only"],
+        "migrate-publication-packages" => &["path", "apply"],
+        "check-dashboard-packages" => &["path"],
+        "redesign-dashboard-project" => &["output"],
+        "verify-dashboard-package" => &["path"],
+        "serve-dashboard-package" => &["path", "port"],
         "patch" => &["expected", "file"],
         "submit" => &["expected", "file", "title"],
         "restore" => &["expected", "revision"],
@@ -309,6 +340,66 @@ fn path(value: &str) -> Result<PathBuf> {
         std::env::current_dir()?.join(expanded)
     })
 }
+fn required_path(options: &Value, option: &str, code: &str) -> Result<PathBuf> {
+    let value = options[option]
+        .as_str()
+        .filter(|value| !value.is_empty() && !value.starts_with("--"))
+        .ok_or_else(|| {
+            let command = options["command"].as_str().unwrap();
+            let flag = option.replace('_', "-");
+            Error::new(code, format!("{command} requires --{flag} with a path"))
+        })?;
+    path(value)
+}
+
+fn redesign_prompt(project: &Path, output: Option<&str>) -> Result<()> {
+    let audit = super::project_audit::audit(project)?;
+    let context = serde_json::to_string_pretty(&audit)?;
+    let prompt = format!(
+        "{}\n\n```json\n{context}\n```\n",
+        REDESIGN_PROMPT.trim_end()
+    );
+    let Some(output) = output else {
+        io::stdout().lock().write_all(prompt.as_bytes())?;
+        return Ok(());
+    };
+
+    require(
+        !output.is_empty() && !output.starts_with("--"),
+        "--output requires a new file path",
+        "INVALID_ARGUMENT",
+    )?;
+    let output = path(output)?;
+    let write_error = |error: io::Error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            Error::new(
+                "OUTPUT_EXISTS",
+                format!(
+                    "Output '{}' already exists. Choose a new --output file.",
+                    output.display()
+                ),
+            )
+        } else {
+            Error::new(
+                "IO_ERROR",
+                format!(
+                    "Cannot write '{}' ({error}). Choose a new file in a writable directory.",
+                    output.display()
+                ),
+            )
+            .with_status(500)
+        }
+    };
+    let parent = output
+        .parent()
+        .ok_or_else(|| Error::new("INVALID_PATH", "--output must name a new file"))?;
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(write_error)?;
+    file.write_all(prompt.as_bytes()).map_err(write_error)?;
+    file.persist_noclobber(&output)
+        .map_err(|error| write_error(error.error))?;
+    Ok(())
+}
+
 fn json_input(name: &str) -> Result<Value> {
     let mut bytes = Vec::new();
     if name == "-" {
@@ -339,6 +430,61 @@ pub fn run(args: &[String]) -> Result<()> {
     }
     let options = parse(args)?;
     let command = string(&options, "command")?;
+    match command {
+        "check-dashboard-packages" => {
+            let author = options["project_root"].is_string();
+            require(
+                author != options["path"].is_string(),
+                "check-dashboard-packages requires exactly one of --project-root or --path",
+                "INVALID_ARGUMENT",
+            )?;
+            let report = if author {
+                let root = required_path(&options, "project_root", "PROJECT_REQUIRED")?;
+                super::dashboard_package_check::author(&root)?
+            } else {
+                let root = required_path(&options, "path", "INVALID_ARGUMENT")?;
+                super::dashboard_package_check::publication(&root)?
+            };
+            println!("{report}");
+            return require(
+                report["ok"] == true,
+                "Package check found issues. See findings in the JSON report.",
+                "PACKAGE_CHECK_FAILED",
+            );
+        }
+        "migrate-publication-packages" => {
+            let root = required_path(&options, "path", "INVALID_ARGUMENT")?;
+            println!(
+                "{}",
+                super::publication_package_migration::migrate(&root, options["apply"] == true)?
+            );
+            return Ok(());
+        }
+        "redesign-dashboard-project" => {
+            return redesign_prompt(
+                &required_path(&options, "project_root", "PROJECT_REQUIRED")?,
+                options["output"].as_str(),
+            );
+        }
+        "verify-dashboard-package" => {
+            let package = required_path(&options, "path", "INVALID_ARGUMENT")?;
+            println!("{}", super::dashboard_package::inspect(&package)?);
+            return Ok(());
+        }
+        "serve-dashboard-package" => {
+            let package = required_path(&options, "path", "INVALID_ARGUMENT")?;
+            let port = options["port"].as_u64().unwrap_or(8765) as u16;
+            return super::publication_server::serve_package(&package, port);
+        }
+        _ => {}
+    }
+    if command == "audit-project" {
+        let project = options["project_root"].as_str().ok_or_else(|| {
+            Error::new("PROJECT_REQUIRED", "audit-project requires --project-root")
+        })?;
+        println!("{}", super::project_audit::audit(&path(project)?)?);
+        return Ok(());
+    }
     if command == "migrate-query-data" {
         let receipt = super::query_migration::migrate(
             string(&options, "kind")?,
@@ -379,6 +525,19 @@ pub fn run(args: &[String]) -> Result<()> {
             .as_str()
             .unwrap_or(options["root"].as_str().unwrap_or(".charts-runtime")),
     )?;
+    if command == "migrate-dashboard-packages" {
+        let project = required_path(&options, "project_root", "PROJECT_REQUIRED")?;
+        println!(
+            "{}",
+            super::dashboard_package::migrate_project(
+                &root,
+                &project,
+                options["apply"] == true,
+                options["available_only"] == true,
+            )?
+        );
+        return Ok(());
+    }
     let project = options["project_root"].as_str().map(path).transpose()?;
     let id = options["id"].as_str().unwrap_or("");
     if command == "inspect-filters" {

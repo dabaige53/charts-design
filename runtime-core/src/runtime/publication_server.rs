@@ -1,6 +1,7 @@
-//! Dedicated publication service. Only the current package and reader document occupy a slot.
+//! Dedicated publication service. SQLite activates immutable package generations.
 use super::{
-    assets, cloud, contract,
+    assets, cloud, contract, dashboard_package,
+    data::LocalData,
     error::{require, Error, Result},
     exports,
     publication::{self, Bundle},
@@ -30,21 +31,35 @@ use std::{
     io::Seek,
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, RwLock},
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
+use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 use uuid::Uuid;
 
 const WORKSPACE_DB_FILE: &str = "current.sqlite3";
+const PACKAGES_DIRECTORY: &str = "packages";
 
 struct PreparedPublication {
     preview: String,
     updated: String,
     generation: String,
-    packed: Vec<u8>,
     page: Vec<u8>,
+    package_path: PathBuf,
+}
+
+struct WritablePackage {
+    service: Service,
+    _scratch: TempDir,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DirectoryPublication {
+    entry: String,
+    packages: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +91,7 @@ pub struct Workspace {
     runner: Option<RunnerConfig>,
     inbox: Option<PathBuf>,
     collecting: Mutex<HashSet<String>>,
+    package_access: RwLock<()>,
     query_service: Service,
     _lock: File,
 }
@@ -205,10 +221,13 @@ impl Workspace {
                 "INVALID_CONFIG",
             )?;
         }
-        let query_service = Service::new_for_publication(&run_root, &root.join("data"))?;
-        let inbox = if settings.listen.ip().is_loopback()
-            && publication::local_publication_url(&settings.public_url)
-        {
+        let data = root.join("data");
+        let legacy_data = data
+            .join("data.duckdb")
+            .try_exists()?
+            .then_some(data.as_path());
+        let query_service = Service::new_for_publication(&run_root, legacy_data)?;
+        let inbox = if settings.listen.ip().is_loopback() {
             let directory = run_root.join("publication-inbox");
             exports::private_directory(&directory)?;
             Some(directory.canonicalize()?)
@@ -224,14 +243,28 @@ impl Workspace {
             runner: settings.runner,
             inbox,
             collecting: Mutex::new(HashSet::new()),
+            package_access: RwLock::new(()),
             query_service,
             _lock: lock,
         };
-        let publication_db = value.db()?;
+        value.initialize()?;
+        value.clean_unreferenced_packages()?;
+        for entry in fs::read_dir(&value.run_root)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir()
+                && entry.file_name().to_string_lossy().starts_with("validate-")
+            {
+                fs::remove_dir_all(entry.path())?;
+            }
+        }
+        Ok(value)
+    }
+    fn initialize(&self) -> Result<()> {
+        let publication_db = self.db()?;
         init_sqlite_saved_queries(&publication_db)?;
         publication_db.execute_batch("CREATE TABLE IF NOT EXISTS current_boards(
           id TEXT PRIMARY KEY,access_key TEXT NOT NULL,generation TEXT NOT NULL, product TEXT NOT NULL,title TEXT NOT NULL,
-          preview TEXT NOT NULL,updated TEXT NOT NULL,bundle BLOB NOT NULL,page BLOB NOT NULL, due INTEGER); CREATE TABLE IF NOT EXISTS board_projects(board TEXT PRIMARY KEY,origin TEXT NOT NULL,name TEXT); CREATE TABLE IF NOT EXISTS board_notes(board TEXT NOT NULL,id TEXT NOT NULL,note TEXT NOT NULL,PRIMARY KEY(board,id)); CREATE TABLE IF NOT EXISTS refresh_schedules(board TEXT PRIMARY KEY, seconds INTEGER NOT NULL, rule TEXT)")?;
+          preview TEXT NOT NULL,updated TEXT NOT NULL,bundle BLOB NOT NULL,page BLOB NOT NULL,due INTEGER,package_path TEXT); CREATE TABLE IF NOT EXISTS board_projects(board TEXT PRIMARY KEY,origin TEXT NOT NULL,name TEXT); CREATE TABLE IF NOT EXISTS board_notes(board TEXT NOT NULL,id TEXT NOT NULL,note TEXT NOT NULL,PRIMARY KEY(board,id)); CREATE TABLE IF NOT EXISTS refresh_schedules(board TEXT PRIMARY KEY, seconds INTEGER NOT NULL, rule TEXT)")?;
         publication_db.execute_batch(
             "CREATE TABLE IF NOT EXISTS board_navigation(
                 board TEXT PRIMARY KEY, origin TEXT NOT NULL, audience TEXT NOT NULL);
@@ -244,15 +277,22 @@ impl Workspace {
                 PRIMARY KEY(board,component));",
         )?;
         if !publication_db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('current_boards') WHERE name='package_path')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )? {
+            publication_db.execute_batch("ALTER TABLE current_boards ADD COLUMN package_path TEXT")?;
+        }
+        if !publication_db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('refresh_schedules') WHERE name='rule')",
             [],
             |r| r.get::<_, bool>(0),
         )? {
             publication_db.execute_batch("ALTER TABLE refresh_schedules ADD COLUMN rule TEXT")?;
         }
-        value.logs()?.execute_batch("CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY,board TEXT NOT NULL,started TEXT NOT NULL,
+        let logs = self.logs()?;
+        logs.execute_batch("CREATE TABLE IF NOT EXISTS runs(id INTEGER PRIMARY KEY,board TEXT NOT NULL,started TEXT NOT NULL,
           duration_ms INTEGER NOT NULL,status TEXT NOT NULL,error TEXT);CREATE INDEX IF NOT EXISTS runs_board ON runs(board,id)")?;
-        let logs = value.logs()?;
         if !logs.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('runs') WHERE name='trigger_kind')",
             [],
@@ -260,15 +300,7 @@ impl Workspace {
         )? {
             logs.execute_batch("ALTER TABLE runs ADD COLUMN trigger_kind TEXT")?;
         }
-        for entry in fs::read_dir(&value.run_root)? {
-            let entry = entry?;
-            if entry.file_type()?.is_dir()
-                && entry.file_name().to_string_lossy().starts_with("validate-")
-            {
-                fs::remove_dir_all(entry.path())?;
-            }
-        }
-        Ok(value)
+        Ok(())
     }
     fn db(&self) -> Result<Connection> {
         let db = Connection::open(self.root.join(WORKSPACE_DB_FILE))?;
@@ -325,21 +357,72 @@ impl Workspace {
         Ok(json!({"dashboards":dashboards,"workspace":workspace}))
     }
     fn current(&self, id: &str) -> Result<(Bundle, String)> {
-        let (bytes, generation): (Vec<u8>, String) = self
+        let _access = self
+            .package_access
+            .read()
+            .map_err(|_| invalid("发布目录锁不可用"))?;
+        let (bundle, generation, _) = self.current_with_directory(id)?;
+        Ok((bundle, generation))
+    }
+    fn current_with_directory(&self, id: &str) -> Result<(Bundle, String, Option<PathBuf>)> {
+        let (bytes, generation, path): (Vec<u8>, String, Option<String>) = self
             .db()?
             .query_row(
-                "SELECT bundle,generation FROM current_boards WHERE id=?",
+                "SELECT bundle,generation,package_path FROM current_boards WHERE id=?",
                 [id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?
             .ok_or_else(not_found)?;
-        Ok((serde_json::from_slice(&bytes)?, generation))
+        let directory = path.map(|path| self.root.join(path));
+        let bundle = Self::load_current(id, &bytes, directory.as_deref())?;
+        Ok((bundle, generation, directory))
     }
+    fn load_current(id: &str, legacy: &[u8], directory: Option<&Path>) -> Result<Bundle> {
+        match directory {
+            Some(path) => {
+                let bundle = dashboard_package::load(path)?;
+                require(bundle.key()? == id, "页面身份不一致", "INVALID_DOCUMENT")?;
+                Ok(bundle)
+            }
+            None => Ok(serde_json::from_slice(legacy)?),
+        }
+    }
+    #[cfg(test)]
     fn publish(&self, id: &str, bundle: &Bundle, expected: Option<&str>) -> Result<Value> {
-        let prepared = self.prepare_publication(id, bundle)?;
+        self.publish_collected(id, bundle, expected, &self.query_service)
+    }
+    fn publish_collected(
+        &self,
+        id: &str,
+        bundle: &Bundle,
+        expected: Option<&str>,
+        service: &Service,
+    ) -> Result<Value> {
+        let directory = self.new_package_directory()?;
+        require_query_document(&bundle.document)?;
+        let bundle = bundle.with_document(service.store.compact(&bundle.document)?);
+        dashboard_package::write(directory.path(), &bundle, &service.store.data)?;
+        let prepared = self.prepare_staged(&bundle, directory.path())?;
+        let receipt = self.activate_publication(id, &bundle, &prepared, expected)?;
+        let _ = directory.keep();
+        Ok(receipt)
+    }
+    fn activate_publication(
+        &self,
+        id: &str,
+        bundle: &Bundle,
+        prepared: &PreparedPublication,
+        expected: Option<&str>,
+    ) -> Result<Value> {
+        require(bundle.key()? == id, "看板身份不一致", "INVALID_ARGUMENT")?;
+        let _access = self
+            .package_access
+            .write()
+            .map_err(|_| invalid("发布目录锁不可用"))?;
         let mut db = self.db()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let superseded = Self::current_package_roots(&tx, std::iter::once(id))?;
         if let Some(expected) = expected {
             let current: Option<String> = tx
                 .query_row(
@@ -355,31 +438,30 @@ impl Workspace {
             )?;
         }
         let receipt = self.write_publication(&tx, id, bundle, prepared, expected.is_some())?;
+        let retained = self.relocate_retained_pages(&tx, &superseded)?;
         tx.commit()?;
+        self.finish_replacement(retained, superseded);
         Ok(receipt)
     }
-    fn publish_batch(&self, bundles: &[Bundle], whole_dashboard: bool) -> Result<Value> {
+    fn publish_batch(
+        &self,
+        bundles: &[Bundle],
+        items: &[PreparedPublication],
+        whole_dashboard: bool,
+        package_entry: bool,
+    ) -> Result<Value> {
         let ids = if whole_dashboard {
             publication::group_keys(bundles)?
         } else {
             publication::batch_keys(bundles)?
         };
-        let items = ids
-            .iter()
-            .zip(bundles)
-            .map(|(id, bundle)| {
-                self.prepare_publication(id, bundle).map_err(|mut error| {
-                    error.message = format!(
-                        "{}：{}",
-                        bundle.document["id"].as_str().unwrap(),
-                        error.message
-                    );
-                    error
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let _access = self
+            .package_access
+            .write()
+            .map_err(|_| invalid("发布目录锁不可用"))?;
         let mut db = self.db()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let superseded = Self::current_package_roots(&tx, ids.iter().map(String::as_str))?;
         let mut dashboards = Vec::with_capacity(bundles.len());
         for ((id, bundle), item) in ids.iter().zip(bundles).zip(items) {
             let mut receipt = self.write_publication(&tx, id, bundle, item, false)?;
@@ -391,6 +473,12 @@ impl Workspace {
         if whole_dashboard {
             let bundle = &bundles[0];
             let group = bundle.navigation_group.as_deref().expect("checked group");
+            let first_page = &items[0].package_path;
+            let directory = first_page
+                .parent()
+                .and_then(Path::parent)
+                .expect("prepared group package");
+            receipt["packageDirectory"] = json!(self.root.join(directory));
             let id = publication::publication_key(&bundle.origin, group)?;
             let origin = Uuid::parse_str(&bundle.origin).expect("checked origin");
             let members = serde_json::to_string(&ids)?;
@@ -399,22 +487,171 @@ impl Workspace {
                  AND board NOT IN (SELECT value FROM json_each(?))",
                 params![origin.simple().to_string(), group, members],
             )?;
-            let key: String = tx.query_row(
+            let (key, entry): (String, String) = tx.query_row(
                 "INSERT INTO current_dashboard_shares(id,access_key,entry_board,origin,audience) VALUES(?,?,?,?,?)
                  ON CONFLICT(id) DO UPDATE SET entry_board=CASE
-                   WHEN current_dashboard_shares.entry_board IN (SELECT value FROM json_each(?))
+                   WHEN NOT ? AND current_dashboard_shares.entry_board IN (SELECT value FROM json_each(?))
                    THEN current_dashboard_shares.entry_board ELSE excluded.entry_board END
-                 RETURNING access_key",
-                params![id, Uuid::new_v4().simple().to_string(), ids[0], origin.simple().to_string(), group, members],
-                |row| row.get(0),
+                 RETURNING access_key,entry_board",
+                params![id, Uuid::new_v4().simple().to_string(), ids[0], origin.simple().to_string(), group, package_entry, members],
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
+            if !directory.is_absolute() {
+                let index = ids
+                    .iter()
+                    .position(|id| id == &entry)
+                    .expect("entry belongs to group");
+                dashboard_package::set_group_entry(
+                    &self.root.join(directory),
+                    string(&bundles[index].document, "id")?,
+                )?;
+            }
             receipt["viewUrl"] = json!(format!("{}/dashboard/{id}/{key}/", self.public_url));
         }
+        let retained = self.relocate_retained_pages(&tx, &superseded)?;
         tx.commit()?;
+        self.finish_replacement(retained, superseded);
         Ok(receipt)
     }
-    fn prepare_publication(&self, id: &str, bundle: &Bundle) -> Result<PreparedPublication> {
-        require(bundle.key()? == id, "看板身份不一致", "INVALID_ARGUMENT")?;
+
+    fn package_root(path: &str) -> Option<&str> {
+        let root = Path::new(path)
+            .strip_prefix(PACKAGES_DIRECTORY)
+            .ok()?
+            .components()
+            .next()?
+            .as_os_str()
+            .to_str()?;
+        super::validation::is_lower_hex(root, 32).then_some(root)
+    }
+
+    fn current_package_roots<'a>(
+        db: &Connection,
+        ids: impl Iterator<Item = &'a str>,
+    ) -> Result<HashSet<String>> {
+        let mut statement = db.prepare("SELECT package_path FROM current_boards WHERE id=?")?;
+        let mut roots = HashSet::new();
+        for id in ids {
+            let path: Option<String> = statement
+                .query_row([id], |row| row.get(0))
+                .optional()?
+                .flatten();
+            if let Some(root) = path.as_deref().and_then(Self::package_root) {
+                roots.insert(root.to_owned());
+            }
+        }
+        Ok(roots)
+    }
+
+    fn relocate_retained_pages(
+        &self,
+        tx: &Connection,
+        roots: &HashSet<String>,
+    ) -> Result<Vec<TempDir>> {
+        let mut retained = Vec::new();
+        let mut read =
+            tx.prepare("SELECT id, package_path FROM current_boards WHERE package_path LIKE ?")?;
+        for root in roots {
+            let rows = read
+                .query_map([format!("{PACKAGES_DIRECTORY}/{root}/pages/%")], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (id, path) in rows {
+                let directory = self.new_package_directory()?;
+                dashboard_package::link_workspace_page(&self.root.join(path), directory.path())?;
+                let relative = directory
+                    .path()
+                    .strip_prefix(&self.root)
+                    .expect("workspace package");
+                tx.execute(
+                    "UPDATE current_boards SET package_path=? WHERE id=?",
+                    params![relative.to_str().expect("UTF-8 package path"), id],
+                )?;
+                retained.push(directory);
+            }
+        }
+        Ok(retained)
+    }
+
+    fn finish_replacement(&self, retained: Vec<TempDir>, roots: HashSet<String>) {
+        for directory in retained {
+            let _ = directory.keep();
+        }
+        for root in roots {
+            if let Err(error) = fs::remove_dir_all(self.root.join(PACKAGES_DIRECTORY).join(&root)) {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("Could not retire publication package {root}: {error}");
+                }
+            }
+        }
+    }
+
+    fn clean_unreferenced_packages(&self) -> Result<()> {
+        let directory = self.root.join(PACKAGES_DIRECTORY);
+        if !directory.try_exists()? {
+            return Ok(());
+        }
+        require(
+            fs::symlink_metadata(&directory)?.is_dir(),
+            "发布包目录无效",
+            "INVALID_PATH",
+        )?;
+        let db = self.db()?;
+        let mut statement =
+            db.prepare("SELECT package_path FROM current_boards WHERE package_path IS NOT NULL")?;
+        let paths = statement.query_map([], |row| row.get::<_, String>(0))?;
+        let roots = paths.collect::<rusqlite::Result<Vec<_>>>()?;
+        let referenced: HashSet<_> = roots
+            .iter()
+            .filter_map(|path| Self::package_root(path))
+            .collect();
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if entry.file_type()?.is_dir()
+                && name.to_str().is_some_and(|name| {
+                    super::validation::is_lower_hex(name, 32) && !referenced.contains(name)
+                })
+            {
+                fs::remove_dir_all(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+    fn new_package_directory(&self) -> Result<TempDir> {
+        let parent = self.root.join(PACKAGES_DIRECTORY);
+        fs::create_dir_all(&parent)?;
+        Ok(tempfile::Builder::new()
+            .prefix(&Uuid::new_v4().simple().to_string())
+            .rand_bytes(0)
+            .tempdir_in(parent)?)
+    }
+    fn prepare_staged(&self, bundle: &Bundle, directory: &Path) -> Result<PreparedPublication> {
+        if let Some(spec) = &bundle.collector {
+            collector::validate(
+                &bundle.files,
+                spec,
+                self.runner
+                    .as_ref()
+                    .ok_or_else(|| invalid("目标工作区尚未配置采集环境"))?,
+            )?;
+            if let Some(schedule) = spec.schedule()? {
+                schedule.next_due(unix_seconds())?;
+            }
+        }
+        let page = dashboard_package::page_directory(directory, string(&bundle.document, "id")?)?;
+        let package_path = page.strip_prefix(&self.root).unwrap().to_owned();
+        let generation = directory.file_name().unwrap().to_str().unwrap().to_owned();
+        self.prepare_reader(bundle, package_path, generation)
+    }
+    fn prepare_reader(
+        &self,
+        bundle: &Bundle,
+        package_path: PathBuf,
+        generation: String,
+    ) -> Result<PreparedPublication> {
+        let id = bundle.key()?;
         if let Some(group) = &bundle.navigation_group {
             super::model::check_identifier(group)?;
         }
@@ -431,18 +668,6 @@ impl Workspace {
             "可执行文件必须位于发布文件清单中",
             "INVALID_ARGUMENT",
         )?;
-        if let Some(spec) = &bundle.collector {
-            collector::validate(
-                &bundle.files,
-                spec,
-                self.runner
-                    .as_ref()
-                    .ok_or_else(|| invalid("目标工作区尚未配置采集环境"))?,
-            )?;
-            if let Some(schedule) = spec.schedule()? {
-                schedule.next_due(unix_seconds())?;
-            }
-        }
         let doc = &bundle.document;
         require_query_document(doc)?;
         for resource in ["preview.js", "app.css"] {
@@ -452,15 +677,17 @@ impl Workspace {
                 "UI_UNAVAILABLE",
             )?;
         }
-        let service = &self.query_service;
         if has_live(doc) {
             super::live_data::check_sources(doc)?;
         }
-        let mut compact = service.store.compact(doc)?;
+        let service = self
+            .query_service
+            .for_dashboard_package(&self.root.join(&package_path), doc)?;
+        let mut compact = doc.clone();
         // Reader requests are tied to the publication generation in their route.
         compact["revision"] = json!(1);
-        publication::check_dashboard(service, &compact)?;
-        let mut page = publication::reader_document(service, bundle, &compact)?;
+        publication::check_dashboard(&service, &compact)?;
+        let mut page = publication::reader_document(&service, bundle, &compact)?;
         let preview: Vec<_> = doc["manifest"]["components"]
             .as_object()
             .unwrap()
@@ -468,8 +695,6 @@ impl Workspace {
             .filter_map(|v| v["title"].as_str())
             .collect();
         let updated = utcnow();
-        let packed = serde_json::to_vec(&bundle.with_document(compact))?;
-        let generation = Uuid::new_v4().simple().to_string();
         page["dataQueryEndpoint"] = json!(format!("read/{generation}"));
         page["annotationAccess"] = json!({"endpoint":format!("annotations/{generation}"),"scope":id,
             "canRead":true,"canAnnotate":true,"canManageAnnotations":true,"author":{"name":"访客","verified":false}});
@@ -477,8 +702,8 @@ impl Workspace {
             preview: serde_json::to_string(&preview)?,
             updated,
             generation,
-            packed,
             page: serde_json::to_vec(&page)?,
+            package_path,
         })
     }
 
@@ -491,18 +716,24 @@ impl Workspace {
         tool: &str,
         body: &[u8],
     ) -> Result<Value> {
-        let stored: Vec<u8> = db
+        let _access = self
+            .package_access
+            .read()
+            .map_err(|_| invalid("发布目录锁不可用"))?;
+        let (stored, path): (Vec<u8>, Option<String>) = db
             .query_row(
-                "SELECT bundle FROM current_boards WHERE id=? AND access_key=? AND generation=?",
+                "SELECT bundle,package_path FROM current_boards WHERE id=? AND access_key=? AND generation=?",
                 params![id, key, generation],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?
             .ok_or_else(|| {
                 Error::new("PUBLICATION_CHANGED", "看板数据已更新，请刷新页面").with_status(409)
             })?;
-        let bundle: Bundle = serde_json::from_slice(&stored)?;
+        let directory = path.map(|path| self.root.join(path));
+        let mut bundle = Self::load_current(id, &stored, directory.as_deref())?;
         require_query_document(&bundle.document)?;
+        bundle.document["revision"] = json!(1);
         let mut args: Value = serde_json::from_slice(body)?;
         require(args.is_object(), "查询参数必须是对象", "INVALID_ARGUMENT")?;
         args["dashboardId"] = bundle.document["id"].clone();
@@ -514,9 +745,18 @@ impl Workspace {
             require_view_component(&bundle.document, &args)?;
             args.as_object_mut().unwrap().remove("datasetId");
         }
-        let mut result = self
-            .query_service
-            .execute(tool, &args, Some(&bundle.document))?;
+        let doc = &bundle.document;
+        let mut result = match directory.as_deref() {
+            Some(directory) if has_live(doc) => {
+                let writable = self.writable_package(directory, std::slice::from_ref(&bundle))?;
+                writable.service.execute(tool, &args, Some(doc))
+            }
+            Some(directory) => self
+                .query_service
+                .for_dashboard_package(directory, doc)?
+                .execute(tool, &args, Some(doc)),
+            None => self.query_service.execute(tool, &args, Some(doc)),
+        }?;
         if let Some(artifacts) = result["statisticalArtifacts"].as_object_mut() {
             for group in artifacts.values_mut().filter_map(Value::as_object_mut) {
                 for artifact in group.values_mut().filter_map(Value::as_object_mut) {
@@ -526,21 +766,50 @@ impl Workspace {
         }
         Ok(result)
     }
+    fn writable_package(&self, directory: &Path, bundles: &[Bundle]) -> Result<WritablePackage> {
+        let scratch = tempfile::tempdir_in(&self.run_root)?;
+        let database = scratch.path().join("data.duckdb");
+        fs::copy(directory.join("data.duckdb"), &database)?;
+        exports::private_file(&database)?;
+        let data = LocalData::new_query_store(scratch.path())?;
+        let references: Vec<_> = publication::publication_tables(bundles)?
+            .into_values()
+            .collect();
+        data.register_publication_data(&references)?;
+        Ok(WritablePackage {
+            service: self.query_service.with_dashboard_package_data(data)?,
+            _scratch: scratch,
+        })
+    }
+
+    fn incoming_package(&self) -> Result<WritablePackage> {
+        let scratch = tempfile::tempdir_in(&self.run_root)?;
+        let data = LocalData::new_query_store(scratch.path())?;
+        Ok(WritablePackage {
+            service: self.query_service.with_dashboard_package_data(data)?,
+            _scratch: scratch,
+        })
+    }
     fn write_publication(
         &self,
         tx: &Connection,
         id: &str,
         bundle: &Bundle,
-        prepared: PreparedPublication,
+        prepared: &PreparedPublication,
         collecting: bool,
     ) -> Result<Value> {
         let PreparedPublication {
             preview,
             updated,
             generation,
-            packed,
             page,
+            package_path,
         } = prepared;
+        // Existing collectors also read the page definition from the workspace index.
+        let metadata = serde_json::to_vec(bundle)?;
+        let package_path = package_path
+            .to_str()
+            .ok_or_else(|| Error::new("INVALID_PATH", "看板包路径无效"))?;
         if bundle.collector.is_none() {
             tx.execute("DELETE FROM refresh_schedules WHERE board=?", [id])?;
         }
@@ -551,7 +820,7 @@ impl Workspace {
                 |r| r.get(0),
             )
             .optional()?;
-        let rotate_key = previous_group != bundle.navigation_group;
+        let rotate_key = !collecting && previous_group != bundle.navigation_group;
         let preserve_due = bundle.navigation_group.is_some()
             && !rotate_key
             && (collecting
@@ -568,14 +837,15 @@ impl Workspace {
                 .transpose()?
                 .flatten()
         };
-        let key:String=tx.query_row("INSERT INTO current_boards(id,access_key,generation,product,title,preview,updated,bundle,page,due)
-            VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET generation=excluded.generation,product=excluded.product,
+        let key:String=tx.query_row("INSERT INTO current_boards(id,access_key,generation,product,title,preview,updated,bundle,page,due,package_path)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET generation=excluded.generation,product=excluded.product,
             title=excluded.title,preview=excluded.preview,updated=excluded.updated,bundle=excluded.bundle,page=excluded.page,
+            package_path=excluded.package_path,
             due=CASE WHEN ? THEN current_boards.due ELSE excluded.due END,
             access_key=CASE WHEN ? THEN excluded.access_key ELSE current_boards.access_key END
             RETURNING access_key",params![id,Uuid::new_v4().simple().to_string(),generation,bundle.product,
-            string(&bundle.document["manifest"],"title")?,preview,updated,packed,page,due,preserve_due,rotate_key],|r|r.get(0))?;
-        if let Some(group) = &bundle.navigation_group {
+            string(&bundle.document["manifest"],"title")?,preview,updated,metadata,page,due,package_path,preserve_due,rotate_key],|r|r.get(0))?;
+        if let Some(group) = bundle.navigation_group.as_ref().filter(|_| !collecting) {
             tx.execute(
                 "INSERT INTO board_navigation VALUES(?,?,?)
                  ON CONFLICT(board) DO UPDATE SET origin=excluded.origin,audience=excluded.audience",
@@ -589,7 +859,10 @@ impl Workspace {
              ON CONFLICT(board) DO UPDATE SET origin=excluded.origin,name=excluded.name",
             params![id, bundle.origin, bundle.project_name],
         )?;
-        Ok(json!({"ok":true,"dashboardId":id,"viewUrl":self.view_url(id,&key),"updatedAt":updated}))
+        Ok(
+            json!({"ok":true,"dashboardId":id,"viewUrl":self.view_url(id,&key),"updatedAt":updated,
+            "packageDirectory":self.root.join(package_path)}),
+        )
     }
     fn reader_page(&self, db: &mut Connection, id: &str, key: &str) -> Result<Value> {
         let tx = db.transaction()?;
@@ -1224,7 +1497,11 @@ impl Workspace {
         let start = Instant::now();
         let at = utcnow();
         let result = (|| {
-            let (mut bundle, generation) = self.current(id)?;
+            let access = self
+                .package_access
+                .read()
+                .map_err(|_| invalid("发布目录锁不可用"))?;
+            let (mut bundle, generation, directory) = self.current_with_directory(id)?;
             let spec = bundle
                 .collector
                 .as_ref()
@@ -1255,6 +1532,14 @@ impl Workspace {
                 }
                 tx.commit()?;
             }
+            let writable = directory
+                .as_deref()
+                .map(|directory| self.writable_package(directory, std::slice::from_ref(&bundle)))
+                .transpose()?;
+            drop(access);
+            let service = writable
+                .as_ref()
+                .map_or(&self.query_service, |writable| &writable.service);
             let data = collector::collect(
                 &bundle.files,
                 &bundle.executable_files,
@@ -1272,7 +1557,7 @@ impl Workspace {
                         let reference = collector::read_dataset_stream(
                             &path,
                             &definition["fields"],
-                            &self.query_service.store.data,
+                            &service.store.data,
                         )?;
                         references.insert(key.to_owned(), reference);
                     }
@@ -1281,7 +1566,7 @@ impl Workspace {
             )?;
             bundle.document["snapshot"]["datasetRefs"] = data;
             bundle.document["snapshot"]["updatedAt"] = json!(utcnow());
-            self.publish(id, &bundle, Some(&generation))
+            self.publish_collected(id, &bundle, Some(&generation), service)
         })();
         self.collecting
             .lock()
@@ -1484,14 +1769,21 @@ fn route(
             return Err(Error::new("FORBIDDEN", "需要工作区管理权限").with_status(403))
         }
         (Method::GET, ["api", "publication-inbox"]) => {
-            json!({"directory":ws.inbox.as_ref().ok_or_else(not_found)?})
+            json!({"directory":ws.inbox.as_ref().ok_or_else(not_found)?,"formatVersion":1})
+        }
+        (Method::PUT, ["api", "dashboard"] | ["api", "boards"] | ["api", "boards", _])
+            if headers
+                .get(header::CONTENT_TYPE)
+                .is_some_and(|value| value == publication::DIRECTORY_PACKAGE) =>
+        {
+            ws.publish_directory(path, body, package_entry(headers))?
         }
         (Method::PUT, ["api", "dashboard"] | ["api", "boards"] | ["api", "boards", _])
             if headers
                 .get(header::CONTENT_TYPE)
                 .is_some_and(|value| value == publication::LOCAL_PACKAGE) =>
         {
-            ws.publish_local(path, body)?
+            ws.publish_local(path, body, package_entry(headers))?
         }
         (Method::PUT, ["api", "dashboard"] | ["api", "boards"] | ["api", "boards", _]) => {
             return Err(
@@ -1600,9 +1892,9 @@ async fn handle(State(ws): State<Arc<Workspace>>, req: Request<Body>) -> Respons
         || (method == Method::PUT
             && role == Some(true)
             && (path.ends_with("/schedule")
-                || headers
-                    .get(header::CONTENT_TYPE)
-                    .is_some_and(|value| value == publication::LOCAL_PACKAGE)))
+                || headers.get(header::CONTENT_TYPE).is_some_and(|value| {
+                    value == publication::LOCAL_PACKAGE || value == publication::DIRECTORY_PACKAGE
+                })))
     {
         let limit = if reader_write && path.contains("/annotations/") {
             16 * 1024 * 1024
@@ -1627,6 +1919,12 @@ async fn handle(State(ws): State<Arc<Workspace>>, req: Request<Body>) -> Respons
         Ok(Err(e)) => failure(e),
         Err(_) => failure(Error::new("INTERNAL_ERROR", "工作区请求失败").with_status(500)),
     }
+}
+
+fn package_entry(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get(publication::PACKAGE_ENTRY_HEADER)
+        .is_some_and(|value| value == "manifest")
 }
 
 async fn receive_publication(
@@ -1656,27 +1954,27 @@ async fn receive_publication(
     file.flush().await?;
     let mut file = file.into_std().await;
     let path = path.to_owned();
+    let package_entry = package_entry(headers);
     tokio::task::spawn_blocking(move || {
         file.rewind()?;
+        let incoming = workspace.incoming_package()?;
         let bundles = if compressed {
             publication::import_database_package(
-                &workspace.query_service,
+                &incoming.service,
                 flate2::read::MultiGzDecoder::new(file),
             )?
         } else {
-            publication::import_database_package(&workspace.query_service, file)?
+            publication::import_database_package(&incoming.service, file)?
         };
-        workspace.finish_publication(&path, &bundles)
+        workspace.finish_publication(&path, &bundles, &incoming.service, package_entry)
     })
     .await
     .map_err(|_| Error::new("INTERNAL_ERROR", "工作区发布失败").with_status(500))?
 }
 
 impl Workspace {
-    fn publish_local(&self, path: &str, body: &[u8]) -> Result<Value> {
+    fn inbox_entry(&self, entry: &str) -> Result<PathBuf> {
         let inbox = self.inbox.as_ref().ok_or_else(not_found)?;
-        let request: Value = serde_json::from_slice(body)?;
-        let entry = string(&request, "entry")?;
         require(
             super::validation::is_lower_hex(entry, 32),
             "发布暂存标识无效",
@@ -1684,10 +1982,68 @@ impl Workspace {
         )?;
         let directory = inbox.join(entry);
         require(
-            directory.canonicalize()? == directory && directory.is_dir(),
+            fs::symlink_metadata(&directory)?.is_dir() && directory.canonicalize()? == directory,
             "发布暂存目录无效",
             "INVALID_PATH",
         )?;
+        Ok(directory)
+    }
+
+    fn publish_directory(&self, path: &str, body: &[u8], package_entry: bool) -> Result<Value> {
+        let path = path.trim_end_matches('/');
+        let request: DirectoryPublication = serde_json::from_slice(body)?;
+        let inbox = self.inbox_entry(&request.entry)?;
+        let whole_dashboard = path == "/api/dashboard";
+        require(
+            !request.packages.is_empty()
+                && (!whole_dashboard || request.packages.len() == 1)
+                && request
+                    .packages
+                    .iter()
+                    .enumerate()
+                    .all(|(index, name)| *name == index.to_string())
+                && fs::read_dir(&inbox)?.count() == request.packages.len(),
+            "发布包必须使用从 0 开始的连续编号目录",
+            "INVALID_PATH",
+        )?;
+        let mut directories = Vec::new();
+        let mut bundles = Vec::new();
+        let mut items = Vec::new();
+        for name in request.packages {
+            let source = inbox.join(name);
+            require(
+                fs::symlink_metadata(&source)?.is_dir() && source.canonicalize()? == source,
+                "发布包必须使用暂存区内的真实目录",
+                "INVALID_PATH",
+            )?;
+            let staged = self.new_package_directory()?;
+            dashboard_package::copy(&source, staged.path())?;
+            let pages = if whole_dashboard {
+                require(
+                    staged.path().join("pages").is_dir(),
+                    "整份看板发布必须提供多页看板包",
+                    "INVALID_DOCUMENT",
+                )?;
+                dashboard_package::load_pages(staged.path())?
+            } else {
+                vec![dashboard_package::load(staged.path())?]
+            };
+            for bundle in pages {
+                items.push(self.prepare_staged(&bundle, staged.path())?);
+                bundles.push(bundle);
+            }
+            directories.push(staged);
+        }
+        let receipt = self.finish_staged(path, &bundles, &items, package_entry)?;
+        for directory in directories {
+            let _ = directory.keep();
+        }
+        Ok(receipt)
+    }
+
+    fn publish_local(&self, path: &str, body: &[u8], package_entry: bool) -> Result<Value> {
+        let request: Value = serde_json::from_slice(body)?;
+        let directory = self.inbox_entry(string(&request, "entry")?)?;
         let manifest = directory.join("manifest.json");
         let database = directory.join("publication.duckdb");
         for file in [&manifest, &database] {
@@ -1702,26 +2058,75 @@ impl Workspace {
             "发布清单超过 16 MiB",
             "PAYLOAD_TOO_LARGE",
         )?;
-        let bundles = publication::import_database_file(
-            &self.query_service,
-            &fs::read(manifest)?,
-            &database,
-        )?;
-        self.finish_publication(path.trim_end_matches('/'), &bundles)
+        let incoming = self.incoming_package()?;
+        let bundles =
+            publication::import_database_file(&incoming.service, &fs::read(manifest)?, &database)?;
+        self.finish_publication(
+            path.trim_end_matches('/'),
+            &bundles,
+            &incoming.service,
+            package_entry,
+        )
     }
 
-    fn finish_publication(&self, path: &str, bundles: &[Bundle]) -> Result<Value> {
+    fn finish_publication(
+        &self,
+        path: &str,
+        bundles: &[Bundle],
+        source: &Service,
+        package_entry: bool,
+    ) -> Result<Value> {
+        let data = &source.store.data;
+        let bundles = bundles
+            .iter()
+            .map(|bundle| {
+                require_query_document(&bundle.document)?;
+                Ok(bundle.with_document(source.store.compact(&bundle.document)?))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let mut directories = Vec::new();
+        let mut items = Vec::new();
+        if path == "/api/dashboard" {
+            publication::group_keys(&bundles)?;
+            let directory = self.new_package_directory()?;
+            dashboard_package::write_group(directory.path(), &bundles, data)?;
+            for bundle in &bundles {
+                items.push(self.prepare_staged(bundle, directory.path())?);
+            }
+            directories.push(directory);
+        } else {
+            for bundle in &bundles {
+                let directory = self.new_package_directory()?;
+                dashboard_package::write(directory.path(), bundle, data)?;
+                items.push(self.prepare_staged(bundle, directory.path())?);
+                directories.push(directory);
+            }
+        }
+        let receipt = self.finish_staged(path, &bundles, &items, package_entry)?;
+        for directory in directories {
+            let _ = directory.keep();
+        }
+        Ok(receipt)
+    }
+
+    fn finish_staged(
+        &self,
+        path: &str,
+        bundles: &[Bundle],
+        items: &[PreparedPublication],
+        package_entry: bool,
+    ) -> Result<Value> {
         if let Some(id) = path.strip_prefix("/api/boards/") {
             require(
                 bundles.len() == 1,
                 "单张发布须提供一个看板",
                 "INVALID_ARGUMENT",
             )?;
-            let mut result = self.publish(id, &bundles[0], None)?;
+            let mut result = self.activate_publication(id, &bundles[0], &items[0], None)?;
             result["directory"] = json!(self.root);
             Ok(result)
         } else {
-            self.publish_batch(bundles, path == "/api/dashboard")
+            self.publish_batch(bundles, items, path == "/api/dashboard", package_entry)
         }
     }
 }
@@ -1762,6 +2167,62 @@ pub fn serve(config: &Path) -> Result<()> {
             .await;
         scheduler_task.abort();
         result.map_err(Error::from)
+    })
+}
+
+pub(super) fn serve_package(path: &Path, port: u16) -> Result<()> {
+    let bundles = dashboard_package::load_pages(path)?;
+    let directory = path.canonicalize()?;
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))?;
+    listener.set_nonblocking(true)?;
+    let temporary = tempfile::tempdir()?;
+    let root = temporary.path().join("current");
+    let run_root = temporary.path().join("run");
+    exports::private_directory(&root)?;
+    let workspace = Workspace {
+        query_service: Service::new_for_publication(&run_root, None)?,
+        _lock: tempfile::tempfile_in(&root)?,
+        root,
+        run_root,
+        public_url: format!("http://{}", listener.local_addr()?),
+        manager: Uuid::new_v4().simple().to_string(),
+        reader: None,
+        runner: None,
+        inbox: None,
+        collecting: Mutex::new(HashSet::new()),
+        package_access: RwLock::new(()),
+    };
+    workspace.initialize()?;
+    let generation = Uuid::new_v4().simple().to_string();
+    let items = bundles
+        .iter()
+        .map(|bundle| {
+            let page =
+                dashboard_package::page_directory(&directory, string(&bundle.document, "id")?)?;
+            workspace.prepare_reader(bundle, page, generation.clone())
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let receipt = if directory.join("pages").is_dir() {
+        workspace.publish_batch(&bundles, &items, true, true)?
+    } else {
+        let bundle = &bundles[0];
+        workspace.activate_publication(&bundle.key()?, bundle, &items[0], None)?
+    };
+    let view_url = string(&receipt, "viewUrl")?;
+    let runtime = tokio::runtime::Runtime::new()?;
+    runtime.block_on(async {
+        let listener = tokio::net::TcpListener::from_std(listener)?;
+        let shutdown = super::server::shutdown_signal()?;
+        println!("{view_url}");
+        axum::serve(
+            listener,
+            Router::new()
+                .fallback(handle)
+                .with_state(Arc::new(workspace)),
+        )
+        .with_graceful_shutdown(shutdown)
+        .await?;
+        Ok(())
     })
 }
 

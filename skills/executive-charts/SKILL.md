@@ -378,7 +378,7 @@ KPI 常用 4 行，大字或清单卡 5 行，图表 8 行，主图 10 行。保
 - `today()` 返回当天。`startOf(date, "week")` 和 `endOf(date, "week")` 返回所在周期的首末日。周期可以是 `"week"`、`"month"`、`"quarter"` 或 `"year"`。周从周一开始。
 - `add(date, -1, "month")` 按周期偏移日期。单位也可以是 `"day"`、`"week"`、`"quarter"` 或 `"year"`。目标月没有对应日期时取月末。已有的 `addDays(date, n)` 和 `startOfMonth(date)` 可继续使用。
 - 表达式在打开时取代固定的 `values`。求值失败、日期范围颠倒，或选择结果不在可见候选项中时，此筛选器保持未选中。读者可以手动更改或清空默认值。
-- 「恢复默认筛选」使用保存的 `values`，或在点击时重新求值 `defaultExpression`。选择筛选器没有可用默认值时，按候选顺序选第一个匹配值。范围和文本筛选需要明确配置默认内容。整组没有可用默认值时，保留当前筛选并提示检查配置或数据。
+- 筛选栏至少有一项配置了可用的固定值 `values` 时，显示「恢复默认」。点击后恢复该栏配置的固定值，其余项恢复为空。`defaultExpression` 用于打开看板时计算初始值。
 
 | 默认范围 | 表达式 |
 | --- | --- |
@@ -407,6 +407,10 @@ charts-design-runtime --project-root "/absolute/project" inspect-filters sales -
 | 搜不到一个筛选值 | 用 `dashboard_filter_options` 传相同的 `filters` 和搜索词。再用 `filters: []` 查看没有其他条件时是否存在；同时检查 `hiddenOptions` 和用户可选值清单。 |
 | 点图后联动范围不对 | 查源图的 `binding.categoryField`，再查目标图的数据集、字段类型和 `linkGroup`。页面筛选的 `componentIds` 只描述该筛选器的作用范围。 |
 | 筛选选项正常，结果为空 | 用 `dashboard_view` 带当前条件，只查受影响的 `componentIds`，查看 `computed.filterUnavailable`。有数据和布局问题时，再用 `dashboard_doctor` 查诊断。 |
+
+### 检查项目文件和数据来源
+
+怀疑项目混入异常文件、来源不明的数据或未登记的实时连接时，运行 `charts-design-core --project-root "/absolute/project" audit-project`。按 `findings` 中的路径、看板 ID 和声明位置定位。优先处理越界路径、登记不一致和清单缺失。只有来源声明时，向数据负责人核对原始材料和授权，再决定是否补录来源。检查使用当前本地看板声明和实时数据源配置，无须查询业务数据。
 
 ## 性能排查
 

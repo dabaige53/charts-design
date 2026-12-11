@@ -281,7 +281,7 @@ export function MultiSelect({
             className="min-w-0 justify-between"
           >
             {labelHidden && <span className="shrink-0 text-muted-foreground">{label}</span>}
-            <span className="min-w-0 truncate">
+            <span className="min-w-0 truncate empty:hidden">
               {value.length === 1
                 ? [...options, ...remote.options].find((o) => o.value === value[0])?.label || "已选 1 项"
                 : value.length
@@ -383,7 +383,7 @@ export function ActiveFilters({
 }: {
   items: ActiveFilter[];
   onRemove: (id: string) => void;
-  onClear: () => void;
+  onClear?: () => void;
   title?: string;
   showClear?: boolean;
 }) {
@@ -407,7 +407,7 @@ export function ActiveFilters({
       ) : (
         <span className="text-xs text-muted-foreground">全部数据</span>
       )}
-      {showClear && <Button
+      {showClear && onClear && <Button
         variant="ghost"
         size="sm"
         disabled={!items.length}
@@ -543,7 +543,7 @@ export function DateRangeFilter({
           <Button id={id} variant="outline" className="max-w-full">
             <CalendarIcon data-icon="inline-start" />
             {labelHidden && <span className="shrink-0 text-muted-foreground">{label}</span>}
-            <span className="min-w-0 truncate">
+            <span className="min-w-0 truncate empty:hidden">
               {value?.[0] ? `${value[0]} — ${value[1]}` : emptyLabel}
             </span>
           </Button>

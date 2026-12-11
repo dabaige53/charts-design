@@ -13,15 +13,18 @@ import type { Config, Document, Filter, ToolCall } from "./types";
 
 afterEach(cleanup);
 
-// @wu-test type=behavior | scope=FilterBar layout | protects=页面筛选栏下滑时失去吸顶或恢复默认按钮被筛选项挤离保存和历史
+// @wu-test type=behavior | scope=FilterBar | protects=筛选栏失去吸顶或无固定默认值时仍能重置并激活未配置的筛选项
 it("pins page filters and keeps reset, save and history in the first action row", () => {
-  const filters: Filter[] = [{ id: "region", label: "区域", field: "region", op: "in", values: [], componentIds: ["detail"] }];
+  const filters: Filter[] = [
+    { id: "region", label: "区域", field: "region", op: "in", values: [], componentIds: ["detail"] },
+    { id: "period", label: "期间", field: "period", op: "in", values: ["本月"], componentIds: ["detail"] },
+  ];
   const document: Document = {
     id: "sales", revision: 1,
     manifest: { title: "销量", components: {}, datasets: {}, filters, layout: {}, metrics: {} },
     snapshot: { datasets: {} },
   };
-  const props = { document, filters, call: mock(async () => ({})), onChange: mock(), onApply: mock(), onReset: mock(async () => {}) };
+  const props = { document, filters, call: mock(async () => ({})), onChange: mock(), onApply: mock() };
   const { rerender } = render(<FilterBar {...props} />);
   const bar = screen.getByRole("region", { name: "看板筛选" });
   const actions = within(bar).getByRole("group", { name: "筛选操作" });
@@ -32,9 +35,15 @@ it("pins page filters and keeps reset, save and history in the first action row"
   for (const name of ["恢复默认筛选", "保存", "历史"]) {
     expect(within(actions).getByRole("button", { name })).toBeTruthy();
   }
+  const reset = within(actions).getByRole("button", { name: "恢复默认筛选" });
+  expect(reset.textContent).toBe("恢复默认");
+  fireEvent.click(reset);
+  expect(props.onApply).toHaveBeenCalledWith(new Map([["region", []], ["period", ["本月"]]]));
+  expect(props.call).not.toHaveBeenCalled();
 
-  rerender(<FilterBar {...props} tableId="detail" />);
+  rerender(<FilterBar {...props} filters={filters.slice(0, 1)} tableId="detail" />);
   expect(bar.classList.contains("sticky")).toBe(false);
+  expect(within(actions).queryByRole("button", { name: "恢复默认筛选" })).toBeNull();
 });
 
 // @wu-test type=boundary | scope=DashboardApp 发布权限和入口 | protects=仅编辑者看到发布入口、合并面板无法打开或缺少清单时允许确认

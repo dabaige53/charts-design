@@ -1,5 +1,5 @@
-import { filterAccessOptions, restrictFilterValues, withRuntimeFilters } from "./filter-access";
-import type { Document, Filter, FilterValue, ToolCall } from "./types";
+import { filterAccessOptions, withRuntimeFilters } from "./filter-access";
+import type { Document, Filter, ToolCall } from "./types";
 
 const periodMonths = { month: 1, quarter: 3, year: 12 } as const;
 type Period = keyof typeof periodMonths | "week";
@@ -130,42 +130,4 @@ export async function resolveFilterDefaults(doc: Document, call: ToolCall, now =
     return { ...filter, values };
   }));
   return withRuntimeFilters(doc, filters);
-}
-
-export async function resolveResetValues(
-  doc: Document,
-  active: Filter[],
-  targetIds: readonly string[],
-  call: ToolCall,
-  now = new Date(),
-): Promise<Map<string, FilterValue[]>> {
-  const declared = doc.manifest.filters.filter(filter => targetIds.includes(filter.id));
-  const updates = new Map<string, FilterValue[]>();
-  if (targetIds.includes("runtime-linkage")) updates.set("runtime-linkage", []);
-  for (const filter of declared) {
-    const values = filter.defaultExpression === undefined ? filter.values : await dateDefault(doc, filter, call, now);
-    updates.set(filter.id, restrictFilterValues(doc.id, filter, values));
-  }
-  for (const filter of declared) {
-    if (filter.op !== "in" || updates.get(filter.id)?.length) continue;
-    const allowedValues = filterAccessOptions(doc.id, filter);
-    if (allowedValues?.length === 0) continue;
-    const filters = active.flatMap(other => {
-      const values = updates.get(other.id) ?? other.values;
-      return other.id !== filter.id && values.length && other.componentIds.some(id => filter.componentIds.includes(id))
-        ? [{ ...other, values }]
-        : [];
-    });
-    const page = await call("dashboard_filter_options", {
-      dashboardId: doc.id, expectedRevision: doc.revision,
-      ...(doc.dataVersion ? { dataVersion: doc.dataVersion } : {}),
-      filterId: filter.id, filters, limit: 1,
-      ...(allowedValues ? { allowedValues } : {}),
-    });
-    if (page.values.length) updates.set(filter.id, page.values.slice(0, 1));
-  }
-  if (declared.length && ![...updates.values()].some(values => values.length)) {
-    throw Error("没有可用的默认筛选值。请检查筛选配置或数据。");
-  }
-  return updates;
 }

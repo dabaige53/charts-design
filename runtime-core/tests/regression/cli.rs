@@ -17,6 +17,249 @@ fn invoke(root: &Path, values: &[&str]) -> charts_design_core::runtime::error::R
     cli::run(&arguments)
 }
 
+// @wu-test type=integration | scope=check-dashboard-packages | protects=漏报旧版页面和损坏的包，或检查时修改作者或发布索引
+#[test]
+fn check_dashboard_packages_reports_repairs_for_both_environments() {
+    use rusqlite::{params, Connection};
+    use std::process::Command;
+    use uuid::Uuid;
+
+    let directory = tempfile::tempdir().unwrap();
+    let author = directory.path().join("author");
+    let workspace = directory.path().join("workspace");
+    let runtime = directory.path().join("runtime");
+    let service = Service::new(&runtime, Some(&author)).unwrap();
+    service
+        .call(
+            "dashboard_submit",
+            &json!({"dashboardId":"sales","createTitle":"Sales","operations":[
+                {"op":"put_source","id":"orders","value":{"kind":"fixture","name":"Orders"}}
+            ]}),
+        )
+        .unwrap();
+    let author_index = author.join("dashboards/dashboards.sqlite3");
+    let author_db = Connection::open(&author_index).unwrap();
+    let relative: String = author_db
+        .query_row("SELECT directory FROM dashboard_packages", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let author_package = author.join("dashboards").join(relative);
+    let mut page: Value =
+        serde_json::from_slice(&fs::read(author_package.join("publication.json")).unwrap())
+            .unwrap();
+    let origin = Uuid::parse_str(page["origin"].as_str().unwrap()).unwrap();
+    let published_id = format!("board-{}", Uuid::new_v5(&origin, b"sales"));
+    let group = "1".repeat(32);
+    let relative = format!("packages/{group}/pages/sales");
+    let group_package = workspace.join("packages").join(&group);
+    let published_package = workspace.join(&relative);
+    fs::create_dir_all(&published_package).unwrap();
+    for name in ["dashboard.json", "datasets.json", "data.duckdb"] {
+        fs::copy(author_package.join(name), published_package.join(name)).unwrap();
+    }
+    page["navigationGroup"] = json!("group");
+    fs::write(published_package.join("publication.json"), page.to_string()).unwrap();
+    let mut group_manifest = json!({
+        "formatVersion": 1, "origin": origin.to_string(), "dashboardId": "group",
+        "entryPageId": "sales", "pages": ["sales"],
+    });
+    fs::write(
+        group_package.join("publication.json"),
+        group_manifest.to_string(),
+    )
+    .unwrap();
+    fs::write(workspace.join(".charts-publication"), "").unwrap();
+    let publication_index = workspace.join("current.sqlite3");
+    let publication_db = Connection::open(&publication_index).unwrap();
+    publication_db
+        .execute(
+            "CREATE TABLE current_boards(id TEXT, package_path TEXT)",
+            [],
+        )
+        .unwrap();
+    publication_db
+        .execute(
+            "INSERT INTO current_boards VALUES (?, ?)",
+            params![published_id, relative],
+        )
+        .unwrap();
+
+    let check = |flag: &str, root: &Path, ok: bool| {
+        let output = Command::new(env!("CARGO_BIN_EXE_charts-design-core"))
+            .args(["check-dashboard-packages", flag])
+            .arg(root)
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)));
+        assert_eq!(output.status.success(), ok, "{report}");
+        assert_eq!(report["ok"], ok, "{report}");
+        report
+    };
+    assert_eq!(check("--project-root", &author, true)["checkedPages"], 1);
+    assert_eq!(check("--path", &workspace, true)["checkedPages"], 1);
+
+    fs::remove_file(author_package.join("datasets.json")).unwrap();
+    group_manifest["entryPageId"] = json!("missing");
+    fs::write(
+        group_package.join("publication.json"),
+        group_manifest.to_string(),
+    )
+    .unwrap();
+    publication_db
+        .execute("INSERT INTO current_boards VALUES ('legacy', NULL)", [])
+        .unwrap();
+    let author_before = fs::read(&author_index).unwrap();
+    let publication_before = fs::read(&publication_index).unwrap();
+    let author_finding = &check("--project-root", &author, false)["findings"][0];
+    assert_eq!(author_finding["pageId"], "sales");
+    assert_eq!(author_finding["code"], "INVALID_DOCUMENT");
+    assert!(author_finding["repair"]
+        .as_str()
+        .unwrap()
+        .contains("revision"));
+    let publication_report = check("--path", &workspace, false);
+    let findings = publication_report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2);
+    assert_eq!(findings[0]["pageId"], published_id);
+    assert_eq!(findings[0]["code"], "INVALID_DOCUMENT");
+    assert!(findings[0]["repair"]
+        .as_str()
+        .unwrap()
+        .contains("share name"));
+    assert_eq!(findings[1]["code"], "PACKAGE_NOT_REGISTERED");
+    assert!(findings[1]["repair"]
+        .as_str()
+        .unwrap()
+        .contains("migrate-publication-packages"));
+    assert_eq!(fs::read(author_index).unwrap(), author_before);
+    assert_eq!(fs::read(publication_index).unwrap(), publication_before);
+}
+
+// @wu-test type=integration | scope=audit-project | protects=文件越界、未登记数据或发布配置问题漏报，或审计读取业务行和输出敏感值
+#[test]
+fn audit_project_reports_anomalies_without_opening_sources() {
+    use rusqlite::Connection;
+    use std::process::Command;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let project = root.join("project");
+    let service = Service::new(&root.join("runtime"), Some(&project)).unwrap();
+    let fields = json!({"amount":{"type":"number"}});
+    service.call("dashboard_submit", &json!({
+        "dashboardId":"sales","createTitle":"Sales","operations":[
+            {"op":"put_source","id":"file-source","value":{"kind":"file","name":"Orders"}},
+            {"op":"put_dataset","id":"orders","meta":{"sourceId":"file-source","fields":fields},"rows":[{"amount":42}]}
+        ]
+    })).unwrap();
+    let registry = root.join("live-sources.json");
+    fs::write(&registry, serde_json::to_vec(&json!({
+        "registered":{"engine":"duckdb","path":root.join("not-an-existing-source.duckdb"),"urlEnv":"AUDIT_PRIVATE_CREDENTIAL"}
+    })).unwrap()).unwrap();
+    let audit = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_charts-design-core"))
+            .arg("--project-root")
+            .arg(&project)
+            .arg("--runtime-root")
+            .arg(root.join("audit-runtime"))
+            .arg("audit-project")
+            .env("CHARTS_LIVE_SOURCES", &registry)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(!stdout.contains("AUDIT_PRIVATE"));
+        serde_json::from_str::<Value>(&stdout).unwrap()
+    };
+    assert_eq!(audit()["status"], "clear");
+
+    let mut doc = service.store.get("sales", false).unwrap();
+    doc["manifest"]["sources"]["declared"] = json!({"kind":"declared","name":"Provided figure"});
+    doc["manifest"]["datasets"]["manual"] = json!({"sourceId":"declared","fields":fields});
+    doc["snapshot"]["datasetRefs"]["manual"] = json!({"version":"a".repeat(64)});
+    for (id, name) in [
+        ("official-live", "registered"),
+        ("unknown-live", "unregistered"),
+    ] {
+        doc["manifest"]["datasets"][id] = json!({"sourceId":id,"mode":"live","fields":fields});
+        doc["manifest"]["sources"][id] = json!({"kind":"query","query":{
+            "id":id,"engine":"duckdb","connection":name,"executedAt":"2026-12-10T00:00:00Z",
+            "sql":"SELECT 'AUDIT_PRIVATE_SQL'"
+        }});
+    }
+    let db = Connection::open(project.join("dashboards/dashboards.sqlite3")).unwrap();
+    let serialized = doc.to_string();
+    db.execute(
+        "UPDATE boards SET document=? WHERE id='sales'",
+        [&serialized],
+    )
+    .unwrap();
+
+    let publication = project.join("publication/sales");
+    fs::create_dir_all(&publication).unwrap();
+    fs::write(publication.join("publication.json"), br#"{"files":[".env","missing.jsonl"],"collector":{"entry":"collect.py","interpreter":"python"}}"#).unwrap();
+    fs::write(publication.join(".env"), "AUDIT_PRIVATE_CREDENTIAL=test").unwrap();
+    fs::write(publication.join("scratch.csv"), "unlisted").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&registry, project.join("outside.json")).unwrap();
+        std::os::unix::fs::symlink("missing.csv", project.join("broken.csv")).unwrap();
+    }
+    let receipt = audit();
+    assert_eq!(receipt["status"], "issues");
+    assert_eq!(receipt["dashboardsChecked"], 1);
+    let findings = receipt["findings"].as_array().unwrap();
+    for code in [
+        "SOURCE_DECLARATION_ONLY",
+        "DATA_VERSION_NOT_REGISTERED",
+        "LIVE_SOURCE_NOT_REGISTERED",
+        "INVALID_PUBLICATION_FILE",
+        "CREDENTIAL_FILE_IN_PUBLICATION",
+        "COLLECTOR_ENTRY_NOT_LISTED",
+        "UNLISTED_PUBLICATION_FILE",
+    ] {
+        assert!(
+            findings.iter().any(|finding| finding["code"] == code),
+            "missing finding {code}: {findings:?}"
+        );
+    }
+    assert!(findings
+        .iter()
+        .any(|finding| finding["code"] == "INVALID_PUBLICATION_FILE"
+            && finding["path"] == "publication/sales/publication.json"
+            && finding["location"] == "files[1]"));
+    assert!(findings
+        .iter()
+        .any(|finding| finding["code"] == "LIVE_SOURCE_NOT_REGISTERED"
+            && finding["location"] == "manifest.datasets.unknown-live.sourceId"));
+    assert!(!findings
+        .iter()
+        .any(|finding| finding["location"] == "manifest.datasets.official-live.sourceId"));
+    #[cfg(unix)]
+    for (code, path) in [
+        ("LINK_OUTSIDE_PROJECT", "outside.json"),
+        ("BROKEN_LINK", "broken.csv"),
+    ] {
+        assert!(findings
+            .iter()
+            .any(|finding| finding["code"] == code && finding["path"] == path));
+    }
+    let after: String = db
+        .query_row("SELECT document FROM boards WHERE id='sales'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(after, serialized);
+    assert!(!root.join("audit-runtime").exists());
+    assert!(!root.join("not-an-existing-source.duckdb").exists());
+}
+
 // @wu-test type=integration | scope=migrate-query-data author and publication | protects=升级改动路径、丢失历史查询数据与读者权限，或失败后留下不一致的查询引用
 #[test]
 fn cli_migrates_legacy_query_data() {

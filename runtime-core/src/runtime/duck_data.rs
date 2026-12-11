@@ -6,7 +6,7 @@ use super::{
 };
 use duckdb::{appender_params_from_iter, types::Value as SqlValue, Connection};
 use serde_json::{Map, Value};
-use std::{path::Path, sync::Mutex};
+use std::{collections::BTreeSet, path::Path, sync::Mutex};
 use uuid::Uuid;
 
 pub struct DuckData {
@@ -15,6 +15,20 @@ pub struct DuckData {
 }
 
 impl DuckData {
+    pub(super) fn mount_tables(&self, path: &Path, tables: &BTreeSet<String>) -> Result<()> {
+        let database = self.writer()?;
+        let alias = format!("input_{}", Uuid::new_v4().simple());
+        Self::attach(&database, path, &alias, true)?;
+        let transaction = database.unchecked_transaction()?;
+        for table in tables {
+            transaction.execute_batch(&format!(
+                "CREATE VIEW IF NOT EXISTS main.{table} AS SELECT * FROM {alias}.main.{table}"
+            ))?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
     pub(super) fn with_attached<T>(
         &self,
         path: &Path,
@@ -23,14 +37,7 @@ impl DuckData {
     ) -> Result<T> {
         let database = self.writer()?;
         let alias = format!("publication_{}", Uuid::new_v4().simple());
-        let path = path
-            .to_str()
-            .ok_or_else(|| Error::new("INVALID_PATH", "Invalid DuckDB publication path"))?;
-        let mode = if read_only { " (READ_ONLY)" } else { "" };
-        database.execute_batch(&format!(
-            "ATTACH '{}' AS {alias}{mode}",
-            path.replace('\'', "''")
-        ))?;
+        Self::attach(&database, path, &alias, read_only)?;
         let result = work(&database, &alias);
         let detach = database.execute_batch(&format!("DETACH {alias}"));
         result.and_then(|value| {
@@ -39,8 +46,30 @@ impl DuckData {
         })
     }
 
+    fn attach(database: &Connection, path: &Path, alias: &str, read_only: bool) -> Result<()> {
+        let path = path
+            .to_str()
+            .ok_or_else(|| Error::new("INVALID_PATH", "Invalid DuckDB publication path"))?;
+        let mode = if read_only { " (READ_ONLY)" } else { "" };
+        database.execute_batch(&format!(
+            "ATTACH '{}' AS {alias}{mode}",
+            path.replace('\'', "''")
+        ))?;
+        Ok(())
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
-        let connection = Connection::open(path)?;
+        Self::from_connection(Connection::open(path)?)
+    }
+
+    pub(super) fn open_read_only(path: &Path) -> Result<Self> {
+        let config = duckdb::Config::default()
+            .access_mode(duckdb::AccessMode::ReadOnly)?
+            .enable_external_access(false)?;
+        Self::from_connection(Connection::open_with_flags(path, config)?)
+    }
+
+    fn from_connection(connection: Connection) -> Result<Self> {
         Ok(Self {
             writer: Mutex::new(connection.try_clone()?),
             session: Mutex::new(connection),

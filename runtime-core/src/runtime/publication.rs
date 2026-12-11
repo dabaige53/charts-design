@@ -16,14 +16,16 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
     io::{BufRead, BufReader, Read, Write},
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
     time::Duration,
 };
 use uuid::Uuid;
 
 pub const MARKER: &str = ".charts-publication";
 pub(super) const DATABASE_PACKAGE: &str = "application/x-charts-duckdb";
+pub(super) const DIRECTORY_PACKAGE: &str = "application/x-charts-dashboard-directory";
 pub(super) const LOCAL_PACKAGE: &str = "application/x-charts-local-publication";
+pub(super) const PACKAGE_ENTRY_HEADER: &str = "x-charts-dashboard-entry";
 
 pub(super) fn local_publication_url(address: &str) -> bool {
     url::Url::parse(address).is_ok_and(|url| {
@@ -64,12 +66,12 @@ pub fn check_draft_path(path: &Path) -> Result<()> {
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct DraftConfig {
+pub(super) struct DraftConfig {
     product: Option<String>,
-    navigation_group: Option<String>,
+    pub(super) navigation_group: Option<String>,
     #[serde(default)]
-    files: Vec<String>,
-    collector: Option<CollectorSpec>,
+    pub(super) files: Vec<String>,
+    pub(super) collector: Option<CollectorSpec>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -181,6 +183,10 @@ fn project(service: &Service) -> Result<&Path> {
 }
 
 fn open_project_file(root: &Path, name: &str) -> Result<fs::File> {
+    Ok(fs::File::open(resolve_project_file(root, name)?)?)
+}
+
+pub(super) fn resolve_project_file(root: &Path, name: &str) -> Result<std::path::PathBuf> {
     let relative = Path::new(name);
     require(
         relative
@@ -196,10 +202,10 @@ fn open_project_file(root: &Path, name: &str) -> Result<fs::File> {
         "发布文件超出声明目录",
         "INVALID_PATH",
     )?;
-    Ok(fs::File::open(file)?)
+    Ok(file)
 }
 
-fn draft_config(root: &Path, board: &str) -> Result<(std::path::PathBuf, DraftConfig)> {
+pub(super) fn draft_config(root: &Path, board: &str) -> Result<(std::path::PathBuf, DraftConfig)> {
     let folder = root.join("publication").join(board);
     let config: DraftConfig = if folder.exists() {
         require(
@@ -220,7 +226,7 @@ fn draft_config(root: &Path, board: &str) -> Result<(std::path::PathBuf, DraftCo
 }
 
 fn prepare(service: &Service, args: &Value) -> Result<Bundle> {
-    let root = project(service)?;
+    project(service)?;
     let board = string(args, "dashboardId")?;
     model::check_identifier(board)?;
     let doc = service.store.get(board, false)?;
@@ -232,8 +238,58 @@ fn prepare(service: &Service, args: &Value) -> Result<Bundle> {
     if has_live(&doc) {
         super::live_data::check_sources(&doc)?;
     }
-    check_dashboard(service, &doc)?;
+    let directory = service
+        .store
+        .dashboard_package(board, Some(integer(&doc, "revision")?))?;
+    let page_service = directory
+        .as_deref()
+        .map(|path| service.for_dashboard_package(path, &doc))
+        .transpose()?;
+    let page_service = page_service.as_ref().unwrap_or(service);
+    check_dashboard(page_service, &doc)?;
+    let package = directory
+        .as_deref()
+        .map(super::dashboard_package::load)
+        .transpose()?;
+    let db = service.store.connect()?;
+    let origin = ensure_origin(&db)?;
+    let mut document = page_service.store.compact(&doc)?;
+    document["manifest"]
+        .as_object_mut()
+        .unwrap()
+        .remove("annotations");
+    author_bundle(
+        project(service)?,
+        &service.project_name,
+        origin,
+        document,
+        package,
+    )
+}
+
+pub(super) fn ensure_origin(db: &rusqlite::Connection) -> Result<String> {
+    db.execute_batch("CREATE TABLE IF NOT EXISTS publication_origin(singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL)")?;
+    db.execute(
+        "INSERT OR IGNORE INTO publication_origin VALUES(1,?)",
+        [Uuid::new_v4().to_string()],
+    )?;
+    Ok(db.query_row("SELECT id FROM publication_origin", [], |r| r.get(0))?)
+}
+
+pub(super) fn author_bundle(
+    root: &Path,
+    project_name: &str,
+    origin: String,
+    document: Value,
+    previous: Option<Bundle>,
+) -> Result<Bundle> {
+    let board = string(&document, "id")?;
     let (folder, config) = draft_config(root, board)?;
+    if !folder.is_dir() {
+        if let Some(previous) = previous {
+            return Ok(previous.with_document(document));
+        }
+    }
     if let Some(group) = &config.navigation_group {
         model::check_identifier(group)?;
     }
@@ -266,23 +322,10 @@ fn prepare(service: &Service, args: &Value) -> Result<Bundle> {
             "INVALID_COLLECTOR",
         )?;
     }
-    let db = service.store.connect()?;
-    db.execute_batch("CREATE TABLE IF NOT EXISTS publication_origin(singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL)")?;
-    db.execute(
-        "INSERT OR IGNORE INTO publication_origin VALUES(1,?)",
-        [Uuid::new_v4().to_string()],
-    )?;
-    let origin: String = db.query_row("SELECT id FROM publication_origin", [], |r| r.get(0))?;
-    let mut document = service.store.compact(&doc)?;
-    if let Some(manifest) = document["manifest"].as_object_mut() {
-        manifest.remove("annotations");
-    }
     Ok(Bundle {
         origin,
-        project_name: Some(service.project_name.clone()),
-        product: config
-            .product
-            .unwrap_or_else(|| service.project_name.clone()),
+        project_name: Some(project_name.to_owned()),
+        product: config.product.unwrap_or_else(|| project_name.to_owned()),
         navigation_group: config.navigation_group,
         document,
         files,
@@ -339,6 +382,18 @@ pub fn reader_document(service: &Service, bundle: &Bundle, compact: &Value) -> R
         }
     }
     Ok(page)
+}
+
+fn draft_reader_document(service: &Service, bundle: &Bundle) -> Result<Value> {
+    let doc = &bundle.document;
+    let directory = service
+        .store
+        .dashboard_package(string(doc, "id")?, Some(integer(doc, "revision")?))?;
+    let scoped = directory
+        .as_deref()
+        .map(|path| service.for_dashboard_package(path, doc))
+        .transpose()?;
+    reader_document(scoped.as_ref().unwrap_or(service), bundle, doc)
 }
 
 #[derive(Default, Deserialize)]
@@ -413,12 +468,32 @@ impl Targets {
     }
 }
 pub(super) fn validate_workspace_url(address: &str) -> Result<()> {
-    super::local_shares::validate_service_url(address).map_err(|_| {
+    let invalid = || {
         Error::new(
             "INVALID_CONFIG",
-            "工作区地址须使用 HTTPS，本机回环地址可以使用 HTTP",
+            "工作区地址须使用 HTTPS，本机回环地址和局域网私有 IPv4 地址可以使用 HTTP",
         )
-    })
+    };
+    let address = url::Url::parse(address).map_err(|_| invalid())?;
+    let private_ipv4 = matches!(address.host(), Some(url::Host::Ipv4(ip)) if ip.is_private());
+    if address.host().is_some()
+        && address.username().is_empty()
+        && address.password().is_none()
+        && address.query().is_none()
+        && address.fragment().is_none()
+        && (address.scheme() == "https"
+            || address.scheme() == "http"
+                && (private_ipv4 || local_publication_url(address.as_str())))
+    {
+        Ok(())
+    } else {
+        Err(invalid())
+    }
+}
+
+struct PackageSource<'a> {
+    directory: &'a Path,
+    copy_as_is: bool,
 }
 
 impl Target {
@@ -429,6 +504,7 @@ impl Target {
             body.map(Into::into),
             "application/json",
             PublicationEncoding::Json,
+            false,
         )
     }
 
@@ -438,47 +514,153 @@ impl Target {
         path: &str,
         bundles: &[Bundle],
         encoding: PublicationEncoding,
+        source_package: Option<PackageSource<'_>>,
     ) -> Result<Value> {
-        let local = local_publication_url(&self.url);
-        let inbox = if local {
-            let configuration = self.request(reqwest::Method::GET, "publication-inbox", None)?;
-            std::path::PathBuf::from(string(&configuration, "directory")?)
-        } else {
-            service.store.runtime_root.clone()
-        };
+        let package_entry = source_package.is_some() && path == "dashboard";
         let id = Uuid::new_v4().simple().to_string();
-        let directory = tempfile::Builder::new()
-            .prefix(&id)
-            .rand_bytes(0)
-            .tempdir_in(inbox)?;
+        let mut temporary = tempfile::Builder::new();
+        temporary.prefix(&id).rand_bytes(0);
+        let mut local = None;
+        if local_publication_url(&self.url) {
+            match self.request(reqwest::Method::GET, "publication-inbox", None) {
+                Ok(configuration) => {
+                    let inbox = Path::new(string(&configuration, "directory")?);
+                    match temporary.tempdir_in(inbox) {
+                        Ok(directory) => {
+                            local = Some((directory, configuration["formatVersion"] == 1))
+                        }
+                        // A loopback tunnel can point to another machine.
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+                Err(error) if error.status == 404 && error.code == "NOT_FOUND" => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let mut snapshots = BTreeMap::new();
+        for bundle in bundles {
+            let page = string(&bundle.document, "id")?;
+            let revision = integer(&bundle.document, "revision")?;
+            if let Some(package) = &source_package {
+                snapshots.insert(
+                    page.to_owned(),
+                    super::dashboard_package::page_directory(package.directory, page)?,
+                );
+            } else if let Some(source) = service.store.dashboard_package(page, Some(revision))? {
+                let stored = super::dashboard_package::load(&source)?;
+                if publication_tables(std::slice::from_ref(&stored))?
+                    == publication_tables(std::slice::from_ref(bundle))?
+                {
+                    snapshots.insert(page.to_owned(), source);
+                }
+            }
+        }
+        if let Some((directory, true)) = &local {
+            let package_names =
+                if let Some(package) = source_package.filter(|source| source.copy_as_is) {
+                    let source = if path == "dashboard" {
+                        package.directory
+                    } else {
+                        snapshots.values().next().expect("selected package page")
+                    };
+                    super::dashboard_package::copy(source, &directory.path().join("0"))?;
+                    vec!["0".to_owned()]
+                } else if path == "dashboard" {
+                    super::dashboard_package::write_group_with_snapshots(
+                        &directory.path().join("0"),
+                        bundles,
+                        &service.store.data,
+                        &snapshots,
+                    )?;
+                    vec!["0".to_owned()]
+                } else {
+                    let mut names = Vec::with_capacity(bundles.len());
+                    for (index, bundle) in bundles.iter().enumerate() {
+                        let name = index.to_string();
+                        let destination = directory.path().join(&name);
+                        let source = snapshots.get(string(&bundle.document, "id")?);
+                        if let Some(source) = source {
+                            let stored = super::dashboard_package::load(source)?;
+                            if super::serialization::equivalent_json(
+                                &serde_json::to_value(stored)?,
+                                &serde_json::to_value(bundle)?,
+                            ) {
+                                super::dashboard_package::copy(source, &destination)?;
+                                names.push(name);
+                                continue;
+                            }
+                        }
+                        super::dashboard_package::write_with_snapshot(
+                            &destination,
+                            bundle,
+                            &service.store.data,
+                            source.map(|path| path.as_path()),
+                        )?;
+                        names.push(name);
+                    }
+                    names
+                };
+            return self.request_encoded(
+                reqwest::Method::PUT,
+                path,
+                Some(serde_json::to_vec(&json!({"entry":id,"packages":package_names}))?.into()),
+                DIRECTORY_PACKAGE,
+                PublicationEncoding::Json,
+                package_entry,
+            );
+        }
+        let staged_locally = local.is_some();
+        let directory = match local {
+            Some((directory, _)) => directory,
+            None => temporary.tempdir_in(&service.store.runtime_root)?,
+        };
         let database = directory.path().join("publication.duckdb");
         let references = publication_tables(bundles)?;
-        service.store.data.publication_database()?.with_attached(
-            &database,
-            false,
-            |db, alias| {
+        let legacy = service
+            .store
+            .data
+            .root
+            .as_ref()
+            .map(|path| path.join("data.duckdb"));
+        let data = super::data::LocalData::temporary_query_store(&service.store.runtime_root)?;
+        let mut mounted = BTreeSet::new();
+        for bundle in bundles {
+            let tables = publication_tables(std::slice::from_ref(bundle))?
+                .into_keys()
+                .filter(|table| mounted.insert(table.clone()))
+                .collect::<BTreeSet<_>>();
+            if tables.is_empty() {
+                continue;
+            }
+            let source = snapshots
+                .get(string(&bundle.document, "id")?)
+                .map(|source| source.join("data.duckdb"));
+            let source = source
+                .as_ref()
+                .or(legacy.as_ref())
+                .ok_or_else(|| Error::new("QUERY_DATA_REQUIRED", "出版需要 DuckDB 查询数据"))?;
+            data.mount_query_tables(source, &tables)?;
+        }
+        data.publication_database()?
+            .with_attached(&database, false, |db, alias| {
                 for table in references.keys() {
                     db.execute_batch(&format!(
                         "CREATE TABLE {alias}.main.{table} AS SELECT * FROM main.{table}"
                     ))?;
                 }
                 Ok(())
-            },
-        )?;
+            })?;
         let mut manifest = serde_json::to_vec(bundles)?;
-        if local {
+        if staged_locally {
             fs::write(directory.path().join("manifest.json"), &manifest)?;
-            let entry = directory
-                .path()
-                .file_name()
-                .and_then(|entry| entry.to_str())
-                .ok_or_else(|| Error::new("INVALID_PATH", "发布暂存目录无效"))?;
             return self.request_encoded(
                 reqwest::Method::PUT,
                 path,
-                Some(serde_json::to_vec(&json!({"entry":entry}))?.into()),
+                Some(serde_json::to_vec(&json!({"entry":id}))?.into()),
                 LOCAL_PACKAGE,
                 PublicationEncoding::Json,
+                package_entry,
             );
         }
         manifest.push(b'\n');
@@ -502,6 +684,7 @@ impl Target {
             Some(body),
             DATABASE_PACKAGE,
             encoding,
+            package_entry,
         )
     }
 
@@ -512,6 +695,7 @@ impl Target {
         body: Option<reqwest::blocking::Body>,
         content_type: &str,
         encoding: PublicationEncoding,
+        package_entry: bool,
     ) -> Result<Value> {
         let token = match self.token.as_deref() {
             Some(token) => std::borrow::Cow::Borrowed(token),
@@ -527,7 +711,7 @@ impl Target {
         let client = Client::builder()
             .timeout(Duration::from_secs(300))
             .redirect(reqwest::redirect::Policy::none());
-        let client = if local_publication_url(&self.url) {
+        let client = if url::Url::parse(&self.url).is_ok_and(|url| url.scheme() == "http") {
             client.no_proxy()
         } else {
             client
@@ -541,6 +725,9 @@ impl Target {
                 format!("{}/api/{path}", self.url.trim_end_matches('/')),
             )
             .bearer_auth(token);
+        if package_entry {
+            request = request.header(PACKAGE_ENTRY_HEADER, "manifest");
+        }
         if let Some(bundle) = body {
             if matches!(encoding, PublicationEncoding::Gzip) {
                 request = request.header(reqwest::header::CONTENT_ENCODING, "gzip");
@@ -571,7 +758,7 @@ impl Target {
     }
 }
 
-fn publication_tables(bundles: &[Bundle]) -> Result<BTreeMap<String, Value>> {
+pub(super) fn publication_tables(bundles: &[Bundle]) -> Result<BTreeMap<String, Value>> {
     let mut tables = BTreeMap::new();
     for bundle in bundles {
         for group in ["datasetRefs", "componentDataRefs"] {
@@ -794,11 +981,18 @@ fn group_members(service: &Service, bundle: &Bundle) -> Result<Vec<Value>> {
     let mut members = Vec::new();
     for board in boards.as_array().unwrap() {
         let id = string(board, "id")?;
-        // Only show peers whose draft configuration confirms membership.
-        if id != current
-            && draft_config(root, id)
-                .is_ok_and(|(_, config)| config.navigation_group.as_ref() == Some(group))
-        {
+        if id == current {
+            continue;
+        }
+        let (legacy, config) = draft_config(root, id)?;
+        let membership = if legacy.is_dir() {
+            config.navigation_group
+        } else if let Some(directory) = service.store.dashboard_package(id, None)? {
+            super::dashboard_package::load(&directory)?.navigation_group
+        } else {
+            None
+        };
+        if membership.as_ref() == Some(group) {
             members.push(json!({"dashboardId":id,"expectedRevision":board["revision"],"title":board["title"]}));
         }
     }
@@ -854,8 +1048,7 @@ fn publish_pages(
             let mut item =
                 json!({"dashboardId":bundle.document["id"],"summary":bundle.checklist()?});
             if args["summaryOnly"] != true {
-                let compact = service.store.compact(&bundle.document)?;
-                item["document"] = reader_document(service, bundle, &compact)?;
+                item["document"] = draft_reader_document(service, bundle)?;
             }
             dashboards.push(item);
         }
@@ -870,14 +1063,141 @@ fn publish_pages(
     )?;
     let settings = Targets::load(service)?;
     let (target_name, target) = settings.select(args["targetWorkspace"].as_str())?;
-    let mut result = target.publish(service, endpoint, bundles, encoding)?;
+    let mut result = target.publish(service, endpoint, bundles, encoding, None)?;
     result["targetWorkspace"] = json!(target_name);
+    Ok(result)
+}
+
+fn package_source(service: &Service, relative: &str) -> Result<PathBuf> {
+    let root = project(service)?;
+    let path = Path::new(relative);
+    require(
+        !relative.is_empty()
+            && path
+                .components()
+                .all(|part| matches!(part, Component::Normal(_))),
+        "发布包必须使用项目内相对路径",
+        "INVALID_PATH",
+    )?;
+    let directory = root.join(path).canonicalize()?;
+    require(
+        directory.starts_with(root) && directory.is_dir(),
+        "发布包必须位于原项目中",
+        "INVALID_PATH",
+    )?;
+    Ok(directory)
+}
+
+fn publish_package(service: &Service, name: &str, args: &Value, relative: &str) -> Result<Value> {
+    use super::dashboard_package as package;
+
+    let mut source = package_source(service, relative)?;
+    if let Some(page) = args["pageId"].as_str() {
+        let pages = package::load_pages(&source)?;
+        require(
+            pages.iter().any(|bundle| bundle.document["id"] == page),
+            "发布包没有指定页面",
+            "NOT_FOUND",
+        )?;
+        source = package::page_directory(&source, page)?;
+    }
+    let publishing = name == "workspace_publish";
+    let staged = if publishing {
+        let temp = tempfile::tempdir_in(&service.store.runtime_root)?;
+        package::copy(&source, &temp.path().join("package"))?;
+        Some(temp)
+    } else {
+        None
+    };
+    let directory = staged
+        .as_ref()
+        .map_or(source, |staged| staged.path().join("package"));
+    let mut pages = package::load_pages(&directory)?;
+    let whole_dashboard = directory.join("pages").is_dir();
+    let share_name = args["shareName"].as_str();
+    if let Some(name) = share_name {
+        model::check_identifier(name)?;
+        for bundle in &mut pages {
+            let origin = Uuid::parse_str(&bundle.origin)
+                .map_err(|_| Error::new("INVALID_PROJECT", "Invalid publication origin"))?;
+            bundle.origin =
+                Uuid::new_v5(&origin, format!("workspace-share/{name}").as_bytes()).to_string();
+        }
+    }
+    let mut digest = Sha256::new();
+    digest.update(b"workspace-standard-package-v1");
+    digest.update([u8::from(whole_dashboard)]);
+    digest.update(serde_json::to_vec(&pages)?);
+    if whole_dashboard {
+        digest.update(fs::read(directory.join("publication.json"))?);
+    }
+    let mut summaries = Vec::new();
+    for bundle in &pages {
+        let id = string(&bundle.document, "id")?;
+        let path = package::page_directory(&directory, id)?;
+        let mut file = fs::File::open(path.join("data.duckdb"))?;
+        let mut data_digest = Sha256::new();
+        std::io::copy(&mut file, &mut data_digest)?;
+        digest.update(data_digest.finalize());
+        if !publishing {
+            let page_service = service.for_dashboard_package(&path, &bundle.document)?;
+            check_dashboard(&page_service, &bundle.document)?;
+            if has_live(&bundle.document) {
+                super::live_data::check_sources(&bundle.document)?;
+            }
+            let mut item = json!({
+                "dashboardId": id,
+                "revision": bundle.document["revision"],
+                "summary": bundle.checklist()?,
+            });
+            if args["summaryOnly"] != true {
+                item["document"] = reader_document(&page_service, bundle, &bundle.document)?;
+            }
+            summaries.push(item);
+        }
+    }
+    let token = format!("{:x}", digest.finalize());
+    if !publishing {
+        return Ok(json!({
+            "previewToken": token,
+            "shareName": share_name,
+            "entryPageId": pages[0].document["id"],
+            "dashboards": summaries,
+        }));
+    }
+    require(
+        args["previewToken"] == token,
+        "发布包已变更，请重新预览",
+        "PREVIEW_CHANGED",
+    )?;
+    let endpoint = if whole_dashboard {
+        "dashboard".to_owned()
+    } else {
+        format!("boards/{}", pages[0].key()?)
+    };
+    let settings = Targets::load(service)?;
+    let (target_name, target) = settings.select(args["targetWorkspace"].as_str())?;
+    let mut result = target.publish(
+        service,
+        &endpoint,
+        &pages,
+        PublicationEncoding::from_args(args),
+        Some(PackageSource {
+            directory: &directory,
+            copy_as_is: share_name.is_none(),
+        }),
+    )?;
+    result["targetWorkspace"] = json!(target_name);
+    result["shareName"] = json!(share_name);
     Ok(result)
 }
 
 pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
     super::contract::validate_args(name, args)?;
     if name == "workspace_preview" || name == "workspace_publish" {
+        if let Some(relative) = args["packagePath"].as_str() {
+            return publish_package(service, name, args, relative);
+        }
         if let Some(selection) = args["dashboards"].as_array() {
             return batch(service, name, args, selection);
         }
@@ -906,9 +1226,8 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
                 }
                 return Ok(result);
             }
-            let compact = service.store.compact(&bundle.document)?;
             return Ok(
-                json!({"previewToken":token,"document":reader_document(service,&bundle,&compact)?,
+                json!({"previewToken":token,"document":draft_reader_document(service,&bundle)?,
                 "product":bundle.product,"files":bundle.files.keys().collect::<Vec<_>>()}),
             );
         }
@@ -925,6 +1244,7 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
             &format!("boards/{}", bundle.key()?),
             &[bundle],
             encoding,
+            None,
         )?;
         result["targetWorkspace"] = json!(target_name);
         return Ok(result);
@@ -937,13 +1257,20 @@ pub fn call(service: &Service, name: &str, args: &Value) -> Result<Value> {
             let Some(root) = &service.project_root else {
                 return Ok(json!({"state":"noProject"}));
             };
-            let (_, draft) = draft_config(root, board)?;
-            Ok(
-                published_collection_status(service, &settings, board)?.unwrap_or_else(|| {
-                    json!({"state":"draft","collector":draft.collector,"files":draft.files,
-                    "targetWorkspace":settings.default_workspace})
-                }),
-            )
+            if let Some(status) = published_collection_status(service, &settings, board)? {
+                return Ok(status);
+            }
+            let (legacy, draft) = draft_config(root, board)?;
+            let (collector, files) = if legacy.is_dir() {
+                (draft.collector, draft.files)
+            } else if let Some(directory) = service.store.dashboard_package(board, None)? {
+                let bundle = super::dashboard_package::load(&directory)?;
+                (bundle.collector, bundle.files.into_keys().collect())
+            } else {
+                (draft.collector, draft.files)
+            };
+            Ok(json!({"state":"draft","collector":collector,"files":files,
+                "targetWorkspace":settings.default_workspace}))
         }
         "workspace_targets" => {
             let workspaces: Vec<_> = settings

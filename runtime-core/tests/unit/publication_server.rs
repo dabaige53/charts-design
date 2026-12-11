@@ -1,5 +1,37 @@
 use super::*;
 
+// @wu-test type=boundary | scope=validate_workspace_url | protects=局域网 IP 无法生成 HTTP 预览链接或公网 HTTP 被当成局域网地址接受
+#[test]
+fn workspace_urls_allow_private_ipv4_over_http() {
+    for address in [
+        "http://10.1.2.3:8000",
+        "http://172.16.1.2:8000",
+        "http://192.168.1.2:8000",
+        "http://localhost:8000",
+        "https://charts.example.com",
+    ] {
+        publication::validate_workspace_url(address).unwrap();
+    }
+    for address in [
+        "http://172.32.1.2:8000",
+        "http://charts.example.com",
+        "http://0.0.0.0:8000",
+        "http://user@192.168.1.2:8000",
+        "http://192.168.1.2:8000?query=1",
+    ] {
+        assert_eq!(
+            publication::validate_workspace_url(address)
+                .unwrap_err()
+                .code,
+            "INVALID_CONFIG",
+            "{address}"
+        );
+    }
+    assert!(!publication::local_publication_url(
+        "http://192.168.1.2:8000"
+    ));
+}
+
 // @wu-test type=behavior | scope=采集 Cron 调度 | protects=把工作日规则按 UTC 解释、在周末采集或接受六字段表达式
 #[test]
 fn cron_schedule_uses_configured_zone_and_skips_weekends() {
