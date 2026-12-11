@@ -6,7 +6,7 @@ Rust Runtime (`runtime-core/`) + React 共享界面 (`runtime-ui/`)。标准工�
 - **Dashboard 与 Page**：一个 Dashboard 对应一个标准作者项目目录，即 MCP 的 `projectRoot`。Page 是最小创作单位，拥有稳定 ID，独立管理布局、组件、筛选、数据集定义、SQL、指标、资源和批注。Dashboard 是最小发布和采集单位，共享一套采集任务、一份查询 DuckDB（`data/data.duckdb`）和一个固定读者入口。
 - **单页与多页同构**：单 Page 与多 Page 使用同一目录结构（`charts-project.json` + `pages/<pageId>/page.json`）。单 Page 直接展示该页；多 Page 打开默认页并按声明顺序切换。单页扩成多页、修改标题或调整顺序后，原固定链接继续生效。
 - **正式声明与 Git**：初始化空白 Dashboard 只生成 `charts-project.json` 与首个 `pages/<pageId>/page.json`；保存直接更新正式声明，Git 负责历史、比较与回退。Git 配置和 `.gitignore` 由用户维护。
-- **按需目录与 SQL 边界**：`datasets/`、`sql/`、`metrics/`、`assets/`、`collector/`、`scripts/`、`docs/` 为建议路径，由用户按需维护；产品只解析、检查和使用明确声明的引用，不因目录约定自动创建、整理、搬移或清理。`scripts/` 和 `docs/` 留在作者项目。Page 的 SQL 独立存放在 `pages/<pageId>/sql/`，多个 Page 可直接共查 Dashboard DuckDB 中的表，不引入 `shared/` 或第二级共享机制。
+- **独立声明文件与按需目录**：初始化空白 Dashboard / Page 时只生成 `charts-project.json` 与 `pages/<pageId>/page.json`；保存指标、数据集定义与 SQL 时，Runtime 默认分别写入 `pages/<pageId>/metrics/<metricId>.json`、`datasets/<datasetId>.json`、`sql/<sourceId>.sql`，`page.json` 只保留显式 `definitionFile`/`sqlFile` 引用，读取与发布自动回填和随包交付。`assets/`、`collector/`、`scripts/`、`docs/` 由用户按需维护；产品只解析明确声明的引用，不自动整理、搬移或清理未引用文件。`scripts/` 和 `docs/` 留在作者项目。多个 Page 可直接共查 Dashboard DuckDB 中的表，不引入 `shared/` 或第二级共享机制。
 - **数据口径保真**：`data/` 在实际导入或采集时生成。修改已有成果时保留稳定 ID、统计口径、数据来源、单位、数据版本与筛选联动；缺失或未核实的指标和来源保持 `unverified`，不得推造定义或基期。
 
 ## MCP 与 CLI 边界

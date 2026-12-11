@@ -162,6 +162,37 @@ fn blank_init_and_page_save_keep_minimal_tree_and_no_mirrors() {
             .unwrap();
     assert_eq!(persisted["revision"], 2);
     assert!(persisted["manifest"]["components"]["kpi_rev"].is_object());
+    // Metrics and dataset definitions are externalized to standalone files by default.
+    assert_eq!(
+        persisted["manifest"]["metrics"]["rev"],
+        json!({"definitionFile": "metrics/rev.json"})
+    );
+    assert_eq!(
+        persisted["manifest"]["datasets"]["monthly_sales"],
+        json!({"definitionFile": "datasets/monthly_sales.json"})
+    );
+    assert!(project.join("pages/overview/metrics/rev.json").is_file());
+    assert!(project
+        .join("pages/overview/datasets/monthly_sales.json")
+        .is_file());
+
+    // Editing standalone metric file directly is picked up on read without modifying page.json.
+    let metric_path = project.join("pages/overview/metrics/rev.json");
+    let mut metric_json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&metric_path).unwrap()).unwrap();
+    metric_json["definition"] = json!("独立指标文件中的更新口径");
+    fs::write(
+        &metric_path,
+        serde_json::to_vec_pretty(&metric_json).unwrap(),
+    )
+    .unwrap();
+    let reloaded = svc
+        .call("page_get", &json!({"pageId": "overview"}))
+        .unwrap();
+    assert_eq!(
+        reloaded["document"]["manifest"]["metrics"]["rev"]["definition"],
+        "独立指标文件中的更新口径"
+    );
 }
 
 // @wu-test type=integration | scope=single-to-multi-page publication and annotations | protects=fixed URL rotation on page addition, reader annotation loss, or duplicate rows on publish retry

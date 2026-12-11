@@ -346,7 +346,7 @@ KPI 常用 4 行，大字或清单卡 5 行，图表 8 行，主图 10 行。保
 - 发布前确认原项目的固定数据版本。发布后如需定期更新，在原项目维护可选采集脚本，由目标工作区运行。
 - 配置编辑沿用不可变数据引用。数据集自身的 `version` 与看板的 `dataVersion` 分开；预览传回执中的 `expectedRevision`、`dataVersion`。恢复历史配置时使用该版引用。
 - `page_view.tableStates` 按组件设置页码、页长、排序、关键词；`granularities` 设置粒度。完整表格导出传 `componentId`、筛选及列、排序、搜索条件。统计组件最多 5,000 条原始观测。
-- 标准作者项目中，`charts-project.json` 保存 Dashboard ID、页面顺序、默认页、发布与采集配置；`pages/<pageId>/page.json` 保存该页声明；`pages/<pageId>/sql/` 保存该页 SQL；`data/data.sqlite3` 记录 Dashboard 数据版本清单；`data/data.duckdb` 为所有 Page 共享的查询库。多个 Page 可直接查询同一 DuckDB 表，不新增 `shared/`。`datasets/`、`sql/`、`metrics/`、`assets/`、`collector/`、`scripts/` 和 `docs/` 为按需建议路径，产品不因目录约定自动创建、整理、搬移或清理。
+- 标准作者项目中，`charts-project.json` 保存 Dashboard ID、页面顺序、默认页、发布与采集配置；`pages/<pageId>/page.json` 保存布局、组件、筛选、绑定及显式文件引用；保存指标、数据集定义与 SQL 时，Runtime 默认分别写入 `pages/<pageId>/metrics/<metricId>.json`、`datasets/<datasetId>.json`、`sql/<sourceId>.sql`（读取自动回填、发布自动随包交付）；`data/data.sqlite3` 记录 Dashboard 数据版本清单；`data/data.duckdb` 为所有 Page 共享的查询库。多个 Page 可直接查询同一 DuckDB 表，不新增 `shared/`。`assets/`、`collector/`、`scripts/` 和 `docs/` 按需维护，产品不自动整理、搬移或清理未引用文件。
 
 ## 原生筛选器配置
 

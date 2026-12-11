@@ -85,8 +85,12 @@ test('author and published reader execute the saved live SQL after the source ch
       {op:'put_component',id:'detail',value:{kind:'table',title:'Inventory',datasetId:'inventory'}},
     ]});
     expect(saved.ok).toBe(true);
+    expect(existsSync(path.join(folder, 'author', 'pages', 'overview', 'datasets', 'inventory.json'))).toBe(true);
+    expect(existsSync(path.join(folder, 'author', 'pages', 'overview', 'sql', 'inventory.sql'))).toBe(true);
     const preview = call('workspace_preview', {});
     const receipt = call('workspace_publish', {previewToken:preview.previewToken});
+    expect(existsSync(path.join(workspace.root, 'dashboards', 'inventory', 'pages', 'overview', 'datasets', 'inventory.json'))).toBe(true);
+    expect(existsSync(path.join(workspace.root, 'dashboards', 'inventory', 'pages', 'overview', 'sql', 'inventory.sql'))).toBe(true);
     const pageDoc = await (await fetch(new URL('page.json', receipt.viewUrl))).json();
     expect(pageDoc.manifest.sources).toBeUndefined();
     const reader = async () => {

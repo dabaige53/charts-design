@@ -404,7 +404,8 @@ impl Workspace {
         for page in &bundle.pages {
             let pdir = pages_root.join(&page.page_id);
             fs::create_dir_all(&pdir)?;
-            project_store::write_pretty_json(&pdir.join("page.json"), &page.document)?;
+            let disk_page = project_store::dehydrate_page_for_disk(&page.document);
+            project_store::write_pretty_json(&pdir.join("page.json"), &disk_page)?;
             for (rel, b64) in &page.files_base64 {
                 let target = pdir.join(rel);
                 if let Some(parent) = target.parent() {

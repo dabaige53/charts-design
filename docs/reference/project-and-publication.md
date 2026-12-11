@@ -107,8 +107,9 @@ sales-overview/                              ← 一个 Dashboard，也是 MCP �
 
 ### 作者项目与按需目录
 
-- **初始化与新增 Page**：初始化空白 Dashboard 时，MCP 只生成 `charts-project.json` 和首个 `pages/<pageId>/page.json`。新增 Page 时创建该页声明，并更新 Dashboard 页面清单。保存直接更新正式声明。
-- **按需路径原则**：`datasets/`、`sql/`、`metrics/`、`assets/`、`collector/`、`scripts/` 和 `docs/` 为建议路径，由用户按需维护。产品解析、检查和使用明确声明的引用，不因目录约定触发自动创建、整理、搬移或清理。`scripts/` 和 `docs/` 保留在作者项目，不随发布包交付。
+- **初始化与新增 Page**：初始化空白 Dashboard 时，MCP 只生成 `charts-project.json` 和首个 `pages/<pageId>/page.json`，不建空目录。新增 Page 时创建该页声明，并更新 Dashboard 页面清单。保存直接更新正式声明。
+- **指标、数据集定义与 SQL 默认独立存放**：保存包含指标、数据集或查询 SQL 的 Page 时，Runtime 默认将其分别写入 `pages/<pageId>/metrics/<metricId>.json`、`pages/<pageId>/datasets/<datasetId>.json` 与 `pages/<pageId>/sql/<sourceId>.sql`，`page.json` 仅保留显式 `definitionFile` / `sqlFile` 引用。读取时自动按引用回填（直接编辑这些独立文件即生效），发布时自动随包交付。
+- **按需目录原则**：`assets/`、`collector/`、`scripts/` 和 `docs/` 由用户按需维护；产品只解析、检查和使用明确声明的引用，不自动整理、搬移或清理未引用文件。`scripts/` 和 `docs/` 保留在作者项目，不随发布包交付。
 - **SQL 与共享数据**：Page 的 SQL 独立存放在 `pages/<pageId>/sql/`，与数据集定义分离。多个 Page 可以各自查询 Dashboard `data/data.duckdb` 中的同一张表，不引入 `shared/` 或第二级共享机制。
 - **数据与口径**：`data/` 在实际导入或采集时生成，保留统计口径、数据来源、单位、数据版本和筛选联动。缺失或未核实信息保持 `unverified`。
 

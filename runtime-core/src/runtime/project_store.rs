@@ -257,8 +257,8 @@ pub fn page_annotations_path(project_root: &Path, page_id: &str) -> PathBuf {
     page_dir(project_root, page_id).join(ANNOTATIONS_DB)
 }
 
-/// Deterministic pretty JSON write via temp file + rename (clean git diffs, atomic update).
-pub fn write_pretty_json(path: &Path, value: &Value) -> Result<()> {
+/// Atomic file write via temp file + rename.
+pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| Error::new("INVALID_PATH", "File needs a parent directory"))?;
@@ -274,9 +274,7 @@ pub fn write_pretty_json(path: &Path, value: &Value) -> Result<()> {
             options.mode(0o644);
         }
         let mut file = options.open(&temp)?;
-        let mut buf = serde_json::to_vec_pretty(value)?;
-        buf.push(b'\n');
-        file.write_all(&buf)?;
+        file.write_all(bytes)?;
         file.flush()?;
         fs::rename(&temp, path)?;
         Ok(())
@@ -285,6 +283,13 @@ pub fn write_pretty_json(path: &Path, value: &Value) -> Result<()> {
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+/// Deterministic pretty JSON write via temp file + rename (clean git diffs, atomic update).
+pub fn write_pretty_json(path: &Path, value: &Value) -> Result<()> {
+    let mut buf = serde_json::to_vec_pretty(value)?;
+    buf.push(b'\n');
+    write_atomic_bytes(path, &buf)
 }
 
 pub fn document_hash(doc: &Value) -> Result<String> {
@@ -396,7 +401,9 @@ pub fn create_page(
     doc["updatedAt"] = json!(utcnow());
     model::validate(&doc)?;
 
-    write_pretty_json(&page_file(project_root, page_id), &doc)?;
+    let disk_doc = externalize_page_to_disk(project_root, page_id, &mut doc)?;
+    write_pretty_json(&page_file(project_root, page_id), &disk_doc)?;
+    validate_declared_page_references(project_root, page_id, &doc)?;
     manifest.pages.push(PageEntry {
         id: page_id.to_owned(),
         title: title.to_owned(),
@@ -468,7 +475,215 @@ pub fn read_page(project_root: &Path, page_id: &str) -> Result<Value> {
     if let Some(m) = doc["manifest"].as_object_mut() {
         m.remove("annotations");
     }
+    hydrate_page_references(project_root, page_id, &mut doc)?;
     Ok(doc)
+}
+
+/// Load standalone `metrics/<id>.json`, `datasets/<id>.json`, and `sql/<id>.sql` referenced by `page.json`.
+fn hydrate_page_references(project_root: &Path, page_id: &str, doc: &mut Value) -> Result<()> {
+    if let Some(metrics) = doc["manifest"]["metrics"].as_object_mut() {
+        for (metric_id, metric) in metrics.iter_mut() {
+            if let Some(rel) = metric
+                .get("definitionFile")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+            {
+                validate_relative_under(&rel, "metrics")?;
+                let (norm, full) = resolve_page_local_file(project_root, page_id, &rel)?;
+                let mut loaded: Value = serde_json::from_slice(&fs::read(&full)?).map_err(|e| {
+                    Error::new(
+                        "INVALID_DOCUMENT",
+                        format!("Failed to parse metric file 'pages/{page_id}/{norm}' for '{metric_id}': {e}"),
+                    )
+                })?;
+                let obj = loaded.as_object_mut().ok_or_else(|| {
+                    Error::new(
+                        "INVALID_DOCUMENT",
+                        format!("Metric file 'pages/{page_id}/{norm}' must be a JSON object"),
+                    )
+                })?;
+                obj.insert("definitionFile".to_owned(), json!(norm));
+                *metric = loaded;
+            }
+        }
+    }
+    if let Some(datasets) = doc["manifest"]["datasets"].as_object_mut() {
+        for (dataset_id, ds) in datasets.iter_mut() {
+            if let Some(rel) = ds
+                .get("definitionFile")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+            {
+                validate_relative_under(&rel, "datasets")?;
+                let (norm, full) = resolve_page_local_file(project_root, page_id, &rel)?;
+                let mut loaded: Value = serde_json::from_slice(&fs::read(&full)?).map_err(|e| {
+                    Error::new(
+                        "INVALID_DOCUMENT",
+                        format!("Failed to parse dataset file 'pages/{page_id}/{norm}' for '{dataset_id}': {e}"),
+                    )
+                })?;
+                let obj = loaded.as_object_mut().ok_or_else(|| {
+                    Error::new(
+                        "INVALID_DOCUMENT",
+                        format!("Dataset file 'pages/{page_id}/{norm}' must be a JSON object"),
+                    )
+                })?;
+                obj.insert("definitionFile".to_owned(), json!(norm));
+                *ds = loaded;
+            }
+        }
+    }
+    if let Some(sources) = doc["manifest"]["sources"].as_object_mut() {
+        for (source_id, source) in sources.iter_mut() {
+            if let Some(rel) = source
+                .pointer("/query/sqlFile")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+            {
+                validate_relative_under(&rel, "sql")?;
+                let (norm, full) = resolve_page_local_file(project_root, page_id, &rel)?;
+                let sql = fs::read_to_string(&full).map_err(|e| {
+                    Error::new(
+                        "INVALID_DOCUMENT",
+                        format!("Failed to read SQL file 'pages/{page_id}/{norm}' for source '{source_id}': {e}"),
+                    )
+                })?;
+                if let Some(query) = source.get_mut("query").and_then(Value::as_object_mut) {
+                    query.insert(
+                        "sql".to_owned(),
+                        json!(sql.trim_end_matches(&['\r', '\n'][..])),
+                    );
+                    query.insert("sqlFile".to_owned(), json!(norm));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Write metrics, dataset definitions, and SQL queries as standalone files under `pages/<pageId>/`
+/// (`metrics/<id>.json`, `datasets/<id>.json`, `sql/<id>.sql`) and return the slim `page.json`
+/// holding explicit `definitionFile` / `sqlFile` pointers.
+fn externalize_page_to_disk(
+    project_root: &Path,
+    page_id: &str,
+    clean: &mut Value,
+) -> Result<Value> {
+    let pdir = page_dir(project_root, page_id);
+
+    if let Some(metrics) = clean["manifest"]["metrics"].as_object_mut() {
+        for (metric_id, metric) in metrics.iter_mut() {
+            let rel = match metric.get("definitionFile").and_then(Value::as_str) {
+                Some(existing) if !existing.trim().is_empty() => {
+                    validate_relative_under(existing.trim(), "metrics")?;
+                    existing.trim().to_owned()
+                }
+                _ => format!("metrics/{metric_id}.json"),
+            };
+            let mut standalone = metric.clone();
+            if let Some(obj) = standalone.as_object_mut() {
+                obj.remove("definitionFile");
+            }
+            write_pretty_json(&pdir.join(&rel), &standalone)?;
+            if let Some(obj) = metric.as_object_mut() {
+                obj.insert("definitionFile".to_owned(), json!(rel));
+            }
+        }
+    }
+
+    if let Some(datasets) = clean["manifest"]["datasets"].as_object_mut() {
+        for (dataset_id, ds) in datasets.iter_mut() {
+            let rel = match ds.get("definitionFile").and_then(Value::as_str) {
+                Some(existing) if !existing.trim().is_empty() => {
+                    validate_relative_under(existing.trim(), "datasets")?;
+                    existing.trim().to_owned()
+                }
+                _ => format!("datasets/{dataset_id}.json"),
+            };
+            let mut standalone = ds.clone();
+            if let Some(obj) = standalone.as_object_mut() {
+                obj.remove("definitionFile");
+            }
+            write_pretty_json(&pdir.join(&rel), &standalone)?;
+            if let Some(obj) = ds.as_object_mut() {
+                obj.insert("definitionFile".to_owned(), json!(rel));
+            }
+        }
+    }
+
+    if let Some(sources) = clean["manifest"]["sources"].as_object_mut() {
+        for (source_id, source) in sources.iter_mut() {
+            if source["kind"] != "query" {
+                continue;
+            }
+            let Some(sql) = source
+                .pointer("/query/sql")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            let rel = match source.pointer("/query/sqlFile").and_then(Value::as_str) {
+                Some(existing) if !existing.trim().is_empty() => {
+                    validate_relative_under(existing.trim(), "sql")?;
+                    existing.trim().to_owned()
+                }
+                _ => format!("sql/{source_id}.sql"),
+            };
+            let mut sql_bytes = sql.into_bytes();
+            if !sql_bytes.ends_with(b"\n") {
+                sql_bytes.push(b'\n');
+            }
+            write_atomic_bytes(&pdir.join(&rel), &sql_bytes)?;
+            if let Some(query) = source.get_mut("query").and_then(Value::as_object_mut) {
+                query.insert("sqlFile".to_owned(), json!(rel));
+            }
+        }
+    }
+
+    Ok(dehydrate_page_for_disk(clean))
+}
+
+/// Produce the slim on-disk `page.json` replacing externalized metrics/datasets/SQL with their file pointers.
+pub fn dehydrate_page_for_disk(doc: &Value) -> Value {
+    let mut disk = doc.clone();
+    if let Some(metrics) = disk["manifest"]["metrics"].as_object_mut() {
+        for metric in metrics.values_mut() {
+            if let Some(rel) = metric
+                .get("definitionFile")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+            {
+                *metric = json!({"definitionFile": rel});
+            }
+        }
+    }
+    if let Some(datasets) = disk["manifest"]["datasets"].as_object_mut() {
+        for ds in datasets.values_mut() {
+            if let Some(rel) = ds
+                .get("definitionFile")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+            {
+                *ds = json!({"definitionFile": rel});
+            }
+        }
+    }
+    if let Some(sources) = disk["manifest"]["sources"].as_object_mut() {
+        for source in sources.values_mut() {
+            if source
+                .pointer("/query/sqlFile")
+                .and_then(Value::as_str)
+                .is_some()
+            {
+                if let Some(query) = source.get_mut("query").and_then(Value::as_object_mut) {
+                    query.remove("sql");
+                }
+            }
+        }
+    }
+    disk
 }
 
 pub fn write_page(project_root: &Path, page_id: &str, doc: &Value) -> Result<Value> {
@@ -494,10 +709,11 @@ pub fn write_page(project_root: &Path, page_id: &str, doc: &Value) -> Result<Val
     if let Some(title) = &synced_title {
         clean["title"] = json!(title);
     }
-    // Validate any explicitly declared page-local file references before persisting.
+    let disk_doc = externalize_page_to_disk(project_root, page_id, &mut clean)?;
+    // Validate all explicitly declared page-local file references before persisting page.json.
     validate_declared_page_references(project_root, page_id, &clean)?;
 
-    write_pretty_json(&page_file(project_root, page_id), &clean)?;
+    write_pretty_json(&page_file(project_root, page_id), &disk_doc)?;
     if let Some(title) = synced_title {
         if entry.title != title {
             entry.title = title;
