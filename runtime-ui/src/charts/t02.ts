@@ -18,9 +18,9 @@ export default presentedPreset({
         itemHeight: 10,
         itemGap: 14,
         data: ["历史实测运力", "未来预测走廊"],
-        textStyle: { fontSize: 10, color: tokens.palette.inkMuted },
+        textStyle: { color: tokens.palette.inkMuted },
       },
-      xAxis: { type: "category", data: d.quarters, axisTick: { show: false } },
+      xAxis: { type: "category", data: d.quarters },
       yAxis: {
         type: "value",
         min: 30,

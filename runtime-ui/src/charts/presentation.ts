@@ -39,10 +39,7 @@ export function presentedPreset(preset: PresentedPreset): ChartDefinition {
       const settings = readPresetPresentation(cfg);
       return applyPresetPresentation(preset.optionBuilder(data, grain, tokens, settings), cfg, settings);
     },
-    tableDataExtractor(data, grain, cfg = {}) {
-      const settings = readPresetPresentation(cfg);
-      return applyPresetTablePresentation(preset.tableDataExtractor(data, grain, settings), settings);
-    },
+    tableDataExtractor: presetTable(preset.tableDataExtractor),
   };
 }
 
@@ -71,7 +68,7 @@ function applyPresetPresentation(
           axis.axisLabel = {
             ...(axis.axisLabel || {}),
             formatter: (value: any) =>
-              `${value}${units[index] || units[0] || ""}`,
+              `${value}`,
           };
       });
   });
@@ -102,10 +99,12 @@ function applyPresetPresentation(
   );
   const optionSeries = Array.isArray(option.series) ? option.series : [];
   optionSeries.forEach((series: any, index: any) => {
-    if (seriesLabels[index]) series.name = seriesLabels[index];
-    if (series.label && units[index] && cfg.code !== "r02")
-      series.label.formatter = (params: any) =>
-        `${params.value}${units[index]}`;
+    if (series.type !== "radar" && seriesLabels[index]) series.name = seriesLabels[index];
+    const labelUnit = units[index] || (["c03", "c07"].includes(cfg.code) && units[0]);
+    if (series.label && labelUnit && cfg.code !== "r02" && series.type !== "pie") {
+      const suffix = option.xAxis && option.yAxis ? "" : labelUnit;
+      series.label.formatter = (params: any) => `${params.value}${suffix}`;
+    }
     if (series.type === "pie" && Array.isArray(series.data))
       series.data = series.data.map((item: any, itemIndex: any) => ({
         ...item,
@@ -150,7 +149,9 @@ function applyPresetPresentation(
       );
     if (!thresholdValues.length && series.markLine) delete series.markLine;
   });
-  if (option.legend && seriesLabels.length) option.legend.data = seriesLabels;
+  if (option.legend && optionSeries[0]?.type === "radar")
+    option.legend.data = optionSeries[0].data.map((item: Config) => item.name);
+  else if (option.legend && seriesLabels.length) option.legend.data = seriesLabels;
   if (
     option.tooltip &&
     !["d02", "r02", "r03", "d04", "f02", "r04", "f03", "r05"].includes(
@@ -164,6 +165,13 @@ function applyPresetPresentation(
       return `${heading ? `<div class="font-bold text-primary-strong mb-1">${heading}</div>` : ""}${items.map((item: any, index: any) => `<div class="flex items-center justify-between gap-4 py-0.5"><span class="text-ink-muted">${tooltipLabels[index] || seriesLabels[index] || item.seriesName || "数值"}:</span><span class="font-mono font-bold text-primary">${item.value}${units[index] || units[0] || ""}</span></div>`).join("")}`;
     };
   return option;
+}
+
+export function presetTable(extract: PresentedPreset["tableDataExtractor"]): ChartDefinition["tableDataExtractor"] {
+  return (data, grain, cfg = {}) => {
+    const settings = readPresetPresentation(cfg);
+    return applyPresetTablePresentation(extract(data, grain, settings), settings);
+  };
 }
 
 function applyPresetTablePresentation(
@@ -211,11 +219,10 @@ export function presetValueTooltip(borderColor: string, tooltipLabel: string, un
 export function presetCategoryValueAxes(
   d: Config,
   tokens: Config,
-  { axisLabels, yDomain, seriesLabel, unit }: {
+  { axisLabels, yDomain, seriesLabel }: {
     axisLabels: Config;
     yDomain: Config;
     seriesLabel: string;
-    unit: string;
   },
 ) {
   return {
@@ -231,11 +238,11 @@ export function presetCategoryValueAxes(
     yAxis: {
       type: "value",
       ...yDomain,
-      name: axisLabels.y || `${seriesLabel}${unit ? ` (${unit})` : ""}`,
+      name: axisLabels.y || seriesLabel,
       nameLocation: "end",
       nameTextStyle: tokens.axisTitleStyleY,
       axisLabel: {
-        formatter: (value: any) => `${value}${unit ? ` ${unit}` : ""}`,
+        formatter: (value: any) => `${value}`,
       },
       splitLine: { lineStyle: { color: tokens.palette.gridline } },
     },

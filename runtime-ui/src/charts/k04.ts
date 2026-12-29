@@ -20,10 +20,9 @@ export default presentedPreset({
         itemHeight: 10,
         itemGap: 20,
         data: ["延误架次", "累计占比曲线"],
-        textStyle: { fontSize: 10, color: tokens.palette.inkMuted },
+        textStyle: { color: tokens.palette.inkMuted },
       },
-      grid: { top: 52, bottom: 38, left: 10, right: 18, containLabel: true },
-      xAxis: { type: "category", data: d.causes, axisTick: { show: false } },
+      xAxis: { type: "category", data: d.causes },
       yAxis: [
         {
           type: "value",
@@ -42,7 +41,6 @@ export default presentedPreset({
           nameLocation: "end",
           nameTextStyle: {
             color: tokens.palette.inkSubtle,
-            fontSize: 10,
             align: "right",
             padding: [0, 0, 6, 0],
           },
@@ -54,7 +52,6 @@ export default presentedPreset({
         {
           name: "延误架次",
           type: "bar",
-          barWidth: 22,
           data: d.counts,
           itemStyle: { color: tokens.palette.primary },
         },
@@ -70,12 +67,9 @@ export default presentedPreset({
             borderWidth: 2,
           },
           label: {
-            show: true,
             position: "top",
             formatter: "{c}%",
             color: tokens.palette.positive,
-            fontSize: 10,
-            fontWeight: 600,
           },
           markLine: {
             symbol: "none",
@@ -91,8 +85,6 @@ export default presentedPreset({
                   formatter: "  80% 核心诱因界线",
                   position: "insideStartTop",
                   color: tokens.palette.positive,
-                  fontSize: 10,
-                  fontWeight: 600,
                   padding: [2, 6],
                   backgroundColor: "#FFFFFF",
                   borderColor: tokens.palette.positive,

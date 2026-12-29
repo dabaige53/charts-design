@@ -26,6 +26,15 @@ const VALID_WU_TEST_DEBT = new Set([
 ]);
 const CHART_HELPER_MODULES = new Set([
   'adaptive',
+  'bar-layout',
+  'bubble',
+  'density',
+  'heatmap',
+  'pie',
+  'plot-unit',
+  'scatter',
+  'typography',
+
   'encoding',
   'index',
   'presentation',

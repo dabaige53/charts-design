@@ -43,11 +43,10 @@ const definition: ChartDefinition = {
         {
           name: seriesLabel,
           type: "scatter",
-          symbolSize: 14,
+          autoScatter: true,
           itemStyle: {
             color: tokens.palette.primary,
             borderColor: "#FFF",
-            borderWidth: 2,
           },
           data: d.routes,
           label: {
@@ -56,8 +55,6 @@ const definition: ChartDefinition = {
             formatter: (params: any) =>
               (Array.isArray(params.data) ? params.data : params.value)[2],
             color: tokens.palette.ink,
-            fontSize: 10,
-            fontWeight: 600,
           },
           markLine: {
             silent: true,

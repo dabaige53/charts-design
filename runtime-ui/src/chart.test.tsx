@@ -226,6 +226,79 @@ it("只接受所属 iframe 的运行错误", () => {
   expect(screen.getByText("自定义组件运行失败")).toBeTruthy();
 });
 
+// @wu-test type=regression | scope=t01 趋势折线图 | protects=默认恢复平滑曲线或面积填充，或忽略显式样式
+it("趋势折线默认直线连接且不填充，允许显式覆盖", () => {
+  const config = { code: "t01", data: { months: ["1月", "2月", "3月"], rpk: [10, 30, 20] } };
+  expect(chartOption(config).series[0]).toMatchObject({
+    type: "line", smooth: false, areaStyle: null, data: config.data.rpk,
+  });
+  const style = { smooth: true, areaStyle: { opacity: 0.2 } };
+  expect(chartOption({ ...config, echarts: { series: [style] } }).series[0]).toMatchObject(style);
+});
+
+
+// @wu-test type=regression | scope=直角坐标系预设单位 | protects=计量单位未归入数值轴标题、重复拼接或提示框和导出丢失单位
+it("keeps measurement units in axis titles, tooltips and detail rows", () => {
+  const data = { categories: ["甲"], values: [1517], clusters: ["甲"], budget: [1400], actual: [1517], months: ["11月"], rpk: [1517] };
+  for (const code of ["c01", "c02", "c03", "t01"]) {
+    const config = { code, data, presentation: { units: ["客段"], seriesLabels: ["销量"], axisLabels: { x: code === "c02" ? "销量" : "日期", y: code === "c02" ? "航线" : "销量" } } };
+    const option = chartOption(config);
+    const axis = code === "c02" ? option.xAxis : option.yAxis;
+    expect(axis.name).toBe("销量（客段）");
+    expect(axis.axisLabel.formatter(2000)).toBe("2000");
+    const item = { value: 1517, name: "甲" };
+    if (code !== "t01")
+      expect(option.series.at(-1).label.formatter(item)).toBe("1517");
+    expect(option.tooltip.formatter([item])).toContain("客段");
+    if (code === "c01" || code === "c02")
+      expect(chartData(config).rows[0][1]).toBe("1517 客段");
+  }
+  for (const unit of ["万客段", "千", "日", "%", "元/客段"]) {
+    const option = chartOption({ code: "c01", data, presentation: { units: [unit] } });
+    expect(option.yAxis.axisLabel.formatter(2)).toBe("2");
+    expect(option.yAxis.name).toBe(`数值（${unit}）`);
+  }
+});
+
+// @wu-test type=regression | scope=计量单位与展示格式 | protects=已带单位的标题重复追加括号、横纵轴错用单位、覆盖自定义短后缀
+it("deduplicates existing units and respects independent axis and label formats", () => {
+  for (const title of ["收入（万元）", "收入 (万元)"]) {
+    const option = chartOption({
+      code: "c01", data: { categories: ["一月"], values: [2] },
+      presentation: { axisLabels: { x: "月份", y: title }, units: ["万元"] },
+      echarts: { yAxis: { axisLabel: { formatter: "{value}万" } }, series: [{ label: { formatter: "{c}" } }] },
+    });
+    expect(option.xAxis.name).toBe("月份");
+    expect(option.yAxis.name).toBe(title);
+    expect(option.yAxis.axisLabel.formatter).toBe("{value}万");
+    expect(option.series[0].label.formatter).toBe("{c}");
+  }
+  const scatter = chartOption({
+    code: "r02", data: { clusters: [[1, 2, 3, "甲"]] },
+    presentation: { axisLabels: { x: "里程", y: "单价" }, units: ["公里", "元/人"] },
+  });
+  expect(scatter.xAxis.name).toBe("里程（公里）");
+  expect(scatter.yAxis.name).toBe("单价（元/人）");
+});
+
+// @wu-test type=regression | scope=动态分组柱状图单位 | protects=横向图把单位加到类别轴或渲染刻度时清空原指标单位
+it("labels the dynamic value axis without changing the metric", () => {
+  for (const orientation of ["horizontal", "vertical"]) {
+    const config = { code: "c03", encoding: { orientation },
+      data: { records: [{ category: "甲", series: "本期", values: { value: 125 } }] } };
+    const metric = { label: "重量", unit: "千克", aggregation: "sum" };
+    const document = { manifest: {
+      components: { a: { config, binding: { measures: { value: "weight" } } } },
+      metrics: { weight: metric },
+    } } as unknown as import("./types").Document;
+    const option = chartOption(config, "month", { document, id: "a" });
+    const axis = orientation === "horizontal" ? option.xAxis : option.yAxis;
+    expect(axis.name).toBe("重量（千克）");
+    expect(axis.axisLabel.formatter(125)).toBe("125");
+    expect(metric.unit).toBe("千克");
+  }
+});
+
 const seriesNames = ["同比（%）", "环比（%）", "去年同期销量（张）", "授权渠道吉祥销量（张）"];
 const axisNames = ["净销量（张）", "变动（%）", "航班月"];
 
@@ -271,7 +344,8 @@ function renderText(option: Config, width: number, height = 320) {
   const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   const chart = echarts.init(null, undefined, { renderer: "svg", ssr: true, width, height });
   try {
-    chart.setOption({ ...adaptOption(option, width, height), animation: false });
+    const fitted = adaptOption(option, width, height);
+    chart.setOption({ ...fitted, animation: false });
     chart.renderToSVGString();
     const texts = chart.getZr().storage.getDisplayList().flatMap((element) => {
       if (element.type !== "tspan") return [];
@@ -289,6 +363,21 @@ function renderText(option: Config, width: number, height = 320) {
     canvas.mockRestore();
   }
 }
+
+// @wu-test type=regression | scope=小卡片雷达图 | protects=顶部维度与图例重叠或底部维度超出画布
+test("radar indicator names clear the legend and fit the compact canvas", () => {
+  const indicators = Array.from({ length: 14 }, (_, i) => ({ name: "指标" + i }));
+  const seriesLabels = ["当期实测", "行业基准"];
+  const seriesData = seriesLabels.map((name, i) => ({ name, value: indicators.map(() => 80 + i) }));
+  const text = renderText(chartOption({
+    code: "r05", data: { indicators, seriesData },
+    presentation: { seriesLabels, domains: { value: [0, 100] } },
+  }), 288, 160);
+  const legend = text("当期实测");
+  expect(text("指标0").y).toBeGreaterThan(legend.y + legend.height);
+  const bottom = text("指标7");
+  expect(bottom.y + bottom.height).toBeLessThanOrEqual(160);
+});
 
 // @wu-test type=regression | scope=双轴图表自适应布局 | protects=INS-282 图例压住纵轴名或横轴名覆盖右轴最低刻度
 test("renders all legend entries and axis names in separate space on dual-axis cards", () => {
@@ -322,26 +411,988 @@ test("centers an existing end-aligned x-axis name below the ticks on single-axis
   }
 });
 
-// @wu-test type=behavior | scope=预设图表自适应字号 | protects=坐标刻度和柱端值在窄卡片缩小或在宽画布放大
-test("keeps ranking text sizes while adapting bar width to the canvas", () => {
+// @wu-test type=behavior | scope=预设图表自适应字号 | protects=小卡片刻度不能缩到 11 px或条形厚度上限随画布比例改变
+test("scales ranking text within role limits independently of bar width", () => {
   const config = { code: "c02", data: { categories: ["甲地营业部（驻地示例城市一）"], values: [12] } };
-  for (const [width, height, compact, barWidth] of [
-    [280, 160, true, 9],
-    [1440, 560, true, 18],
-    [1440, 640, false, 36],
-  ] as const) {
-    const option = adaptOption(chartOption(config, "month"), width, height, compact);
-    expect(option.yAxis.axisLabel.fontSize).toBe(12);
-    expect(option.series[0].label.fontSize).toBe(10);
-    expect(option.series[0].barWidth).toBe(barWidth);
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  try {
+    for (const [width, height, compact, tick, value] of [
+      [280, 160, true, 11, 10],
+      [640, 304, true, 13, 11],
+      [1440, 560, true, 16, 14],
+      [1440, 640, false, 16, 14],
+    ] as const) {
+      const option = adaptOption(chartOption(config, "month"), width, height, compact);
+      expect(option.yAxis.axisLabel.fontSize).toBe(tick);
+      expect(option.series[0].label.fontSize).toBe(value);
+      expect(option.series[0].barMaxWidth).toBe(32);
+    }
+  } finally {
+    canvas.mockRestore();
   }
 });
 
-// @wu-test type=behavior | scope=仪表图自适应字号 | protects=同一仪表数值在卡片和展开视图使用不同字号
-test("preserves the gauge value size in both compact and expanded charts", () => {
+// @wu-test type=behavior | scope=仪表图自适应字号 | protects=仪表数值随容器缩放时低于下限或超出上限
+test("bounds gauge detail sizes in compact and expanded charts", () => {
   const config = { code: "m04", data: { rate: 75 } };
   const compact = adaptOption(chartOption(config), 280, 160, true);
   const expanded = adaptOption(chartOption(config), 1440, 640);
-  expect(compact.series[0].detail.fontSize).toBe(28);
-  expect(expanded.series[0].detail.fontSize).toBe(28);
+  expect(compact.series[0].detail.fontSize).toBe(24);
+  expect(expanded.series[0].detail.fontSize).toBe(36);
+});
+
+function rankingOption(echarts: Config = {}) {
+  const categories = Array.from({ length: 20 }, (_, i) => "AAA=" + String(i + 1).padStart(3, "0"));
+  const values = categories.map((_, i) => 6000 - i * 250);
+  return chartOption({
+    code: "c02", data: { categories, values }, echarts,
+    presentation: { units: ["客段"], axisLabels: { x: "企业销量", y: "融合航线" } },
+  });
+}
+
+// @wu-test type=regression | scope=c02 排名图实际渲染 | protects=小卡片刻度缩至 11 px 后未按预估高度分配首屏、条形重叠或末项不可见
+test("fits ranking bars and labels to the canvas and keeps the last category reachable", () => {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const source = rankingOption();
+  try {
+    for (const [width, height, count] of [[836, 304, 13], [836, 260, 11], [360, 304, 14], [836, 384, 17], [1440, 640, 20]]) {
+      const chart = echarts.init(null, undefined, { renderer: "svg", ssr: true, width, height });
+      try {
+        const option = adaptOption(source, width, height, width < 1400);
+        chart.setOption(option);
+        const model = (chart as any).getModel();
+        const rect = model.getComponent("grid").coordinateSystem.getRect();
+        const bars = model.getSeriesByIndex(0).getData();
+        expect(rect.height).toBeGreaterThan(height * 0.6);
+        expect(bars.count()).toBe(count);
+        expect(rect.height / count - bars.getItemLayout(0).height).toBeGreaterThan(4);
+        const svg = chart.renderToSVGString();
+        expect(svg.match(/客段/g)).toHaveLength(1);
+        expect(svg).toContain("企业销量（客段）");
+        expect(svg.match(/text-anchor="start"[^>]*>\d+<\/text>/g)).toHaveLength(count);
+        // Dense rows may skip ticks without reducing the number of bars.
+        const ticks = svg.match(/AAA=/g)?.length ?? 0;
+        expect(ticks).toBeGreaterThanOrEqual(Math.ceil(count / 2));
+        expect(ticks).toBeLessThanOrEqual(count);
+        if (count < 20) {
+          chart.dispatchAction({ type: "dataZoom", dataZoomIndex: 0, startValue: 20 - count, endValue: 19 });
+          expect(model.getSeriesByIndex(0).getData().getRawIndex(count - 1)).toBe(19);
+        } else {
+          expect(option.dataZoom).toHaveLength(0);
+        }
+      } finally {
+        chart.dispose();
+      }
+    }
+    expect(source.yAxis.data).toHaveLength(20);
+    expect(source.grid.bottom).toBeUndefined();
+  } finally {
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=behavior | scope=柱图边距和缩放配置 | protects=自适应覆盖显式边距、缩放范围或动态分组的可见数量
+test("respects authored grid sides, zoom windows and dynamic category counts", () => {
+  const source = rankingOption({
+    grid: { right: 96, bottom: 48 },
+    dataZoom: [{ endValue: 5 }, { endValue: 5 }],
+    series: [{ label: { show: false } }],
+  });
+  const fitted = adaptOption(source, 360, 260, true);
+  expect(fitted.grid.right).toBe(96);
+  expect(fitted.grid.bottom).toBe(48);
+  expect(fitted.dataZoom[1].endValue).toBe(5);
+  const config = {
+    code: "c03", encoding: { orientation: "horizontal", visibleCount: 2 },
+    data: { records: ["甲", "乙", "丙"].map(category => ({ category, series: "销量", values: { value: 1 } })) },
+  };
+  const document = { manifest: {
+    components: { sales: { config, binding: { measures: { value: "amount" } } } },
+    metrics: { amount: { aggregation: "sum" } },
+  } } as unknown as Document;
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  try {
+    const option = adaptOption(chartOption(config, "month", { document, id: "sales" }), 836, 304, true);
+    expect(option.dataZoom[0].endValue).toBe(1);
+    expect(option.grid.right).toBeGreaterThanOrEqual(20);
+    expect(option.grid.bottom).toBe(4);
+  } finally {
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=小卡片分组柱状图数值轴 | protects=三个分类可完整展示时仍出现滑条或六位数刻度丢失端点
+test("retains readable value bounds on a short grouped chart and restores density on resize", () => {
+  const source = chartOption({
+    code: "c03",
+    data: {
+      clusters: ["2026-11-01", "2026-11-02", "2026-11-03"],
+      budget: [81000, 95000, 97000],
+      actual: [88560, 100142, 110000],
+    },
+    presentation: {
+      axisLabels: { x: "航班日", y: "销量" },
+      seriesLabels: ["同期", "本期"], units: ["客段", "客段"],
+    },
+  });
+  const text = renderText(source, 288, 160);
+  const low = text("0"), high = text("120000");
+  expect(low.y - (high.y + high.height)).toBeGreaterThan(4);
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  try {
+    const small = adaptOption(source, 288, 160, true);
+    const large = adaptOption(source, 836, 304, true);
+    expect(small.dataZoom).toHaveLength(0);
+    expect(small.yAxis.splitNumber).toBeLessThan(large.yAxis.splitNumber);
+    expect(small.yAxis.axisLabel.fontSize).toBeLessThan(large.yAxis.axisLabel.fontSize);
+    expect(large.yAxis.axisLabel.showMaxLabel).toBeUndefined();
+  } finally {
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=behavior | scope=自适应文字下限与指定轴间隔 | protects=刻度低于 11 px、双轴刻度大于图例和轴标题或指定间隔被改写
+test("floors preset text sizes without shrinking larger fonts or changing explicit intervals", () => {
+  const option = adaptOption({
+    grid: { top: 4, bottom: 4, left: 4, right: 4 },
+    xAxis: { type: "category", axisLabel: { fontSize: 7 }, nameTextStyle: { fontSize: 8 } },
+    yAxis: { type: "value", interval: 5, axisLabel: { fontSize: 16 } },
+    legend: { textStyle: { fontSize: 8 }, type: "scroll" },
+    series: [{ type: "bar", label: { show: true, fontSize: 9 } }],
+  }, 288, 160, true);
+  expect(option.xAxis.axisLabel.fontSize).toBe(11);
+  expect(option.xAxis.nameTextStyle.fontSize).toBe(16);
+  expect(option.yAxis.axisLabel.fontSize).toBe(16);
+  expect(option.yAxis.axisLabel.hideOverlap).toBe(true);
+  expect(option.yAxis.interval).toBe(5);
+  expect(option.yAxis.splitNumber).toBeUndefined();
+  expect(option.legend.textStyle.fontSize).toBe(16);
+  expect(option.series[0].label.fontSize).toBe(10);
+});
+
+// @wu-test type=regression | scope=统一图表字号和配置覆盖 | protects=标线和图例分页文字超出各自字号范围或改写原始配置
+test("uses one type scale for chart labels, annotations and legends while respecting overrides", () => {
+  const source = {
+    tooltip: {},
+    legend: { type: "scroll", textStyle: { fontSize: 80 } },
+    series: [{ type: "line", label: { fontSize: 12 }, markLine: { data: [{ label: {} }] } }],
+  };
+  for (const [w, h, label, legend, tooltip] of [[1440, 160, 10, 12, 12], [640, 304, 11, 13, 13], [1600, 900, 14, 16, 16]]) {
+    const option = adaptOption(source, w, h);
+    expect(option.series[0].label.fontSize).toBe(12);
+    expect(option.series[0].markLine.data[0].label.fontSize).toBe(label);
+    expect(option.legend.pageTextStyle.fontSize).toBe(legend);
+    expect(option.legend.textStyle.fontSize).toBe(16);
+    expect(option.tooltip.textStyle.fontSize).toBe(tooltip);
+  }
+  expect(source.series[0].markLine.data[0].label).toEqual({});
+});
+
+// @wu-test type=regression | scope=图内字号顺序 | protects=多轴、手动字号或缺少图例时数值大于刻度、图例大于轴标题
+test("orders labels, ticks, legends and axis titles across sizes and overrides", () => {
+  for (const [width, height] of [[288, 160], [640, 304], [1600, 900]]) {
+    for (const legend of [undefined, { type: "scroll", textStyle: { fontSize: 16 } }]) {
+      const fitted = adaptOption({
+        xAxis: { type: "category", axisLabel: { fontSize: 12 } },
+        yAxis: [{ type: "value", axisLabel: { fontSize: 15 } }, { type: "value" }],
+        legend,
+        series: [{ type: "bar", label: { fontSize: 14 }, data: [{ value: 1, label: { fontSize: 18 } }] }],
+      }, width, height);
+      const axes = [fitted.xAxis, ...fitted.yAxis];
+      const ticks = axes.map(axis => axis.axisLabel.fontSize);
+      const title = Math.min(...axes.map(axis => axis.nameTextStyle.fontSize));
+      expect(fitted.series[0].label.fontSize).toBeLessThanOrEqual(Math.min(...ticks));
+      expect(fitted.series[0].data[0].label.fontSize).toBeLessThanOrEqual(Math.min(...ticks));
+      const upper = fitted.legend?.textStyle.fontSize ?? title;
+      expect(Math.max(...ticks)).toBeLessThanOrEqual(upper);
+      expect(upper).toBeLessThanOrEqual(title);
+    }
+  }
+});
+
+// @wu-test type=regression | scope=分类密度与实际几何 | protects=一次提交后混用首屏密度、锁定箱宽、混淆组内与组间距或遗漏尾部分类
+test("sizes bars and boxes from estimated category bands on compact and wide cards", () => {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  try {
+    for (const kind of ["columns", "ranking", "grouped", "rows", "boxes", "stacked"]) {
+      const horizontal = kind === "ranking" || kind === "rows";
+      const grouped = kind === "grouped" || kind === "rows";
+      const lanes = grouped ? 3 : 1;
+      const categories = Array.from({ length: 36 }, (_, i) => "日期" + (i + 1));
+      const values = categories.map((_, i) => 100 + i);
+      const config: Config = {
+        code: kind === "boxes" ? "d02" : kind === "ranking" ? "c02" : kind === "columns" ? "c01" : "c03",
+        data: { categories, values, boxData: values.map(v => [v - 2, v - 1, v, v + 1, v + 2]) },
+      };
+      if (config.code === "c03") {
+        config.encoding = { orientation: horizontal ? "horizontal" : "vertical", stacked: kind === "stacked" };
+        config.data.records = categories.flatMap((category, i) =>
+          ["甲", "乙", "丙"].map(series => ({ category, series, values: { value: values[i] } })));
+      }
+      const document = { manifest: {
+        components: { sales: { config, binding: { measures: { value: "sales" } } } },
+        metrics: { sales: { label: "销量", aggregation: "sum" } },
+      } } as unknown as Document;
+      const source = chartOption(config, "month", { document, id: "sales" });
+      const chart = echarts.init(null, undefined, { renderer: "svg", ssr: true, width: 288, height: 160 });
+      try {
+        for (const [width, height] of [[288, 160], [1128, 384], [540, 208]]) {
+          chart.resize({ width, height });
+          const option = adaptOption(source, width, height, true);
+          chart.setOption(option, { replaceMerge: ["dataZoom", "series", "grid", "xAxis", "yAxis"] });
+          const model = (chart as any).getModel();
+          const rect = model.getComponent("grid").coordinateSystem.getRect();
+          const data = model.getSeriesByIndex(0).getData();
+          const zoom = option.dataZoom;
+          expect(zoom.filter((z: Config) => z.type === "slider"), kind).toHaveLength(data.count() < 36 ? 1 : 0);
+          for (const z of zoom) {
+            expect(z[horizontal ? "yAxisIndex" : "xAxisIndex"]).toBe(0);
+            expect(z[horizontal ? "xAxisIndex" : "yAxisIndex"]).toBeUndefined();
+          }
+          const span = horizontal ? rect.height : rect.width;
+          const occupied = lanes + 0.15 * (lanes - 1);
+          const minBody = kind === "boxes" ? 20 : horizontal ? (grouped ? 8 : 12) : (grouped ? 10 : 16);
+          const minimum = minBody * occupied / 0.72;
+          expect(data.count(), kind).toBe(Math.max(1, Math.min(36, Math.floor(span / minimum))));
+          const first = data.getItemLayout(0);
+          const thickness = kind === "boxes" ? Math.abs(first.ends[0][0] - first.ends[1][0])
+            : horizontal ? first.height : first.width;
+          if (kind === "boxes") {
+            expect(option.series[0].boxWidth).toEqual([0, 64]);
+            expect(thickness).toBeGreaterThan(0);
+            expect(thickness).toBeLessThanOrEqual(Math.min(64, span / data.count()));
+          } else {
+            expect(thickness, kind).toBeCloseTo(Math.min(horizontal ? 32 : 64, span / data.count() * 0.72 / occupied), 1);
+          }
+          if (grouped) {
+            const second = model.getSeriesByIndex(1).getData().getItemLayout(0);
+            const dim = horizontal ? "y" : "x";
+            expect(Math.abs(second[dim] - first[dim])).toBeCloseTo(thickness * 1.15);
+          }
+          chart.dispatchAction({ type: "dataZoom", dataZoomIndex: 0, startValue: 36 - data.count(), endValue: 35 });
+          const tail = model.getSeriesByIndex(0).getData();
+          expect(tail.getRawIndex(tail.count() - 1)).toBe(35);
+        }
+      } finally {
+        chart.dispose();
+      }
+    }
+  } finally {
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=分类轴长日期与缩放 | protects=首屏未直接生成、末项被强制显示、缩放期间重复 setOption 导致窗口重置或日期偏离柱体
+test("centers dates and truncated labels over their category coordinates after zoom", () => {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const width = 388, height = 304;
+  const chart = echarts.init(null, undefined, { renderer: "svg", ssr: true, width, height });
+  try {
+    for (const suffix of ["", " 国内出发航班每日销量与同期预算对比"]) {
+      const categories = Array.from({ length: 30 }, (_, i) => "2026-11-" + String(i + 1).padStart(2, "0") + suffix);
+      const source = chartOption({ code: "c01", data: { categories, values: categories.map((_, i) => i + 1) } });
+      const fitted = adaptOption(source, width, height);
+      chart.setOption({ ...fitted, animation: false }, { notMerge: true });
+      expect(fitted.xAxis.axisLabel.interval).toBe("auto");
+      expect(fitted.xAxis.axisLabel.showMinLabel).toBe(true);
+      expect(fitted.xAxis.axisLabel.showMaxLabel).toBeNull();
+      const setOption = spyOn(chart, "setOption");
+      for (const [start, end] of [[1, 10], [2, 11], [4, 8], [0, 29], [21, 29]]) {
+        chart.dispatchAction({ type: "dataZoom", dataZoomIndex: 0, start: start / 29 * 100, end: end / 29 * 100 });
+        expect(setOption).not.toHaveBeenCalled();
+        chart.renderToSVGString();
+        const bars = (chart as any).getModel().getSeriesByIndex(0).getData();
+        const seen: number[] = [];
+        expect(bars.getRawIndex(0)).toBe(start);
+        expect(bars.count()).toBe(end - start + 1);
+        for (const el of chart.getZr().storage.getDisplayList()) {
+          if (el.type !== "tspan" || el.invisible || el.ignore) continue;
+          const text = (el as any).style.text;
+          if (!text.startsWith("2026-11-")) continue;
+          const index = Number(text.slice(8, 10)) - 1;
+          const bar = bars.getItemLayout(bars.indexOfRawIndex(index));
+          const bounds = el.getBoundingRect().clone();
+          if (el.transform) bounds.applyTransform(el.transform);
+          expect(bounds.x + bounds.width / 2).toBeCloseTo(bar.x + bar.width / 2, 1);
+          expect(bounds.x).toBeGreaterThanOrEqual(0);
+          expect(bounds.x + bounds.width, text + " " + start + "-" + end).toBeLessThanOrEqual(width);
+          expect(text.endsWith("…")).toBe(Boolean(suffix));
+          seen.push(index);
+        }
+        // ECharts may skip all but the first tick for an exceptionally long category.
+        expect(seen.length).toBeGreaterThanOrEqual(suffix ? 1 : 2);
+        expect(seen[0]).toBe(bars.getRawIndex(0));
+      }
+      setOption.mockRestore();
+    }
+  } finally {
+    chart.dispose();
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=看板箱线图原生箱宽 | protects=首屏直接渲染后缩放至少量分类时仍被首屏箱宽限制、超过 64 px 或覆盖指定箱宽
+test("lets ECharts widen boxes on zoom and preserves explicit box widths", () => {
+  const categories = Array.from({ length: 36 }, (_, i) => String(i + 1));
+  const data = { categories, boxData: categories.map(() => [210, 300, 400, 500, 600]) };
+  const width = 540, height = 208;
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const chart = echarts.init(null, undefined, { renderer: "svg", ssr: true, width, height });
+  try {
+    const option = adaptOption(chartOption({ code: "d02", data }), width, height, true);
+    chart.setOption(option);
+    const boxWidth = () => {
+      const { ends } = (chart as any).getModel().getSeriesByIndex(0).getData().getItemLayout(0);
+      return Math.abs(ends[0][0] - ends[1][0]);
+    };
+    const initial = boxWidth();
+    chart.dispatchAction({ type: "dataZoom", dataZoomIndex: 0, startValue: 0, endValue: 2 });
+    expect(boxWidth()).toBeGreaterThan(initial);
+    expect(boxWidth()).toBeCloseTo(64);
+    chart.dispatchAction({ type: "dataZoom", dataZoomIndex: 0, startValue: 0, endValue: 35 });
+    expect(boxWidth()).toBeLessThan(initial);
+    const custom = chartOption({ code: "d02", data, echarts: { series: [{ boxWidth: [5, 40] }] } });
+    expect(adaptOption(custom, width, height, true).series[0].boxWidth).toEqual([5, 40]);
+  } finally {
+    chart.dispose();
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=竖向首屏预估 | protects=忽略格式化刻度、标题、隐藏轴或双轴宽度，导致不同图表均固定扣减 72 px
+test("accounts for formatted values, axis titles and visible secondary axes before rendering", () => {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  try {
+    const categories = Array.from({ length: 50 }, (_, i) => String(i));
+    const data = { categories, values: categories.map((_, i) => i + 1) };
+    const count = (axis: Config, right?: Config) => {
+      const first = { type: "value", name: "量", ...axis };
+      const yAxis = right ? [first, { type: "value", ...right }] : first;
+      const option = adaptOption(chartOption({ code: "c01", data, echarts: { yAxis } }), 540, 208);
+      return option.dataZoom[0].endValue + 1;
+    };
+    const plain = count({});
+    expect(count({ axisLabel: { formatter: "{value},000,000,000" } })).toBeLessThan(plain);
+    expect(count({ name: "长途航线的日均客运量（万人次）" })).toBeLessThan(plain);
+    expect(count({}, { max: 1000000000 })).toBeLessThan(plain);
+    expect(count({}, { max: 1000000000, show: false })).toBe(plain);
+  } finally {
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=预渲染堆叠取值 | protects=同类别正负值互相抵消、跨类别累计或错用单根柱的极值估算刻度
+test("samples positive and negative stack totals per category before calling ECharts", () => {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  try {
+    const samples = new Set<number>();
+    const config = {
+      code: "c03", encoding: { orientation: "vertical", stacked: true },
+      data: { records: [[60, 55, -100], [-40, -70, 30]].flatMap((row, i) =>
+        row.map((value, j) => ({ category: String(i), series: String(j), values: { value } }))) },
+      echarts: { yAxis: { axisLabel: { formatter: (value: number) => { samples.add(value); return String(value); } } } },
+    };
+    const document = { manifest: {
+      components: { sales: { config, binding: { measures: { value: "sales" } } } },
+      metrics: { sales: { label: "销量", aggregation: "sum" } },
+    } } as unknown as Document;
+    const source = chartOption(config, "month", { document, id: "sales" });
+    adaptOption(source, 540, 208);
+    expect([...samples].sort((a, b) => a - b)).toEqual([-110, 0, 115]);
+  } finally {
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=c02 外侧标签测量 | protects=大量整数逐条测宽或遗漏负号、长小数及自定义格式
+test("measures integer extremes and preserves variable-width labels", () => {
+  const source = rankingOption();
+  const series = source.series[0];
+  const values = Array.from({ length: 5000 }, (_, i) => i);
+  series.data = [...values, -12, -98765, 0.123456789];
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const rect = spyOn(echarts.format, "getTextRect");
+  try {
+    const layout = adaptOption(source, 640);
+    expect(rect.mock.calls.map(call => call[0]).sort()).toEqual(["-98765", "0.123456789", "4999"]);
+    series.label.formatter = ({ value }: Config) => String(value);
+    expect(adaptOption(source, 640).grid.right).toBe(layout.grid.right);
+    series.label.formatter = ({ dataIndex }: Config) => dataIndex === 1 ? "特别长的自定义数值标签" : "1";
+    expect(adaptOption(source, 640).grid.right).toBeGreaterThan(layout.grid.right);
+  } finally {
+    rect.mockRestore();
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=自适应配置复制 | protects=重复适配污染原始样式、标记或节点坐标以及递归复制只读业务数据
+test("shares read-only data and isolates layout writes across sizes", () => {
+  function freeze(value: any) {
+    if (!value || typeof value !== "object" || Object.isFrozen(value)) return;
+    for (const child of Object.values(value)) freeze(child);
+    Object.freeze(value);
+  }
+  const record = { values: { sales: 10 } };
+  const item = { value: 10, record };
+  const labeled = { ...item, label: { fontSize: 30 } };
+  const source = {
+    xAxis: [{ type: "category", data: ["A"], axisLabel: { show: false } }], yAxis: { type: "value" },
+    series: [
+      { type: "line", lineStyle: { width: 4 }, data: [item] },
+      { type: "bar", data: [item, labeled], markPoint: { label: {}, data: [labeled] } },
+      { type: "graph", layout: "none", data: [{ x: 10, record }] },
+    ],
+  };
+  freeze(source);
+  const small = adaptOption(source, 280, 160);
+  const large = adaptOption(source, 1120, 640);
+  const [line, bar, graph] = small.series;
+  expect(small.xAxis[0].data).toBe(source.xAxis[0].data);
+  expect(line.data).toBe(source.series[0].data);
+  expect(line.lineStyle.width).toBe(2);
+  expect(large.series[0].lineStyle.width).toBe(8);
+  expect(bar.data[0]).toBe(item);
+  for (const entry of [bar.data[1], bar.markPoint.data[0]]) {
+    expect(entry).not.toBe(labeled);
+    expect(entry.record).toBe(record);
+    expect(entry.label.fontSize).toBe(11);
+  }
+  expect(graph.data[0].x).toBe(0);
+  expect(graph.data[0].record).toBe(record);
+});
+
+// @wu-test type=regression | scope=预设图表字重 | protects=各图表单独加粗刻度或标签、缩放改变字重或覆盖用户指定字重
+test("uses role-based weights across presets and preserves local overrides", () => {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  try {
+    for (const config of Object.values(definitions)) {
+      const source = chartOption(config);
+      for (const width of [320, 1120]) {
+        const option = adaptOption(source, width, width / 2);
+        for (const axis of [option.xAxis, option.yAxis].flat().filter(Boolean)) {
+          expect(axis.axisLabel.fontWeight).toBe(400);
+          expect(axis.nameTextStyle.fontWeight).toBe(500);
+        }
+        for (const legend of [option.legend].flat().filter(Boolean))
+          expect(legend.textStyle.fontWeight).toBe(400);
+        for (const radar of [option.radar].flat().filter(Boolean))
+          expect(radar.axisName.fontWeight).toBe(400);
+        for (const series of option.series) {
+          if (series.type === "gauge") expect(series.detail.fontWeight).toBe(600);
+          for (const target of [series, series.markLine, series.markPoint, series.markArea]) {
+            if (target?.label) expect(target.label.fontWeight).toBe(400);
+            for (const item of target?.data ?? [])
+              if (item?.label) expect(item.label.fontWeight).toBe(400);
+          }
+        }
+      }
+    }
+    const custom = rankingOption({
+      yAxis: { axisLabel: { fontWeight: 600 } },
+      series: [{ label: { fontWeight: "bold" } }],
+    });
+    const fitted = adaptOption(custom, 640);
+    expect(fitted.yAxis.axisLabel.fontWeight).toBe(600);
+    expect(fitted.series[0].label.fontWeight).toBe("bold");
+  } finally {
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=折线刻度、标记及数值 | protects=多线默认显示数值、混合图误计柱体或覆盖显式标签配置
+test("defaults labels to single-line charts while retaining automatic ticks and symbols", () => {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  try {
+    for (const config of Object.values(definitions)) {
+      const source = chartOption(config);
+      const fitted = adaptOption(source, 320, 224);
+      const single = fitted.series.filter((s: Config) => s.type === "line").length === 1;
+      for (const series of fitted.series) {
+        expect(series.showAllSymbol, config.code).toBe(series.type === "line" ? "auto" : undefined);
+        if (series.type !== "line") continue;
+        expect(fitted.xAxis.axisTick).toMatchObject({ show: true, interval: "auto" });
+        expect(series.showSymbol).toBe(true);
+        expect(series.label.show, config.code).toBe(single);
+        expect(series.label.fontSize).toBeGreaterThanOrEqual(10);
+        if (single) expect(series.labelLayout.hideOverlap).toBe(true);
+      }
+    }
+    const line = { type: "line", label: { formatter: "{c}%" } };
+    const layout = () => ({ hideOverlap: false });
+    for (const width of [320, 1128]) {
+      const mixed = adaptOption({ series: [{ type: "bar" }, line] }, width);
+      expect(mixed.series[1].label).toMatchObject({ show: true, formatter: "{c}%" });
+      expect(mixed.series[1].labelLayout.hideOverlap).toBe(true);
+      const disabled = adaptOption({ series: { type: "line", label: { show: false } } }, width);
+      expect(disabled.series.label.show).toBe(false);
+      const enabled = { type: "line", label: { show: true } };
+      const { series } = adaptOption({ series: [
+        line, enabled, { ...enabled, labelLayout: layout }, { ...enabled, labelLayout: { hideOverlap: false } },
+      ] }, width);
+      expect(series[0].label.show).toBe(false);
+      expect(series[1].label.show).toBe(true);
+      expect(series[1].labelLayout.hideOverlap).toBe(true);
+      expect(series[2].labelLayout).toBe(layout);
+      expect(series[3].labelLayout.hideOverlap).toBe(false);
+      expect(line.label).toEqual({ formatter: "{c}%" });
+    }
+    for (const showAllSymbol of [true, false]) {
+      const source = {
+        xAxis: { type: "category", axisTick: { show: false, interval: 2 } },
+        series: { type: "line", showAllSymbol, showSymbol: false },
+      };
+      expect(adaptOption(source, 640).xAxis.axisTick).toEqual(source.xAxis.axisTick);
+      expect(adaptOption(source, 640).series).toMatchObject(source.series);
+    }
+  } finally {
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=横向分类轴零点定位 | protects=龙卷风图纵轴标题偏离左上角、类别倒序或默认设置覆盖显式 onZero
+test("keeps horizontal category axes at the grid edge across zero", () => {
+  const source = chartOption({
+    code: "fn03", data: { variables: ["甲", "乙"], negative: [-20, -10], positive: [20, 10] },
+    presentation: { axisLabels: { x: "利润变化" }, units: ["万元"] },
+  });
+  for (const [width, height] of [[288, 160], [540, 208]]) {
+    const text = renderText(source, width, height);
+    const category = text("变量"), value = text("利润变化（万元）");
+    expect(category.x + category.width).toBeLessThan(value.x);
+    expect(category.y).toBeGreaterThanOrEqual(0);
+    expect(category.y + category.height).toBeLessThan(text("乙").y);
+    expect(text("乙").y).toBeLessThan(text("甲").y);
+  }
+  expect(source.yAxis.axisLine.onZero).toBeUndefined();
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  try {
+    for (const code of ["fn03", "c04"]) {
+      const option = chartOption(Object.values(definitions).find(item => item.code === code)!);
+      expect(adaptOption(option, 640).yAxis.axisLine).toEqual({ ...option.yAxis.axisLine, onZero: false });
+    }
+    const custom = rankingOption({ yAxis: { axisLine: { onZero: true } } });
+    expect(adaptOption(custom, 640).yAxis.axisLine.onZero).toBe(true);
+    const matrix = { xAxis: { type: "category" }, yAxis: { type: "category" } };
+    expect(adaptOption(matrix, 640).yAxis.axisLine).toBeUndefined();
+  } finally {
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=k02 百分比堆叠横轴 | protects=四段刻度取整后上限变成 120% 或隐藏 100% 端点
+test("keeps the percentage axis at 100% when ECharts rounds tick intervals", () => {
+  const hubs = Array.from({ length: 36 }, (_, i) => "基地" + (i + 1));
+  const source = chartOption({
+    code: "k02",
+    data: { hubs, appDirect: hubs.map(() => 52), corpDirect: hubs.map(() => 15), ota: hubs.map(() => 33) },
+  });
+  for (const [width, height] of [[288, 160], [388, 304], [540, 208], [1128, 384]]) {
+    const text = renderText(source, width, height);
+    expect(text("100%").x).toBeGreaterThan(text("0%").x);
+  }
+});
+
+// @wu-test type=regression | scope=全局数据标签 | protects=大画布未启用原生避让、2 px 白色描边污染刻度或覆盖显式标签样式
+test("outlines data labels and enables native collision handling at every size", () => {
+  const source = {
+    yAxis: { type: "value" },
+    series: [
+      { type: "scatter", label: { show: true } },
+      { type: "bar", label: { show: false, textBorderWidth: 0, textBorderColor: "red" }, labelLayout: { hideOverlap: false } },
+    ],
+  };
+  for (const width of [288, 1128]) {
+    const option = adaptOption(source, width);
+    expect(option.series[0].label).toMatchObject({ show: true, textBorderColor: "#fff", textBorderWidth: 2 });
+    expect(option.series[0].labelLayout.hideOverlap).toBe(true);
+    expect(option.yAxis.axisLabel.textBorderWidth).toBeUndefined();
+    expect(option.series[1]).toMatchObject(source.series[1]);
+  }
+});
+
+// @wu-test type=regression | scope=特殊对比图和直方图分类布局 | protects=相邻类别重叠、目标柱误分组、直方图出现组间距或蝴蝶图两侧缩放不同步
+test("fits special category charts and scrolls all series to the same last item", () => {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  try {
+    const categories = Array.from({ length: 36 }, (_, i) => "基地" + (i + 1));
+    const values = categories.map((_, i) => 50 + i);
+    const data = {
+      categories, hubs: categories, clusters: categories, brackets: categories,
+      scores: values, offSeason: values, peakSeason: values.map(v => v + 10),
+      domestic: values, intl: values, base2024: values, curr2025: values, counts: values,
+    };
+    for (const code of ["c05", "c06", "c07", "c08", "d01"]) {
+      const horizontal = ["c05", "c06", "c08"].includes(code);
+      const source = chartOption({ code, data });
+      const option = adaptOption(source, 288, 160, true);
+      const axis = horizontal ? "yAxis" : "xAxis";
+      expect(option.dataZoom.filter((z: Config) => z.type === "slider")).toHaveLength(1);
+      for (const zoom of option.dataZoom) expect(zoom[axis + "Index"]).toEqual(code === "c08" ? [0, 1] : 0);
+      const chart = echarts.init(null, undefined, { renderer: "svg", ssr: true, width: 288, height: 160 });
+      try {
+        chart.setOption(option);
+        const model = (chart as any).getModel();
+        const count = model.getSeriesByIndex(0).getData().count();
+        expect(count).toBeLessThan(36);
+        const band = model.getComponent(axis).axis.getBandWidth();
+        const layout = (i: number) => model.getSeriesByIndex(i).getData().getItemLayout(0);
+        for (const [i, item] of option.series.entries()) {
+          const size = item.type === "scatter" ? item.symbolSize : layout(i)[horizontal ? "height" : "width"];
+          expect(size).toBeLessThanOrEqual(band + 0.01);
+          if (item.type === "scatter") {
+            expect(size).toBeGreaterThanOrEqual(12);
+            expect(size).toBeLessThanOrEqual(18);
+          }
+        }
+        if (code === "c07") expect(layout(1).width / layout(0).width).toBeCloseTo(16 / 26);
+        if (code === "d01") expect(layout(0).width).toBeCloseTo(band);
+        chart.dispatchAction({ type: "dataZoom", dataZoomIndex: 0, startValue: 36 - count, endValue: 35 });
+        for (const item of model.getSeries()) expect(item.getData().getRawIndex(count - 1)).toBe(35);
+        if (code === "c08") expect(layout(0).y).toBeCloseTo(layout(1).y);
+      } finally {
+        chart.dispose();
+      }
+      const custom = chartOption({ code, data, echarts: { dataZoom: [] } });
+      expect(adaptOption(custom, 288, 160).dataZoom).toEqual([]);
+    }
+  } finally {
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=图形内部白色标签 | protects=堆叠条形、蝴蝶和龙卷风图白字重复描边或误关外部数值描边
+test("removes outlines only from selected white interior labels", () => {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  try {
+    for (const code of ["k02", "c08", "fn03", "k05", "f01", "k01", "c02"]) {
+      const config = Object.values(definitions).find(item => item.code === code)!;
+      const inside = !["k01", "k05", "f01", "c02"].includes(code);
+      for (const series of adaptOption(chartOption(config), 640).series) {
+        expect(series.label.textBorderWidth, code).toBe(inside ? 0 : 2);
+        if (inside) expect(series.label.color).toBe("#FFF");
+        expect(series.labelLayout.hideOverlap).toBe(true);
+      }
+    }
+  } finally {
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=旭日图与矩形树图 | protects=旭日图小于 12 度的标签未隐藏、内部文字重新描边或白色边框丢失
+test("sunburst and treemap labels have no outline while blocks retain borders", () => {
+  for (const code of ["k06", "k03"]) {
+    const config = Object.values(definitions).find(item => item.code === code)!;
+    const [series] = adaptOption(chartOption(config), 640).series;
+    expect(series.label.textBorderWidth).toBe(0);
+    if (code === "k06") {
+      expect(series.label.minAngle).toBe(12);
+      expect(series.labelLayout.hideOverlap).toBe(true);
+    }
+    expect(series.itemStyle).toMatchObject({ borderColor: "#FFF", borderWidth: 2 });
+  }
+});
+
+// @wu-test type=regression | scope=热力图预设与动态单元格 | protects=格内文字重新描边、误删单元格边框或丢失各预设数值格式
+test("heatmaps share borderless labels and retain cell formatting", () => {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  try {
+    for (const [code, expected] of [["d04", "12.5"], ["r03", "12.50"], ["f03", "12.5%"]]) {
+      const config = Object.values(definitions).find(item => item.code === code)!;
+      const option = adaptOption(chartOption({ ...config, presentation: {
+        domains: { visualMap: [-1, 100] }, units: code === "f03" ? ["%"] : [],
+      } }), 640);
+      const [series] = option.series;
+      expect(option.visualMap).toMatchObject({ min: -1, max: 100 });
+      expect(series.type).toBe("heatmap");
+      expect(series.itemStyle.borderWidth).toBe(2);
+      expect(series.label.textBorderWidth).toBe(0);
+      expect(series.label.formatter({ value: [0, 1, 12.5] })).toBe(expected);
+      expect(series.labelLayout.hideOverlap).toBe(true);
+    }
+    const data = [{ value: [0, 0, 1], label: { show: true } }];
+    for (const width of [undefined, 1]) {
+      const label = width == null ? {} : { textBorderWidth: width };
+      const [series] = adaptOption({ series: [{ type: "heatmap", label, data }] }, 640).series;
+      expect(series.data[0].label.textBorderWidth).toBe(width ?? 0);
+    }
+  } finally {
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=热力图格内标签 | protects=未按格宽 5 px 和格高 3 px 预留空间、只检查单个极值、隐藏时丢失提示或缩放后标签无法恢复
+test("heatmaps reserve 5 px horizontally and 3 px vertically and restore labels on zoom", () => {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const chart = echarts.init(null, undefined, { renderer: "svg", ssr: true, width: 300, height: 160 });
+  try {
+    const source = chartOption({
+      code: "d04",
+      data: { hours: ["A"], days: ["B", "C"], data: [[0, 0, -1], [0, 1, 2]] },
+    });
+    function draw(width: number, height: number, longValue?: number) {
+      const option = adaptOption(source, 300, 160);
+      option.grid = { left: 0, top: 0, width, height };
+      option.xAxis.show = option.yAxis.show = false;
+      option.dataZoom = [{ type: "inside", yAxisIndex: 0 }];
+      option.series[0].label.formatter = ({ value }: Config) => value[2] === longValue ? "100%" : "1";
+      chart.setOption({ ...option, animation: false }, true);
+    }
+    function labels() {
+      const data = (chart as any).getModel().getSeriesByIndex(0).getData();
+      return Array.from({ length: data.count() }, (_, i) => data.getItemGraphicEl(i).getTextContent()).filter(Boolean).length;
+    }
+    draw(80, 26);
+    expect(labels()).toBe(2);
+    draw(80, 25);
+    expect(labels()).toBe(0);
+    expect(source.tooltip.formatter({ value: [0, 0, -1] })).toContain("-1");
+    chart.dispatchAction({ type: "dataZoom", startValue: 0, endValue: 0 });
+    expect(labels()).toBe(1);
+    chart.dispatchAction({ type: "dataZoom", startValue: 0, endValue: 1 });
+    expect(labels()).toBe(0);
+    const textWidth = echarts.format.getTextRect("100%", "normal 400 10px Arial, PingFang SC, sans-serif").width;
+    for (const extreme of [-1, 2]) {
+      draw(textWidth + 4, 80, extreme);
+      expect(labels()).toBe(0);
+      draw(textWidth + 5, 80, extreme);
+      expect(labels()).toBe(2);
+    }
+  } finally {
+    chart.dispose();
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=四象限散点和气泡标签 | protects=默认启用位移、改变顶部起点或覆盖显式位移方向
+test("P5 labels start above each point and hide overlaps without shifting by default", () => {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  try {
+    for (const code of ["r01", "r02"]) {
+      const config = Object.values(definitions).find(item => item.code === code)!;
+      const [series] = adaptOption(chartOption(config), 640).series;
+      expect(series.label.position).toBe("top");
+      expect(series.labelLayout.hideOverlap).toBe(true);
+      expect(series.labelLayout.moveOverlap).toBeUndefined();
+      const echarts = { series: [{ labelLayout: { moveOverlap: "shiftX" } }] };
+      expect(chartOption({ ...config, echarts }).series[0].labelLayout.moveOverlap).toBe("shiftX");
+    }
+  } finally {
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=气泡图及动态分组 | protects=按画布而非绘图区限幅、缩放后直径不更新或颜色分组各自归一化
+test("bubbles share a square root scale capped at half the shorter plot side", () => {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const chart = echarts.init(null, undefined, { renderer: "svg", ssr: true, width: 400, height: 200 });
+  try {
+    function draw(source: Config) {
+      const option = adaptOption(source, 400, 200);
+      option.grid = { left: 20, right: 20, top: 40, bottom: 40, outerBoundsMode: "none" };
+      option.xAxis.show = option.yAxis.show = false;
+      chart.setOption({ ...option, animation: false }, true);
+    }
+    function size(index: number, group = 0) {
+      return (chart as any).getModel().getSeriesByIndex(group).getData().getItemVisual(index, "symbolSize");
+    }
+    const data = { clusters: [[1, 2, 100, "甲"], [2, 3, 25, "乙"], [3, 1, 0, "丙"]] };
+    draw(chartOption({ code: "r02", data }));
+    expect([size(0), size(1), size(2)]).toEqual([60, 30, 4]);
+    chart.resize({ width: 120, height: 400 });
+    expect([size(0), size(1), size(2)]).toEqual([40, 20, 4]);
+    chart.resize({ width: 46, height: 400 });
+    expect([size(0), size(2)]).toEqual([3, 3]);
+    chart.resize({ width: 400, height: 200 });
+    const config = { code: "r02", encoding: { sizeBy: "count", colorBy: "group" },
+      data: { records: data.clusters.map(([x, y, count, category]) =>
+        ({ category, values: { x, y, count, group: category } })) } };
+    const document = { manifest: { components: { a: { config, binding: { measures: {} } } }, metrics: {} } } as unknown as Document;
+    draw(chartOption(config, "month", { document, id: "a" }));
+    expect([size(0), size(0, 1), size(0, 2)]).toEqual([60, 30, 4]);
+    draw(chartOption({ code: "r02", data, echarts: { series: [{ symbolSize: () => 17 }] } }));
+    expect(size(0)).toBe(17);
+  } finally {
+    chart.dispose();
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=气泡图绘制顺序 | protects=重叠时大气泡遮挡小气泡、更新后层次未刷新或原始索引改变
+test("larger bubbles paint first while retaining data indices across updates", () => {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const chart = echarts.init(null, undefined, { renderer: "svg", ssr: true, width: 400, height: 240 });
+  try {
+    for (const values of [[4, 81, 25], [81, 25, 4]]) {
+      const clusters = values.map((value, i) => [1, 1, value, String(i)]);
+      const option = chartOption({ code: "r02", data: { clusters } });
+      chart.setOption({ ...adaptOption(option, 400, 240), animation: false });
+      chart.renderToSVGString();
+      const data = (chart as any).getModel().getSeriesByIndex(0).getData();
+      const paths = values.map((value, i) => {
+        expect(data.getRawDataItem(i)[2]).toBe(value);
+        return data.getItemGraphicEl(i).getSymbolPath();
+      });
+      const order = chart.getZr().storage.getDisplayList().filter(el => paths.includes(el));
+      expect(order.map(el => values[paths.indexOf(el)])).toEqual([81, 25, 4]);
+    }
+  } finally {
+    chart.dispose();
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=散点图实际绘图区和密度 | protects=按画布缩放、忽略分组总点数、边框不同步或覆盖手动尺寸
+test("scatter size and stroke follow plot bounds and visible group density", () => {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const chart = echarts.init(null, undefined, { renderer: "svg", ssr: true, width: 440, height: 240 });
+  try {
+    function draw(option: Config) {
+      const fitted = adaptOption(option, 440, 240);
+      fitted.grid = { left: 20, right: 20, top: 20, bottom: 20, outerBoundsMode: "none" };
+      fitted.xAxis.show = fitted.yAxis.show = false;
+      chart.setOption({ ...fitted, animation: false }, true);
+    }
+    function check(size: number, stroke: number, group = 0) {
+      const data = (chart as any).getModel().getSeriesByIndex(group).getData();
+      expect(data.getItemVisual(0, "symbolSize")).toBeCloseTo(size);
+      expect(data.getItemGraphicEl(0).getSymbolPath().style.lineWidth).toBeCloseTo(stroke);
+    }
+    const scatter = { code: "r01", data: { routes: [[1, 1, "甲"], [2, 2, "乙"]] } };
+    draw(chartOption(scatter));
+    check(14, 2);
+    chart.resize({ width: 440, height: 440 });
+    check(14, 2);
+    chart.resize({ width: 440, height: 80 });
+    check(4, 0.6);
+    chart.resize({ width: 440, height: 240 });
+    draw(chartOption({ ...scatter, echarts: { series: [{ symbolSize: 9, itemStyle: { borderWidth: 1 } }] } }));
+    check(9, 1);
+    const records = Array.from({ length: 200 }, (_, i) => ({
+      category: String(i), values: { x: i, y: i, group: i % 2 ? "甲" : "乙" },
+    }));
+    const config = { code: "r02", encoding: { colorBy: "group" }, data: { records } };
+    const document = { manifest: { components: { a: { config, binding: { measures: {} } } }, metrics: {} } } as unknown as Document;
+    draw(chartOption(config, "month", { document, id: "a" }));
+    check(6, 0.9);
+    check(6, 0.9, 1);
+    chart.dispatchAction({ type: "legendUnSelect", name: "甲" });
+    check(Math.sqrt(800) * 0.3, Math.sqrt(800) * 0.045);
+  } finally {
+    chart.dispose();
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=实心饼图、环形图及动态绑定 | protects=标签回到扇区内部、重复百分比、丢失类别名或未启用原生避让
+test("pie and ring labels share outside leaders and show the share once", () => {
+  const config = { code: "k01", encoding: {}, data: { records: [{ category: "甲", values: { value: 5 } }] } };
+  const document = { manifest: { components: { a: { config, binding: { measures: {} } } }, metrics: {} } } as unknown as Document;
+  const options = ["k01", "k05"].map(code => chartOption({
+    ...Object.values(definitions).find(item => item.code === code)!, presentation: { units: ["%"] },
+  }));
+  options.push(chartOption(config, "month", { document, id: "a" }));
+  options.forEach((option, i) => {
+    const [series] = option.series;
+    expect(series.avoidLabelOverlap).toBe(true);
+    expect(series.labelLayout.hideOverlap).toBe(true);
+    expect(series.labelLine).toMatchObject({ show: true, length: 10, length2: 10 });
+    expect(series.label).toMatchObject({ show: true, position: "outside", color: "#17212B" });
+    const point = { value: i === 1 ? 25 : 5, percent: 25 };
+    expect(series.label.formatter({ ...point, name: "甲" })).toBe("甲 25%");
+    expect(series.label.formatter({ ...point, name: "甲 (25%)" })).toBe("甲 (25%)");
+  });
+});
+
+// @wu-test type=regression | scope=雷达图图例 | protects=系列与第一条线重名导致图例取错色或点击后整组消失
+test("radar legends match individual line colors and toggle only the selected polygon", () => {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const chart = echarts.init(null, undefined, { renderer: "svg", ssr: true, width: 288, height: 160 });
+  try {
+    const config = Object.values(definitions).find(item => item.code === "r05")!;
+    const seriesLabels = ["当期实测", "行业基准"];
+    const option = chartOption({ ...config, presentation: { seriesLabels } });
+    chart.setOption({ ...adaptOption(option, 288, 160), animation: false });
+    chart.renderToSVGString();
+    const legend = (chart as any).getViewOfComponentModel((chart as any).getModel().getComponent("legend"));
+    const colors: string[] = [];
+    legend.group.traverse((el: Config) => {
+      if (el.type === "path") colors.push(el.style.fill);
+    });
+    const strokes = () => chart.getZr().storage.getDisplayList()
+      .filter(el => el.type === "polyline").map(el => (el.style as Config).stroke);
+    expect(colors).toHaveLength(2);
+    expect(colors).toEqual(strokes());
+    chart.dispatchAction({ type: "legendUnSelect", name: seriesLabels[0] });
+    chart.renderToSVGString();
+    expect(strokes()).toEqual([colors[1]]);
+  } finally {
+    chart.dispose();
+    canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=关系网络图初始缩放 | protects=密集网络越界、缩放污染原始配置或覆盖手动比例和平移交互
+test("force graphs adapt initial zoom to canvas and node count while preserving roam", () => {
+  const nodes = Array.from({ length: 24 }, (_, i) => ({ name: String(i) }));
+  const config = { code: "r04", data: { nodes, links: [] } };
+  const source = chartOption(config);
+  for (const [width, height, zoom] of [[288, 160, 0.245], [388, 304, 0.539], [540, 208, 0.343], [1128, 384, 0.702]]) {
+    const [series] = adaptOption(source, width, height).series;
+    expect(series.zoom).toBeCloseTo(zoom, 2);
+    expect(series.roam).toBe(true);
+  }
+  expect(source.series[0].zoom).toBeUndefined();
+  const sparse = chartOption({ ...config, data: { nodes: nodes.slice(0, 5), links: [] } });
+  expect(adaptOption(sparse, 388, 304).series[0].zoom).toBe(1);
+  const explicit = chartOption({ ...config, echarts: { series: [{ zoom: 1.25 }] } });
+  expect(adaptOption(explicit, 288, 160).series[0].zoom).toBe(1.25);
+  expect(adaptOption(source, 80, 40).series[0].zoom).toBeGreaterThan(0);
+});
+
+// @wu-test type=regression | scope=漏斗图外置标签 | protects=紧凑卡片的阶段标签回到色块内、换行或超出画布
+test("funnel labels fit to the right in one line on compact cards", () => {
+  const stages = "访问 登录 搜索 筛选 选航班 选舱位 填信息 确认 提交 支付 出票 值机".split(" ")
+    .map((name, i) => ({ name, value: Math.round(9800 * 0.83 ** i) }));
+  const option = chartOption({ code: "f01", data: { stages } });
+  const [series] = option.series;
+  expect(series.label.position).toBe("right");
+  expect(series.labelLine).toMatchObject({ show: true, length: 8 });
+  const text = renderText(option, 288, 160);
+  const total = stages.reduce((sum, stage) => sum + stage.value, 0);
+  let bottom = 0;
+  for (const { name, value } of stages) {
+    const percent = Number((100 * value / total).toFixed(2));
+    const bounds = text(`${name}  ${value} (${percent}%)`);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(288);
+    expect(bounds.y).toBeGreaterThanOrEqual(bottom);
+    bottom = bounds.y + bounds.height;
+  }
+  expect(bottom).toBeLessThanOrEqual(160);
+});
+
+// @wu-test type=regression | scope=漏斗图主体高宽比 | protects=宽卡片横向拉伸漏斗或窄卡片挤占外置标签空间
+test("funnel stages never span more than the body height", () => {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const source = chartOption(Object.values(definitions).find(item => item.code === "f01")!);
+  try {
+    for (const [width, height] of [[288, 160], [388, 304], [540, 208], [1128, 384]]) {
+      const chart = echarts.init(null, undefined, { renderer: "svg", ssr: true, width, height });
+      try {
+        const option = adaptOption(source, width, height);
+        chart.setOption({ ...option, animation: false });
+        const data = (chart as any).getModel().getSeriesByIndex(0).getData();
+        const points = Array.from({ length: data.count() }, (_, i) => data.getItemLayout(i).points).flat();
+        const span = (axis: number) => {
+          const values = points.map(p => p[axis]);
+          return Math.max(...values) - Math.min(...values);
+        };
+        expect(span(1)).toBeCloseTo(height - 16);
+        expect(span(0)).toBeCloseTo(Math.min(span(1), width - option.series[0].left - option.series[0].right));
+      } finally {
+        chart.dispose();
+      }
+    }
+  } finally {
+    canvas.mockRestore();
+  }
 });

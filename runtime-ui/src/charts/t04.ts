@@ -18,9 +18,9 @@ export default presentedPreset({
         itemHeight: 10,
         itemGap: 12,
         data: ["两舱客票", "经济舱客票", "腹舱货运", "航空辅营"],
-        textStyle: { fontSize: 10, color: tokens.palette.inkMuted },
+        textStyle: { color: tokens.palette.inkMuted },
       },
-      xAxis: { type: "category", data: d.quarters, axisTick: { show: false } },
+      xAxis: { type: "category", data: d.quarters },
       yAxis: {
         type: "value",
         max: 9.0,

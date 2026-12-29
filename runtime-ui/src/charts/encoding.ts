@@ -1,3 +1,7 @@
+import { outsidePieLabels } from "./pie";
+import { bubbleSize } from "./bubble";
+import { axisTitle } from "./plot-unit";
+import { categoryZoom } from "./bar-layout";
 // Preserved chart behavior migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e.
 import { format } from "../../../runtime-ui/shared/engine.mjs";
 export function encodingOption(doc: any, id: any, records: any) {
@@ -19,6 +23,12 @@ export function encodingOption(doc: any, id: any, records: any) {
     doc.manifest.metrics[b.measures[k]] || b.attributes?.[k] || {};
   const show: any = (k: any, v: any) =>
     typeof v === "number" ? format(v, metric(k)) : label(v);
+  const plotted = (key: string, v: any) => {
+    const definition = metric(key);
+    return typeof v === "number"
+      ? format(v, { ...definition, unit: "" })
+      : label(v);
+  };
   const escapes: Record<string, string> = {
     "&": "&amp;",
     "<": "&lt;",
@@ -46,6 +56,7 @@ export function encodingOption(doc: any, id: any, records: any) {
       Math.max(8, Math.min(y, vh - h - 8)),
     ];
   };
+  const ink = "#17212B";
   const base: any = {
     animation: false,
     legend: { show: true, type: "scroll", top: 0 },
@@ -58,11 +69,11 @@ export function encodingOption(doc: any, id: any, records: any) {
       backgroundColor: "#fff",
       borderColor: "#D6E1EB",
       padding: 14,
-      textStyle: { color: "#17212B", fontSize: 13 },
+      textStyle: { color: ink },
       extraCssText:
         "box-shadow:0 6px 20px #123b5d15;border-radius:10px;pointer-events:none;z-index:100;",
     },
-    grid: { left: 16, right: 24, top: 42, bottom: 42, containLabel: true },
+    grid: { outerBoundsMode: "same", outerBoundsContain: "all" },
     graphic: [],
     title: [],
   };
@@ -90,27 +101,54 @@ export function encodingOption(doc: any, id: any, records: any) {
       series: [],
     };
   if (c.config.code === "r02") {
-    const groups: any = [
+    const groups: any[] = [
       ...new Set(
         records.map((r: any) => (e.colorBy ? r.values[e.colorBy] : null)),
       ),
     ];
+    const series = groups.map((g: any, i: any) => ({
+      name: e.colorBy ? label(g) : metric("y").label,
+      type: "scatter",
+      label: {
+        show: e.showLabels ?? false,
+        position: "top",
+        formatter: (p: any) => label(p.value[3]),
+      },
+      itemStyle: { color: color(g, i) },
+      data: records
+        .filter(
+          (r: any) =>
+            (e.colorBy ? r.values[e.colorBy] : null) === g &&
+            r.values.x != null &&
+            r.values.y != null,
+        )
+        .map((r: any) => ({
+          value: [
+            r.values.x,
+            r.values.y,
+            e.sizeBy ? r.values[e.sizeBy] : 1,
+            r.category,
+          ],
+          record: r,
+        })),
+    }));
+    const symbolSize = e.sizeBy ? bubbleSize(series) : e.symbolSize;
     return {
       ...base,
       legend: { ...base.legend, show: !!e.colorBy },
       xAxis: {
         show: true,
         type: "value",
-        name: metric("x").label,
+        name: axisTitle(c.config.presentation?.axisLabels?.x || metric("x").label || "X", metric("x").unit),
         nameLocation: "middle",
         nameGap: 30,
-        axisLabel: { formatter: (v: any) => show("x", v) },
+        axisLabel: { formatter: (v: any) => plotted("x", v) },
       },
       yAxis: {
         show: true,
         type: "value",
-        name: metric("y").label,
-        axisLabel: { formatter: (v: any) => show("y", v) },
+        name: axisTitle(c.config.presentation?.axisLabels?.y || metric("y").label || "Y", metric("y").unit),
+        axisLabel: { formatter: (v: any) => plotted("y", v) },
       },
       tooltip: {
         ...base.tooltip,
@@ -127,35 +165,11 @@ export function encodingOption(doc: any, id: any, records: any) {
           );
         },
       },
-      series: groups.map((g: any, i: any) => ({
-        name: e.colorBy ? label(g) : metric("y").label,
-        type: "scatter",
-        label: {
-          show: e.showLabels ?? false,
-          position: "top",
-          fontSize: 10,
-          formatter: (p: any) => label(p.value[3]),
-        },
-        itemStyle: { color: color(g, i) },
-        symbolSize: e.sizeBy
-          ? (v: any) => Math.max(4, Math.min(80, Math.sqrt(Math.max(0, v[2]))))
-          : (e.symbolSize ?? 18),
-        data: records
-          .filter(
-            (r: any) =>
-              (e.colorBy ? r.values[e.colorBy] : null) === g &&
-              r.values.x != null &&
-              r.values.y != null,
-          )
-          .map((r: any) => ({
-            value: [
-              r.values.x,
-              r.values.y,
-              e.sizeBy ? r.values[e.sizeBy] : 1,
-              r.category,
-            ],
-            record: r,
-          })),
+      series: series.map(group => ({
+        ...group,
+        autoScatter: !e.sizeBy,
+        ...(symbolSize == null ? {} : { symbolSize }),
+        ...(!e.sizeBy && { itemStyle: { ...group.itemStyle, borderColor: "#FFF" } }),
       })),
     };
   }
@@ -182,9 +196,7 @@ export function encodingOption(doc: any, id: any, records: any) {
           value: [x, y, missing ? 0 : v],
           record: r,
           label: {
-            show: true,
             color: missing ? "#969BA5" : "#27272A",
-            fontSize: 12,
             lineHeight: 23,
             formatter: missing
               ? "无记录\n0 条"
@@ -260,7 +272,7 @@ export function encodingOption(doc: any, id: any, records: any) {
             : "无记录";
         },
       },
-      series: [{ type: "heatmap", data }],
+      series: [{ type: "heatmap", label: { show: true }, data }],
     };
   }
   if (c.config.code === "k01") {
@@ -284,8 +296,7 @@ export function encodingOption(doc: any, id: any, records: any) {
           type: "pie",
           radius: ["43%", "66%"],
           center: ["50%", "43%"],
-          label: { show: true, formatter: "{b}\n{d}%", fontSize: 11 },
-          labelLine: { length: 8, length2: 4 },
+          ...outsidePieLabels(ink),
           data: records.map((r: any, i: any) => ({
             name: label(r.category),
             value: r.values.value,
@@ -318,7 +329,6 @@ export function encodingOption(doc: any, id: any, records: any) {
         label: {
           show: true,
           color: "#123B5D",
-          fontSize: 12,
           lineHeight: 24,
           formatter:
             category +
@@ -467,7 +477,7 @@ export function encodingOption(doc: any, id: any, records: any) {
       record: any = items.find((p: any) => p.data?.record)?.data.record;
     if (!record) return "暂无数据";
     const total: any = totalsByCategory.get(record.category) || 0;
-    const heading: any = `<div style="font-size:14px;font-weight:700;color:#123B5D;white-space:normal;overflow-wrap:anywhere;margin-bottom:6px">${escape(label(record.category))}</div>`;
+    const heading: any = `<div style="font-weight:700;color:#123B5D;white-space:normal;overflow-wrap:anywhere;margin-bottom:6px">${escape(label(record.category))}</div>`;
     const summary: any = !additive
       ? ""
       : `<div style="color:#7B8794;margin-bottom:8px;white-space:normal">${escape(c.config.presentation?.tooltipTotalLabel || "合计")}: <strong style="color:#123B5D;font-family:monospace">${escape(show("value", total))}</strong>（占当前范围 ${percent(total, grandTotal)}）</div>`;
@@ -521,47 +531,18 @@ export function encodingOption(doc: any, id: any, records: any) {
     axisLabel: { width: 180, overflow: "truncate", interval: 0 },
     inverse: e.orientation === "horizontal",
   };
+  const valueMetric = metric("value");
+  const valueTitle = c.config.presentation?.axisLabels?.[e.orientation === "horizontal" ? "x" : "y"] || valueMetric.label;
   const valueAxis: any = {
+    name: valueMetric.unit ? axisTitle(valueTitle || "数值", valueMetric.unit) : valueTitle,
     show: true,
     type: "value",
-    axisLabel: { formatter: (v: any) => show("value", v) },
+    axisLabel: { formatter: (v: any) => plotted("value", v) },
   };
-  const count: any = e.visibleCount || 10,
-    horizontal: any = e.orientation === "horizontal",
-    zoom: any = categories.length > count;
+  const horizontal = e.orientation === "horizontal";
   return {
     ...base,
-    grid: {
-      ...base.grid,
-      right: horizontal && zoom ? 48 : 24,
-      bottom: !horizontal && zoom ? 68 : 42,
-    },
-    dataZoom: zoom
-      ? [
-          {
-            id: "category-window",
-            type: "slider",
-            ...(horizontal
-              ? { yAxisIndex: 0, right: 8, width: 12 }
-              : { xAxisIndex: 0, bottom: 8, height: 12 }),
-            startValue: 0,
-            endValue: count - 1,
-            rangeMode: ["value", "value"],
-            minSpan: 0,
-            showDetail: false,
-            filterMode: "filter",
-          },
-          {
-            id: "category-inside",
-            type: "inside",
-            ...(horizontal ? { yAxisIndex: 0 } : { xAxisIndex: 0 }),
-            startValue: 0,
-            endValue: count - 1,
-            rangeMode: ["value", "value"],
-            minSpan: 0,
-          },
-        ]
-      : [],
+    dataZoom: categoryZoom(categories.length, e.visibleCount ?? categories.length, horizontal),
     xAxis: e.orientation === "horizontal" ? valueAxis : categoryAxis,
     yAxis: e.orientation === "horizontal" ? categoryAxis : valueAxis,
     tooltip: {
@@ -575,9 +556,6 @@ export function encodingOption(doc: any, id: any, records: any) {
       type: "bar",
       stack: e.stacked ? "total" : undefined,
       itemStyle: { color: color(g, i) },
-      barMaxWidth: e.barWidth || 14,
-      barGap: "15%",
-      barCategoryGap: "30%",
       data: categories.map((k: any) => {
         const r: any = lookup.get(JSON.stringify([k, g]));
         return { value: r?.values.value ?? null, record: r };

@@ -26,14 +26,11 @@ export default presentedPreset({
           title: {
             show: true,
             offsetCenter: [0, "25%"],
-            fontSize: 11,
             color: tokens.palette.inkSubtle,
           },
           detail: {
             valueAnimation: false,
             offsetCenter: [0, "-10%"],
-            fontSize: 28,
-            fontWeight: "bold",
             formatter: "{value}%",
             color: tokens.palette.ink,
           },

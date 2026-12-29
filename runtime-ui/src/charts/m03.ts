@@ -28,8 +28,6 @@ export default presentedPreset({
         {
           name: "地面费用超支率",
           type: "bar",
-          barMaxWidth: 36,
-          barMinWidth: 6,
           data: d.overage.map((v: any) => ({
             value: v,
             itemStyle: {
@@ -45,8 +43,6 @@ export default presentedPreset({
             distance: 6,
             formatter: "{c}%",
             color: tokens.palette.ink,
-            fontSize: 10,
-            fontWeight: 600,
           },
           markLine: {
             symbol: "none",
@@ -62,8 +58,6 @@ export default presentedPreset({
                   formatter: "  5% 预警红线",
                   position: "insideStartTop",
                   color: tokens.palette.positive,
-                  fontSize: 10,
-                  fontWeight: 600,
                   padding: [2, 6],
                   backgroundColor: "#FFFFFF",
                   borderColor: tokens.palette.positive,

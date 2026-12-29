@@ -8,17 +8,16 @@ const definition: ChartDefinition = {
     const axisLabels = presentation.axisLabels || {};
     const seriesLabel = (presentation.seriesLabels || ["数值"])[0];
     const tooltipLabel = (presentation.tooltipValueLabels || [seriesLabel])[0];
-    const unit = (presentation.units || [cfg.unit || ""])[0];
+    const detailUnit = (presentation.units || [cfg.unit || ""])[0];
     const yDomain = (presentation.domains || {}).y || {};
     return {
       ...tokens.commonOption,
-      tooltip: presetValueTooltip(tokens.palette.rule, tooltipLabel, unit),
-      ...presetCategoryValueAxes(d, tokens, { axisLabels, yDomain, seriesLabel, unit }),
+      tooltip: presetValueTooltip(tokens.palette.rule, tooltipLabel, detailUnit),
+      ...presetCategoryValueAxes(d, tokens, { axisLabels, yDomain, seriesLabel }),
       series: [
         {
           name: seriesLabel,
           type: "bar",
-          barWidth: 26,
           data: d.values,
           itemStyle: { color: tokens.palette.primary },
           label: {
@@ -26,10 +25,8 @@ const definition: ChartDefinition = {
             position: "top",
             distance: 6,
             formatter: (params: any) =>
-              `${params.value}${unit ? ` ${unit}` : ""}`,
+              `${params.value}`,
             color: tokens.palette.ink,
-            fontSize: 11,
-            fontWeight: "bold",
           },
         },
       ],

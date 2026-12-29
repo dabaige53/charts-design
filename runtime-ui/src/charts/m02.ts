@@ -18,9 +18,9 @@ export default presentedPreset({
         itemHeight: 10,
         itemGap: 12,
         data: ["乐观情景", "基准预测", "悲观情景"],
-        textStyle: { fontSize: 10, color: tokens.palette.inkMuted },
+        textStyle: { color: tokens.palette.inkMuted },
       },
-      xAxis: { type: "category", data: d.quarters, axisTick: { show: false } },
+      xAxis: { type: "category", data: d.quarters },
       yAxis: {
         type: "value",
         min: 6.0,

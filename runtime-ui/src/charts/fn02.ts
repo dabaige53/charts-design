@@ -26,9 +26,9 @@ export default presentedPreset({
         itemHeight: 10,
         itemGap: 14,
         data: ["客运总收入", "运营总成本"],
-        textStyle: { fontSize: 10, color: tokens.palette.inkMuted },
+        textStyle: { color: tokens.palette.inkMuted },
       },
-      xAxis: { type: "category", data: d.quarters, axisTick: { show: false } },
+      xAxis: { type: "category", data: d.quarters },
       yAxis: {
         type: "value",
         max: 2.8,
@@ -50,12 +50,9 @@ export default presentedPreset({
             borderWidth: 2,
           },
           label: {
-            show: true,
             position: "top",
             formatter: "¥{c}亿",
             color: tokens.palette.ink,
-            fontSize: 10,
-            fontWeight: 600,
           },
         },
         {
@@ -69,11 +66,9 @@ export default presentedPreset({
           },
           itemStyle: { color: tokens.palette.inkSubtle },
           label: {
-            show: true,
             position: "bottom",
             formatter: "¥{c}亿",
             color: tokens.palette.inkMuted,
-            fontSize: 10,
           },
         },
       ],

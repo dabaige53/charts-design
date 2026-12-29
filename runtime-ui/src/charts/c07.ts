@@ -6,7 +6,7 @@ export default revenueComparison({
   labels: ["2024同期", "2025当期"],
   axisTitle: "运力营收 (亿元)",
   max: 6,
-  baselineStyle: () => ({ barWidth: 26, barGap: "-100%", itemStyle: { color: "#CBD5E1" } }),
+  baselineStyle: () => ({ barGap: "-100%", itemStyle: { color: "#CBD5E1" } }),
   differenceHeader: "净增额 (亿元)",
   percentHeader: "增长率",
   percent: (baseline, current) => ((current - baseline) / baseline) * 100,

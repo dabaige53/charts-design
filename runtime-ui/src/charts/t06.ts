@@ -35,7 +35,7 @@ const definition: ChartDefinition = {
         itemHeight: 10,
         itemGap: 20,
         data: seriesLabels,
-        textStyle: { fontSize: 10, color: tokens.palette.inkMuted },
+        textStyle: { color: tokens.palette.inkMuted },
       },
       xAxis: {
         type: "category",
@@ -44,7 +44,6 @@ const definition: ChartDefinition = {
         nameGap: 20,
         nameTextStyle: tokens.axisTitleStyleX,
         data: cur.categories,
-        axisTick: { show: false },
       },
       yAxis: [
         {
@@ -64,7 +63,6 @@ const definition: ChartDefinition = {
           nameLocation: "end",
           nameTextStyle: {
             color: tokens.palette.inkSubtle,
-            fontSize: 10,
             align: "right",
             padding: [0, 0, 6, 0],
           },
@@ -76,7 +74,6 @@ const definition: ChartDefinition = {
         {
           name: seriesLabels[0],
           type: "bar",
-          barWidth: gran === "month" ? 14 : 26,
           data: cur.revenue,
           itemStyle: { color: tokens.palette.primary },
         },
@@ -93,7 +90,6 @@ const definition: ChartDefinition = {
           },
           symbolSize: 6,
           label: {
-            show: true,
             position: "top",
             distance: 6,
             formatter: (params: any) =>
@@ -101,8 +97,6 @@ const definition: ChartDefinition = {
                 ? "—"
                 : `${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 }).format(params.value)}${units[1] || ""}`,
             color: tokens.palette.positive,
-            fontSize: 10,
-            fontWeight: "bold",
           },
         },
       ],

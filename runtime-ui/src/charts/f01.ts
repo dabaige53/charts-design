@@ -19,21 +19,18 @@ const definition: ChartDefinition = {
       series: [
         {
           type: "funnel",
-          left: "12%",
-          width: "76%",
-          top: 25,
-          bottom: 25,
+          top: 8,
+          bottom: 8,
           gap: 3,
           name: seriesLabel,
           label: {
             show: true,
-            position: "inside",
+            position: "right",
+            color: tokens.palette.ink,
             formatter: (params: any) =>
-              `${params.name}\n${params.value}${unit ? ` ${unit}` : ""} (${params.percent}%)`,
-            color: "#FFF",
-            fontSize: 11,
-            fontWeight: 600,
+              `${params.name}  ${params.value}${unit ? ` ${unit}` : ""} (${params.percent}%)`,
           },
+          labelLine: { show: true, length: 8, lineStyle: { color: "#91a5b7" } },
           data: d.stages,
         },
       ],

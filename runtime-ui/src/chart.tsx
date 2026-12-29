@@ -3,7 +3,10 @@ import * as echarts from "echarts";
 import DOMPurify from "dompurify";
 import { definitions } from "./charts";
 import { encodingOption } from "./charts/encoding";
+import { applyAxisUnits } from "./charts/plot-unit";
+import { registerBarLayout } from "./charts/bar-layout";
 import { adaptOption } from "./charts/adaptive";
+import { chartFontFamily } from "./charts/typography";
 import { encodingTable } from "../../runtime-ui/shared/encoding.mjs";
 import { format } from "../../runtime-ui/shared/engine.mjs";
 import { applyEChartsOptions } from "../../runtime-ui/shared/echarts-options.mjs";
@@ -41,16 +44,17 @@ const colors = [
 ];
 const tokens = {
   palette,
-  axisTitleStyleX: { fontSize: 11, color: palette.inkMuted },
-  axisTitleStyleY: { fontSize: 11, color: palette.inkMuted },
+  axisTitleStyleX: { color: palette.inkMuted },
+  axisTitleStyleY: { color: palette.inkMuted },
+  whiteInsideLabel: { color: "#FFF", textBorderWidth: 0 },
   commonOption: {
     animation: false,
     color: colors,
     textStyle: {
-      fontFamily: "Arial, PingFang SC, sans-serif",
+      fontFamily: chartFontFamily,
       color: palette.ink,
     },
-    grid: { top: 40, left: 48, right: 24, bottom: 40, containLabel: true },
+    grid: { outerBoundsMode: "same", outerBoundsContain: "all" },
     xAxis: {
       axisLine: { lineStyle: { color: palette.rule } },
       axisLabel: { color: palette.inkMuted },
@@ -176,7 +180,9 @@ export function chartOption(
   const preset = native ? {} : config.encoding
     ? encodedOption(config, context)
     : definition.optionBuilder(config.data, grain, tokens, config);
+  if (!native && !config.encoding) applyAxisUnits(preset, config);
   const option = applyEChartsOptions(preset, config.echarts);
+  if (!native) registerBarLayout(option, config);
   applyChartTooltip(option, config, context);
   option.aria = { enabled: true, decal: { show: !!config.accessibleTexture } };
   return option;
@@ -850,8 +856,9 @@ export function EChartSurface({
       if (!resized && !changed && !selectionChanged && renderedReducedMotion === motion.matches) return;
       try {
         if (resized) chart.resize({ width: nextWidth, height: nextHeight, silent: true });
-        const raw = applyEChartsOptions(currentOption.current, {});
-        const adapted = adaptive ? adaptOption(raw, nextWidth, nextHeight, compact) : raw;
+        const adapted = adaptive
+          ? adaptOption(currentOption.current, nextWidth, nextHeight, compact)
+          : applyEChartsOptions(currentOption.current, {});
         if (adaptive) {
           adapted.animation = !motion.matches;
           adapted.animationDuration = 0;

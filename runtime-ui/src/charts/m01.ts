@@ -11,7 +11,6 @@ export default presentedPreset({
         formatter: (params: any) =>
           `<div class="font-bold text-primary-strong mb-1">${params[0].name}</div><div class="flex items-center justify-between gap-4"><span class="text-ink-muted">战略达成进度:</span><span class="font-mono font-bold ${params[0].value >= 100 ? "text-positive" : "text-negative"}">${params[0].value}%</span></div>`,
       },
-      grid: { top: 38, bottom: 38, left: 10, right: 25, containLabel: true },
       xAxis: {
         type: "value",
         max: 130,
@@ -31,13 +30,12 @@ export default presentedPreset({
         data: d.metrics,
         axisTick: { show: false },
         axisLine: { lineStyle: { color: "#94A3B8", width: 1.2 } },
-        axisLabel: { color: "#0F172A", fontSize: 12, fontWeight: 700 },
+        axisLabel: { color: "#0F172A" },
       },
       series: [
         {
           name: "实际完成达成率",
           type: "bar",
-          barWidth: 18,
           data: d.actual,
           itemStyle: { color: tokens.palette.primary },
           label: {
@@ -46,8 +44,6 @@ export default presentedPreset({
             distance: 6,
             formatter: "{c}%",
             color: tokens.palette.ink,
-            fontSize: 10,
-            fontWeight: 600,
           },
           markLine: {
             symbol: "none",
@@ -59,8 +55,6 @@ export default presentedPreset({
                   formatter: "100% 目标线",
                   position: "start",
                   color: tokens.palette.ink,
-                  fontSize: 10,
-                  fontWeight: 600,
                   padding: [2, 6],
                   backgroundColor: "#FFFFFF",
                   borderColor: tokens.palette.ink,
