@@ -4,6 +4,7 @@ import type { ChartDefinition } from "./types";
 const definition: ChartDefinition = {
   code: "k02",
   optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {
+    const separator = { borderColor: tokens.palette.canvas, borderWidth: 0.5 };
     const presentation = cfg.presentation || {};
     const axisLabels = presentation.axisLabels || {};
     const seriesLabels = presentation.seriesLabels || [
@@ -66,7 +67,7 @@ const definition: ChartDefinition = {
           type: "bar",
           stack: "total",
           data: d.appDirect,
-          itemStyle: { color: "#0B2A42" },
+          itemStyle: { ...separator, color: "#0B2A42" },
           label: {
             show: true,
             formatter: (params: any) => `${params.value}${units[0] || ""}`,
@@ -78,7 +79,7 @@ const definition: ChartDefinition = {
           type: "bar",
           stack: "total",
           data: d.corpDirect,
-          itemStyle: { color: "#123B5D" },
+          itemStyle: { ...separator, color: "#123B5D" },
           label: {
             show: true,
             formatter: (params: any) => `${params.value}${units[1] || ""}`,
@@ -90,7 +91,7 @@ const definition: ChartDefinition = {
           type: "bar",
           stack: "total",
           data: d.ota,
-          itemStyle: { color: "#8EA4B8" },
+          itemStyle: { ...separator, color: "#8EA4B8" },
           label: {
             show: true,
             formatter: (params: any) => `${params.value}${units[2] || ""}`,

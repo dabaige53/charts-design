@@ -67,7 +67,7 @@ fn setup() -> (TempDir, Store) {
     )
     .unwrap();
     store
-        .init_dashboard("review-board", "Review", "board", "Review", None)
+        .init_dashboard("review-board", "Review", "board", "Review", None, None)
         .unwrap();
     (root, store)
 }

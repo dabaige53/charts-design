@@ -11,9 +11,16 @@ pub fn data() -> &'static Value {
     DATA.get_or_init(|| {
         let mut data: Value = serde_json::from_str(include_str!("../../resources/discovery.json"))
             .expect("packaged chart declarations");
+        let palette = super::contract::chart_palette_schema();
+        data["summary"]["chartPalettes"] = palette.clone();
+        data["declarations"]["chartPalettes"] = palette.clone();
         let properties =
             &mut data["declarations"]["legacy"]["families"]["chart"]["componentSchema"]
                 ["properties"]["config"]["properties"];
+        properties["palette"] = json!({
+            "enum": palette["enum"],
+            "description": "Override the Dashboard palette for a preset or native ECharts chart."
+        });
         properties["tooltipFields"] = json!({
             "type":"array","minItems":1,
             "description":"Ordered hover rows. metricId selects a metric of the bound dataset; field selects a unique value per chart category after filtering. Otherwise key reads explicit tooltipData or a datum property.",

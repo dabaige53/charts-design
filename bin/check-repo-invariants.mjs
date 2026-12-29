@@ -30,6 +30,7 @@ const CHART_HELPER_MODULES = new Set([
   'bubble',
   'density',
   'heatmap',
+  'palettes',
   'pie',
   'plot-unit',
   'scatter',

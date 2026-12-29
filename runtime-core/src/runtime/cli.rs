@@ -497,6 +497,7 @@ pub fn run(args: &[String]) -> Result<()> {
                     id,
                     title,
                     doc["viewMode"].as_str(),
+                    None,
                 )?;
                 let saved = service.store.save_page_document(id, 1, &doc)?;
                 json!({"ok":true,"pageId":id,"document":saved})

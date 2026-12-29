@@ -270,6 +270,11 @@ pub fn chart_renderer(c: &Value, path: &str) -> Vec<Value> {
         e("renderer", "Choose preset, echarts or html");
         return out;
     }
+    if let Some(palette) = c.get("palette") {
+        if renderer == "html" || !super::super::contract::valid_palette(palette) {
+            e("palette", "Choose a chartPalettes id for preset or echarts");
+        }
+    }
     if c["code"].as_str().is_none_or(|s| s.trim().is_empty()) {
         e(
             "code",

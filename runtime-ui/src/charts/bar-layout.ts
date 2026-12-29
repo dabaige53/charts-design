@@ -95,7 +95,8 @@ export function prepareBars(source: Config, option: Config, width: number) {
   if (Array.isArray(option.grid) && !mirrored) return;
   const dots = config.code === "c05" || config.code === "c06";
   const overlay = config.code === "c07";
-  const gap = config.code === "d01" ? 0 : bandRules.betweenGroups;
+  const histogramGap = config.code === "d01" ? 1 : 0;
+  const gap = histogramGap ? 0 : bandRules.betweenGroups;
   const series: Config[] = [option.series].flat().filter(Boolean);
   const bodies = series.filter(s => s.type === "bar" || s.type === "boxplot" || (dots && s.type === "scatter"));
   if (!bodies.length) return;
@@ -132,7 +133,7 @@ export function prepareBars(source: Config, option: Config, width: number) {
       }
       if (body.barWidth == null) body.barMaxWidth ??= config.encoding?.barWidth ?? rules.maxBody;
       if (!overlay) body.barGap ??= bandRules.withinGroup * 100 + "%";
-      body.barCategoryGap ??= Math.round(gap * 100) + "%";
+      body.barCategoryGap ??= histogramGap || Math.round(gap * 100) + "%";
     }
     if (!horizontal && body.label?.show && body.label.position === "top" && !body.labelLayout) {
       // A narrow last column can leave less than half a label at the edge.
@@ -163,7 +164,7 @@ export function prepareBars(source: Config, option: Config, width: number) {
     },
     zoom(span: number) {
       const count = categoryDensity(span, total, lanes, horizontal, boxplot, config.encoding?.visibleCount,
-        gap, dots ? bandRules.dot.min : undefined);
+        gap, dots ? bandRules.dot.min : histogramGap ? rules.single + histogramGap : undefined);
       if (dots) {
         const size = Math.max(bandRules.dot.min, Math.min(bandRules.dot.max, span / count * (1 - gap)));
         series.forEach((item, i) => {

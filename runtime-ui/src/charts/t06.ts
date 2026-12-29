@@ -1,3 +1,4 @@
+import { lineTone } from "./palettes";
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
 import { presetTooltipStyle } from "./presentation";
 import type { ChartDefinition } from "./types";
@@ -6,6 +7,7 @@ const definition: ChartDefinition = {
   hasGranularity: true,
   defaultGranularity: "month",
   optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {
+    const lineColor = lineTone(tokens.palette.attention);
     const cur = d[gran] || d.month;
     const presentation = cfg.presentation || {};
     const axisLabels = presentation.axisLabels || {};
@@ -21,7 +23,7 @@ const definition: ChartDefinition = {
           let res = `<div class="font-bold text-primary-strong mb-1">${params[0].name}</div>`;
           res += `<div class="flex items-center justify-between gap-4 py-0.5"><span class="text-ink-muted">${tooltipLabels[0]}:</span><span class="font-mono font-bold text-ink">${params[0].value}${units[0] ? ` ${units[0]}` : ""}</span></div>`;
           if (params[1]) {
-            res += `<div class="flex items-center justify-between gap-4 py-0.5"><span class="text-ink-muted">${tooltipLabels[1]}:</span><span class="font-mono font-bold text-positive">${params[1].value}${units[1] ? ` ${units[1]}` : ""}</span></div>`;
+            res += `<div class="flex items-center justify-between gap-4 py-0.5"><span class="text-ink-muted">${tooltipLabels[1]}:</span><span class="font-mono font-bold" style="color:${lineColor}">${params[1].value}${units[1] ? ` ${units[1]}` : ""}</span></div>`;
           }
           return res;
         },
@@ -82,9 +84,9 @@ const definition: ChartDefinition = {
           type: "line",
           yAxisIndex: 1,
           data: cur.yieldGrowth,
-          lineStyle: { color: tokens.palette.positive, width: 2.5 },
+          lineStyle: { color: lineColor, width: 2.5 },
           itemStyle: {
-            color: tokens.palette.positive,
+            color: lineColor,
             borderColor: "#FFF",
             borderWidth: 2,
           },
@@ -96,7 +98,7 @@ const definition: ChartDefinition = {
               params.value == null
                 ? "—"
                 : `${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 }).format(params.value)}${units[1] || ""}`,
-            color: tokens.palette.positive,
+            color: lineColor,
           },
         },
       ],

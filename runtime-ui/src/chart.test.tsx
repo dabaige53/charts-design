@@ -1010,7 +1010,7 @@ test("outlines data labels and enables native collision handling at every size",
   }
 });
 
-// @wu-test type=regression | scope=特殊对比图和直方图分类布局 | protects=相邻类别重叠、目标柱误分组、直方图出现组间距或蝴蝶图两侧缩放不同步
+// @wu-test type=regression | scope=特殊对比图和直方图分类布局 | protects=相邻类别重叠、目标柱误分组、直方图丢失 1 px 柱间距或蝴蝶图两侧缩放不同步
 test("fits special category charts and scrolls all series to the same last item", () => {
   const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   try {
@@ -1045,7 +1045,7 @@ test("fits special category charts and scrolls all series to the same last item"
           }
         }
         if (code === "c07") expect(layout(1).width / layout(0).width).toBeCloseTo(16 / 26);
-        if (code === "d01") expect(layout(0).width).toBeCloseTo(band);
+        if (code === "d01") expect(layout(0).width).toBeCloseTo(band - 1);
         chart.dispatchAction({ type: "dataZoom", dataZoomIndex: 0, startValue: 36 - count, endValue: 35 });
         for (const item of model.getSeries()) expect(item.getData().getRawIndex(count - 1)).toBe(35);
         if (code === "c08") expect(layout(0).y).toBeCloseTo(layout(1).y);
@@ -1283,7 +1283,7 @@ test("scatter size and stroke follow plot bounds and visible group density", () 
   }
 });
 
-// @wu-test type=regression | scope=实心饼图、环形图及动态绑定 | protects=标签回到扇区内部、重复百分比、丢失类别名或未启用原生避让
+// @wu-test type=regression | scope=实心饼图、环形图及动态绑定 | protects=扇区丢失白边、标签回到内部、重复百分比、丢失类别名或未启用原生避让
 test("pie and ring labels share outside leaders and show the share once", () => {
   const config = { code: "k01", encoding: {}, data: { records: [{ category: "甲", values: { value: 5 } }] } };
   const document = { manifest: { components: { a: { config, binding: { measures: {} } } }, metrics: {} } } as unknown as Document;
@@ -1293,6 +1293,7 @@ test("pie and ring labels share outside leaders and show the share once", () => 
   options.push(chartOption(config, "month", { document, id: "a" }));
   options.forEach((option, i) => {
     const [series] = option.series;
+    expect(series.itemStyle).toMatchObject({ borderColor: "#FFFFFF", borderWidth: 1 });
     expect(series.avoidLabelOverlap).toBe(true);
     expect(series.labelLayout.hideOverlap).toBe(true);
     expect(series.labelLine).toMatchObject({ show: true, length: 10, length2: 10 });
@@ -1394,5 +1395,125 @@ test("funnel stages never span more than the body height", () => {
     }
   } finally {
     canvas.mockRestore();
+  }
+});
+
+// @wu-test type=regression | scope=k02 堆叠分隔 | protects=色盘覆盖 1 px 白色分隔或用户无法显式关闭分隔
+test("separates stacked segments with two adjacent half-pixel edges", () => {
+  const config = { ...definitions.k02, palette: "PuPk" };
+  for (const series of chartOption(config).series)
+    expect(series.itemStyle).toMatchObject({ borderColor: "#FFFFFF", borderWidth: 0.5 });
+  const echarts = { series: [{ itemStyle: { borderWidth: 0 } }] };
+  expect(chartOption({ ...config, echarts }).series[0].itemStyle.borderWidth).toBe(0);
+});
+
+// @wu-test type=regression | scope=chartOption 色盘 | protects=预设漏接色盘、主色和热力色阶不一致、污染默认主题或覆盖显式配色
+it("applies five opt-in palettes to every preset and respects native overrides", () => {
+  const primary = { RdBu: "#2166AC", BrBG: "#01665E", PuPk: "#8074A8", BuCo: "#466F9D", GnYl: "#48924A" };
+  for (const [palette, fill] of Object.entries(primary)) {
+    for (const config of Object.values(definitions))
+      expect(chartOption({ ...config, palette }).color[0], config.code).toBe(fill);
+  }
+  expect(chartOption({ ...definitions.r03, palette: "GnYl" }).visualMap.inRange.color[3]).toBe(primary.GnYl);
+  expect(chartOption(definitions.c01).series[0].itemStyle.color).toBe("#123B5D");
+  expect(() => chartOption({ ...definitions.c01, palette: "blueorange" })).toThrow();
+  const echarts = { series: [{ itemStyle: { color: "#abcdef" } }] };
+  expect(chartOption({ ...definitions.c01, palette: "BrBG", echarts }).series[0].itemStyle.color).toBe("#abcdef");
+  expect(chartOption({ renderer: "echarts", palette: "GnYl", echarts }).color[0]).toBe(primary.GnYl);
+});
+
+// @wu-test type=regression | scope=语义色与动态编码 | protects=正负反转、热力图丢失零点或分类指定颜色被覆盖
+it("keeps semantic colors and explicit category colors", () => {
+  const bars = chartOption({ ...definitions.c04, palette: "RdBu" }).series[0].data;
+  expect(bars.map((x: any) => x.itemStyle.color)).toEqual(
+    definitions.c04.data.deviations.map(v => v >= 0 ? "#B2182B" : "#4393C3"),
+  );
+  const matrix = chartOption({ ...definitions.r03, palette: "RdBu", presentation: { domains: { visualMap: [-1, 1] } } });
+  expect(matrix.visualMap.inRange.color[5]).toBe("#F7F7F7");
+  const config = { code: "k01", palette: "PuPk", encoding: { colors: { 乙: "#abcdef" } },
+    data: { records: ["甲", "乙"].map(category => ({ category, values: { value: 1 } })) } };
+  const document = { manifest: {
+    components: { a: { config, binding: { measures: { value: "amount" } } } }, metrics: {},
+  } } as unknown as import("./types").Document;
+  const pie = chartOption(config, "month", { document, id: "a" });
+  expect(pie.series[0].data.map((x: any) => x.itemStyle.color)).toEqual(["#8074A8", "#abcdef"]);
+});
+
+// @wu-test type=regression | scope=M03 色盘预警 | protects=预警色挤占原有系列颜色、分类色重复或旧预警色回流
+it("keeps warning colors in their original series positions", () => {
+  for (const [palette, warning, retired] of [
+    ["RdBu", "#D6604D", "#9A6A18"], ["BrBG", "#BF812D", "#9A6A18"],
+    ["PuPk", "#C46487", "#9A6A18"], ["BuCo", "#ED444A", "#BA7E45"],
+    ["GnYl", "#EF8A0C", "#A08400"],
+  ]) {
+    const option = chartOption({ code: "m03", palette,
+      data: { airports: ["甲", "乙"], overage: [5, 6] },
+      presentation: { thresholds: { warning: 5 } },
+    });
+    expect(option.color[palette === "RdBu" || palette === "BrBG" ? 4 : 1]).toBe(warning);
+    expect(option.color).not.toContain(retired);
+    expect(new Set(option.color).size).toBe(option.color.length);
+    expect(option.series[0].data[0].itemStyle.color).not.toBe(warning);
+    expect(option.series[0].data[1].itemStyle.color).toBe(warning);
+    expect(option.series[0].markLine.lineStyle.color).not.toBe(retired);
+  }
+});
+
+// @wu-test type=regression | scope=PuPk 内部数值标签 | protects=中紫和蔷薇粉过早切换黑字或浅紫仍用白字
+it("keeps white inside labels on medium fills and black on pale fills", () => {
+  const labels = (config: object) =>
+    chartOption({ ...config, palette: "PuPk" }).series.map((s: { label: { color: string } }) => s.label.color);
+  expect(labels(definitions.fn03)).toEqual(["#FFFFFF", "#FFFFFF"]);
+  expect(labels(definitions.k02)).toEqual(["#FFFFFF", "#FFFFFF", "#000000"]);
+});
+
+// @wu-test type=regression | scope=看板色盘继承 | protects=全局色盘漏传、单图覆盖失效或切换后污染配置
+it("inherits dashboardPalette across presets and native charts without persisting it on components", () => {
+  const document = { dashboardPalette: "PuPk", manifest: {} } as unknown as import("./types").Document;
+  const context = { document, id: "sales" };
+  const config = { ...definitions.c01 };
+  const render = () => chartOption(config, "month", context).series[0].itemStyle.color;
+  expect(render()).toBe("#8074A8");
+  expect(chartOption({ ...config, palette: "RdBu" }, "month", context).series[0].itemStyle.color).toBe("#2166AC");
+  const native = { renderer: "echarts", code: "custom", echarts: { series: [] } };
+  expect(chartOption(native, "month", context).color[0]).toBe("#8074A8");
+  expect(chartOption({ ...native, echarts: { color: ["#abc"] } }, "month", context).color).toEqual(["#abc"]);
+  document.dashboardPalette = "BuCo";
+  expect(render()).toBe("#466F9D");
+  delete document.dashboardPalette;
+  expect(render()).toBe("#123B5D");
+  expect(config).not.toHaveProperty("palette");
+});
+
+// @wu-test type=regression | scope=动态编码看板色盘 | protects=分组漏用看板色盘或分类显式颜色被覆盖
+it("inherits the dashboard palette under explicit category colors", () => {
+  const config = { code: "k01", encoding: { colors: { 乙: "#abcdef" } },
+    data: { records: ["甲", "乙"].map(category => ({ category, values: { value: 1 } })) } };
+  const document = { dashboardPalette: "GnYl", manifest: {
+    components: { a: { config, binding: { measures: { value: "sales" } } } }, metrics: {},
+  } } as unknown as import("./types").Document;
+  const pie = chartOption(config, "month", { document, id: "a" });
+  expect(pie.series[0].data.map((x: any) => x.itemStyle.color)).toEqual(["#48924A", "#abcdef"]);
+});
+
+// @wu-test type=regression | scope=K04 与 T06 柱线配色 | protects=折线、点、数值标签与阈值线未统一使用预警色
+it("uses attention for combination lines, symbols, labels and Pareto thresholds", () => {
+  for (const [palette, primary, line] of [
+    [undefined, "#123B5D", "#9A6A18"],
+    ["RdBu", "#2166AC", "#D6604D"],
+    ["BrBG", "#01665E", "#BF812D"],
+    ["PuPk", "#8074A8", "#C46487"],
+    ["BuCo", "#466F9D", "#ED444A"],
+    ["GnYl", "#48924A", "rgba(202,117,10,1)"],
+  ]) {
+    for (const source of [definitions.k04, definitions.t06]) {
+      const config = { ...source, palette, presentation: { thresholds: { primaryShare: 80 } } };
+      const [bar, curve] = chartOption(config).series;
+      expect(bar.itemStyle.color).toBe(primary);
+      expect(curve.lineStyle.color).toBe(line);
+      expect(curve.itemStyle.color).toBe(line);
+      expect(curve.label.color).toBe(line);
+      if (source.code === "k04") expect(curve.markLine.lineStyle.color).toBe(line);
+    }
   }
 });

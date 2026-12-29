@@ -90,7 +90,7 @@ function ChartBody({
       const option = historicalOption(context.document, context.id, palette);
       return config.tooltipFields ? applyChartTooltip(option, config, context) : option;
     },
-    [config, grain, context.document.manifest, context.id, grouped],
+    [config, grain, context.document.dashboardPalette, context.document.manifest, context.id, grouped],
   );
   const data = useMemo(
     () =>

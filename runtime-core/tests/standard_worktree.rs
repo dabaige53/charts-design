@@ -411,3 +411,40 @@ fn publish_expand_pages_annotations_and_atomic_collection() {
         .is_file());
     assert!(project_store::read_manifest(&project).is_ok());
 }
+
+// @wu-test type=integration | scope=Dashboard 色盘 | protects=初始化和切换色盘时漏掉子页、覆盖页面文件或接受非法标识
+#[test]
+fn dashboard_palette_is_inherited_without_rewriting_pages() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("sales");
+    let svc = Service::new(&tmp.path().join("rt"), Some(&project)).unwrap();
+    let mut init = json!({"dashboardId":"sales","title":"销售","palette":"invalid"});
+    assert!(svc.call("dashboard_init", &init).is_err());
+    assert!(!project.join("pages/overview/page.json").exists());
+    init["palette"] = json!("PuPk");
+    contract::validate_args("dashboard_init", &init).unwrap();
+    svc.call("dashboard_init", &init).unwrap();
+    svc.call("page_create", &json!({"pageId":"detail","title":"明细"}))
+        .unwrap();
+    let read = |id| project_store::read_page(&project, id).unwrap();
+    let path = project.join("pages/detail/page.json");
+    let doc = read("detail");
+    assert_eq!(doc["dashboardPalette"], "PuPk");
+    project_store::write_page(&project, "detail", &doc).unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(!saved.contains("dashboardPalette"));
+
+    let update = json!({"palette":"GnYl"});
+    contract::validate_args("dashboard_update", &update).unwrap();
+    svc.call("dashboard_update", &update).unwrap();
+    assert!(svc
+        .call("dashboard_update", &json!({"palette":"bad"}))
+        .is_err());
+    for page in ["overview", "detail"] {
+        assert_eq!(read(page)["dashboardPalette"], "GnYl");
+    }
+    svc.call("dashboard_update", &json!({"palette":null}))
+        .unwrap();
+    assert!(read("detail").get("dashboardPalette").is_none());
+    assert_eq!(fs::read_to_string(path).unwrap(), saved);
+}

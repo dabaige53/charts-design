@@ -1,15 +1,18 @@
+import { color as ecColor } from "echarts";
+import { chartPalette, readable } from "./palettes";
 import { outsidePieLabels } from "./pie";
 import { bubbleSize } from "./bubble";
 import { axisTitle } from "./plot-unit";
 import { categoryZoom } from "./bar-layout";
 // Preserved chart behavior migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e.
 import { format } from "../../../runtime-ui/shared/engine.mjs";
-export function encodingOption(doc: any, id: any, records: any) {
+export function encodingOption(doc: any, id: any, records: any, paletteId?: string) {
+  const theme = chartPalette(paletteId);
   const c: any = doc.manifest.components[id],
     b: any = c.binding,
     e: any = c.config.encoding;
   const label: any = (v: any) => (v == null ? "缺失" : String(v)),
-    palette: any = [
+    palette: any = theme?.colors ?? [
       "#123B5D",
       "#4A709C",
       "#7B8FA1",
@@ -192,11 +195,13 @@ export function encodingOption(doc: any, id: any, records: any) {
           v: any = r?.values.value,
           den: any = r?.values.denominator;
         const missing: any = !r || v == null || den === 0;
+        const fill = theme && !missing && Number.isFinite(v)
+          ? ecColor.lerp(Math.max(0, Math.min(1, v)), theme.heat) : undefined;
         return {
           value: [x, y, missing ? 0 : v],
           record: r,
           label: {
-            color: missing ? "#969BA5" : "#27272A",
+            color: missing ? "#969BA5" : fill ? readable(fill) : "#27272A",
             lineHeight: 23,
             formatter: missing
               ? "无记录\n0 条"
@@ -209,7 +214,7 @@ export function encodingOption(doc: any, id: any, records: any) {
           itemStyle: {
             color: missing
               ? "#F5F6F8"
-              : `rgba(239,68,68,${0.07 + Math.max(0, Math.min(1, v)) * 0.4})`,
+              : fill ?? `rgba(239,68,68,${0.07 + Math.max(0, Math.min(1, v)) * 0.4})`,
             borderColor: "#fff",
             borderWidth: 7,
           },
@@ -322,13 +327,13 @@ export function encodingOption(doc: any, id: any, records: any) {
         symbol: "roundRect",
         symbolSize: [150, 112],
         itemStyle: {
-          color: "#F5F8FC",
-          borderColor: "#B8CADD",
+          color: theme?.primarySoft ?? "#F5F8FC",
+          borderColor: theme?.secondary ?? "#B8CADD",
           borderWidth: 1.5,
         },
         label: {
           show: true,
-          color: "#123B5D",
+          color: theme?.primaryStrong ?? "#123B5D",
           lineHeight: 24,
           formatter:
             category +
@@ -371,7 +376,7 @@ export function encodingOption(doc: any, id: any, records: any) {
           silent: false,
           edgeSymbol: ["none", "arrow"],
           edgeSymbolSize: 9,
-          lineStyle: { color: "#8BA2B9", width: 2, opacity: 1 },
+          lineStyle: { color: theme?.secondary ?? "#8BA2B9", width: 2, opacity: 1 },
           data: nodes,
           links: categories.slice(1).map((category: any, i: any) => ({
             source: categories[i],

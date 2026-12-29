@@ -1,3 +1,4 @@
+import { chartPalette, paintPreset } from "./charts/palettes";
 import { useEffect, useRef, useState } from "react";
 import * as echarts from "echarts";
 import DOMPurify from "dompurify";
@@ -162,11 +163,14 @@ function configuredTooltip(
     },
   };
 }
+function paletteId(config: Config, context?: ChartContext) {
+  return config.palette ?? context?.document.dashboardPalette;
+}
 function encodedOption(config: Config, context?: ChartContext): Config {
   if (!["r02", "c03", "r03", "k01", "f02"].includes(config.code))
     throw Error(`图表 ${config.code} 不支持当前动态编码`);
   if (!context) throw Error("动态编码图表需要绑定指标与字段说明。");
-  return encodingOption(context.document, context.id, config.data.records);
+  return encodingOption(context.document, context.id, config.data.records, paletteId(config, context));
 }
 export function chartOption(
   config: Config,
@@ -177,9 +181,19 @@ export function chartOption(
   const native = config.renderer === "echarts";
   if (!native && !definition) throw Error(`图表 ${config.code} 需要声明 renderer: echarts 或 html`);
   if (!native && !config.data) throw Error(`图表 ${config.code} 缺少数据`);
-  const preset = native ? {} : config.encoding
+  const theme = chartPalette(paletteId(config, context));
+  const scopedTokens = theme ? {
+    ...tokens,
+    palette: {
+      ...palette, ...theme,
+      ...(config.code === "m03" ? { positive: theme.attention, primary: theme.primaryStrong } : {}),
+    },
+    commonOption: { ...tokens.commonOption, color: theme.colors },
+  } : tokens;
+  const preset = native ? (theme ? { color: theme.colors } : {}) : config.encoding
     ? encodedOption(config, context)
-    : definition.optionBuilder(config.data, grain, tokens, config);
+    : definition.optionBuilder(config.data, grain, scopedTokens, config);
+  if (theme && !native && !config.encoding) paintPreset(preset, config.code, theme);
   if (!native && !config.encoding) applyAxisUnits(preset, config);
   const option = applyEChartsOptions(preset, config.echarts);
   if (!native) registerBarLayout(option, config);
