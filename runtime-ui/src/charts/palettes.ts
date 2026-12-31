@@ -1,106 +1,100 @@
 import { color } from "echarts";
 import type { Config } from "../types";
 
+const shared = {
+  ink: "#17212B", inkMuted: "#52606D", inkSubtle: "#52606D",
+  canvas: "#FFFFFF", surfaceGround: "#F8FAFC", gridline: "#E6EAED", rule: "#C9D1D8",
+};
+
+// Preserve both role links and independent swatches when reordering categories.
+function definePalette<T extends Record<string, string | string[]>>(p: T, order: (keyof T & string | `#${string}`)[]) {
+  const colors = order.map(key => key.startsWith("#") ? key : String(p[key]));
+  return { ...shared, ...p, colors };
+}
+
 const palettes = {
-  RdBu: {
+  default: definePalette({
+    primaryStrong: "#0B2A42",
+    primary: "#123B5D",
+    secondary: "#2C6485",
+    primarySoft: "#DCE8F0",
+    muted: "#8C9DAE",
+    positive: "#BE5950",
+    negative: "#2C6485",
+    attention: "#A4453C",
+    sequential: ["#F0F5F9", "#8EA4B8", "#2C6485", "#123B5D", "#0B2A42"],
+    diverging: ["#123B5D", "#2C6485", "#628EA8", "#BDD0DC", "#DCE8F0", "#F7F7F7", "#F5E5E7", "#D2A29D", "#BF7E78", "#A4453C", "#7A3029"],
+  }, ["primary", "#628EA8", "#8EA4B8", "primarySoft", "attention", "secondary", "primaryStrong", "#BDD0DC", "#BF7E78", "muted", "#F5E5E7", "#7A3029"]),
+  RdBu: definePalette({
     primaryStrong: "#053061",
     primary: "#2166AC",
     secondary: "#4393C3",
-    tertiary: "#92C5DE",
     primarySoft: "#D1E5F0",
-    slate: "#8C9DAE",
-    accent: "#D6604D",
-    brown: "#67001F",
-    accentSoft: "#F4A582",
-    positive: "#B2182B",
+    muted: "#8C9DAE",
+    positive: "#D6604D",
     negative: "#4393C3",
-    attention: "#D6604D",
-    extra: [],
-    heat: ["#F7F7F7", "#D1E5F0", "#92C5DE", "#4393C3", "#2166AC", "#053061"],
-    divergent: ["#053061", "#2166AC", "#4393C3", "#92C5DE", "#D1E5F0", "#F7F7F7", "#FDDBC7", "#F4A582", "#D6604D", "#B2182B", "#67001F"],
-  },
-  BrBG: {
+    attention: "#B2182B",
+    sequential: ["#F7F7F7", "#D1E5F0", "#92C5DE", "#4393C3", "#306BA6", "#053061"],
+    diverging: ["#053061", "#2166AC", "#4393C3", "#92C5DE", "#D1E5F0", "#F7F7F7", "#FDDBC7", "#F4A582", "#D6604D", "#B2182B", "#67001F"],
+  }, ["primary", "secondary", "#92C5DE", "#D1E5F0", "#FDDBC7", "#F4A582", "#D6604D", "#B2182B", "#67001F", "#053061", "muted", "#306BA6"]),
+  BrBG: definePalette({
     primaryStrong: "#003C30",
     primary: "#01665E",
     secondary: "#35978F",
-    tertiary: "#80CDC1",
     primarySoft: "#C7EAE5",
-    slate: "#8C9DAE",
-    accent: "#BF812D",
-    brown: "#543005",
-    accentSoft: "#DFC27D",
-    positive: "#8C510A",
+    muted: "#8C9DAE",
+    positive: "#BF812D",
     negative: "#35978F",
-    attention: "#BF812D",
-    extra: [],
-    heat: ["#F5F5F5", "#C7EAE5", "#80CDC1", "#35978F", "#01665E", "#003C30"],
-    divergent: ["#003C30", "#01665E", "#35978F", "#80CDC1", "#C7EAE5", "#F5F5F5", "#F6E8C3", "#DFC27D", "#BF812D", "#8C510A", "#543005"],
-  },
-  PuPk: {
+    attention: "#8C510A",
+    sequential: ["#F5F5F5", "#C7EAE5", "#80CDC1", "#35978F", "#01665E", "#003C30"],
+    diverging: ["#003C30", "#01665E", "#35978F", "#80CDC1", "#C7EAE5", "#F5F5F5", "#F6E8C3", "#DFC27D", "#BF812D", "#8C510A", "#543005"],
+  }, ["primary", "secondary", "#80CDC1", "#C7EAE5", "#F6E8C3", "#DFC27D", "#BF812D", "#8C510A", "#543005", "muted", "#003C30", "#F5F5F5"]),
+  PuPk: definePalette({
     primaryStrong: "#574F72",
     primary: "#8074A8",
     secondary: "#C46487",
-    tertiary: "#C6C1F0",
     primarySoft: "#EDECF3",
-    slate: "#9C9290",
-    accent: "#B173A0",
-    brown: "#9B93C9",
-    accentSoft: "#FFBED1",
+    muted: "#9C9290",
     positive: "#C46487",
     negative: "#7C7270",
-    attention: "#C46487",
-    extra: ["#C5BFBE", "#DDB5D5", "#7C7270", "#F498B6", "#C799BC"],
-    heat: ["#EDECF3", "#C6C1F0", "#9B93C9", "#8074A8", "#574F72"],
-    divergent: ["#7C7270", "#C4C0BF", "#F7F7F7", "#E4B9C9", "#C46487"],
-  },
-  BuCo: {
+    attention: "#C799BC",
+    sequential: ["#EDECF3", "#C6C1F0", "#9B93C9", "#8074A8", "#574F72"],
+    diverging: ["#7C7270", "#C4C0BF", "#F7F7F7", "#E4B9C9", "#C46487"],
+  }, ["primary", "secondary", "#C6C1F0", "#F498B6", "#B173A0", "#9B93C9", "#FFBED1", "#C799BC", "#DDB5D5", "#7C7270", "muted", "#C5BFBE"]),
+  BuCo: definePalette({
     primaryStrong: "#304B6B",
     primary: "#466F9D",
-    secondary: "#ED444A",
-    tertiary: "#91B3D7",
+    secondary: "#EE5358",
     primarySoft: "#E5EBF1",
-    slate: "#D7B5A6",
-    accent: "#3896C4",
-    brown: "#9D7660",
-    accentSoft: "#FEB5A2",
-    positive: "#C8133B",
+    muted: "#D7B5A6",
+    positive: "#EE5358",
     negative: "#3896C4",
-    attention: "#ED444A",
-    extra: ["#A0D4EE", "#E9B87F", "#C8133B", "#EA8783"],
-    heat: ["#E5EBF1", "#A0D4EE", "#91B3D7", "#3896C4", "#466F9D", "#304B6B"],
-    divergent: ["#3896C4", "#A5D0E4", "#F7F7F7", "#E695A7", "#C8133B"],
-  },
-  GnYl: {
+    attention: "#C8133B",
+    sequential: ["#E5EBF1", "#D1E5F0", "#92C5DE", "#3896C4", "#466F9D", "#304B6B"],
+    diverging: ["#3896C4", "#A5D0E4", "#F7F7F7", "#E695A7", "#C8133B"],
+  }, ["primary", "secondary", "#91B3D7", "muted", "#3896C4", "#9D7660", "#FEB5A2", "#A0D4EE", "#E9B87F", "#C8133B", "#EA8783", "#D1E5F0"]),
+  GnYl: definePalette({
     primaryStrong: "#26897E",
     primary: "#48924A",
     secondary: "#EF8A0C",
-    tertiary: "#3CA8BC",
     primarySoft: "#E6F2E6",
-    slate: "#8DBFA8",
-    accent: "#94A323",
-    brown: "#88D180",
-    accentSoft: "#FCC66D",
-    positive: "#EF8A0C",
+    muted: "#8DBFA8",
+    positive: "#FCC66D",
     negative: "#26897E",
     attention: "#EF8A0C",
-    extra: ["#98D9E4", "#C3CE3D", "#F7D42A", "#26897E"],
-    heat: ["#E6F2E6", "#98D9E4", "#88D180", "#48924A", "#26897E"],
-    divergent: ["#26897E", "#9DCAC5", "#F7F7F7", "#F8CA92", "#EF8A0C"],
-  },
+    sequential: ["#EFF6EF", "#BCE1C4", "#88D180", "#54A057", "#1B7469"],
+    diverging: ["#26897E", "#9DCAC5", "#F7F7F7", "#F8CA92", "#EF8A0C"],
+  }, ["primary", "secondary", "#3CA8BC", "muted", "#94A323", "#88D180", "#FCC66D", "#98D9E4", "#C3CE3D", "#F7D42A", "#26897E", "#F8CA92"]),
 };
 
+export const defaultPalette = palettes.default;
 export function chartPalette(id?: string) {
-  if (id === undefined) return;
+  if (id === undefined) return defaultPalette;
   if (typeof id !== "string" || !Object.hasOwn(palettes, id))
     throw Error(`未知图表色盘 ${id}`);
-  const p = palettes[id as keyof typeof palettes];
-  return {
-    ...p,
-    colors: [p.primary, p.secondary, p.tertiary, p.slate,
-      p.accent, p.brown, p.accentSoft, ...p.extra],
-  };
+  return palettes[id as keyof typeof palettes];
 }
-type Palette = NonNullable<ReturnType<typeof chartPalette>>;
+type Palette = ReturnType<typeof chartPalette>;
 
 function luminance(fill: string) {
   const [r, g, b] = color.parse(fill)!.slice(0, 3).map(channel => {
@@ -125,7 +119,7 @@ function style(node: Config, key: string, values: Config) {
 
 function paintNodes(s: Config, p: Palette) {
   const nodes = (data: Config[], start = 0): Config[] => data.map((node, j) => {
-    const fill = s.type === "radar" && j === 1 ? p.accent : p.colors[(start + j) % p.colors.length];
+    const fill = p.colors[(start + j) % p.colors.length];
     const result: Config = { ...node, itemStyle: { ...node.itemStyle, color: fill } };
     if (s.type === "treemap" || s.type === "sunburst")
       style(result, "label", { color: readable(fill), textBorderWidth: 0 });
@@ -159,7 +153,6 @@ function paintNodes(s: Config, p: Palette) {
 
 // Apply defaults only to generated presets, before merging user ECharts overrides.
 export function paintPreset(option: Config, code: string, p: Palette) {
-  const lines = [p.primary, p.accent, p.secondary, p.primaryStrong, p.slate, p.tertiary, p.accentSoft];
   option.color = p.colors;
   // Combination presets already use the scoped primary and warning tokens.
   if (code === "k04" || code === "t06") return;
@@ -167,15 +160,13 @@ export function paintPreset(option: Config, code: string, p: Palette) {
     if (code === "fn01" && !i) return; // Transparent waterfall offset.
     let hue = p.colors[i % p.colors.length];
     switch (code) {
-      case "k02": hue = [p.primaryStrong, p.primary, p.tertiary][i]; break;
-      case "c08": hue = i ? p.secondary : p.primaryStrong; break;
       case "fn03": hue = i ? p.positive : p.negative; break;
       case "m02": hue = [p.positive, p.primaryStrong, p.negative][i]; break;
       case "c07": hue = i ? p.primary : p.primarySoft; break;
       case "c05": hue = i ? p.primary : lineTone(p.secondary); break;
     }
     if (s.type === "line" && code !== "m02")
-      hue = lineTone(lines[i % lines.length]);
+      hue = lineTone(hue);
     if (code === "c07" && !i) style(s, "itemStyle", { borderWidth: 1, borderColor: lineTone(p.secondary) });
     if (s.label && ["k02", "c08", "fn03"].includes(code)) style(s, "label", { color: readable(hue) });
     if (s.markLine) {
@@ -211,7 +202,7 @@ export function paintPreset(option: Config, code: string, p: Palette) {
         v.max = high === low ? low + 1 : high;
       }
       const { min, max } = v;
-      const stops = min < 0 && max > 0 ? p.divergent : p.heat;
+      const stops = min < 0 && max > 0 ? p.diverging : p.sequential;
       v.inRange.color = stops;
       s.data = s.data.map((value: number[]) => {
         const t = max === min ? .5 : Math.min(1, Math.max(0, (value[2] - min) / (max - min)));

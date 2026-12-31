@@ -48,12 +48,12 @@ export default presentedPreset({
           type: "line",
           data: d.forecast,
           lineStyle: {
-            color: tokens.palette.tertiary,
+            color: tokens.palette.colors[1],
             width: 2.5,
             type: "dashed",
           },
           itemStyle: {
-            color: tokens.palette.tertiary,
+            color: tokens.palette.colors[1],
             borderColor: "#FFF",
             borderWidth: 2,
           },

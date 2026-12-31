@@ -43,8 +43,8 @@ export default presentedPreset({
           name: "华南基地",
           type: "line",
           data: d.south,
-          lineStyle: { color: tokens.palette.tertiary, width: 2 },
-          itemStyle: { color: tokens.palette.tertiary },
+          lineStyle: { color: tokens.palette.colors[1], width: 2 },
+          itemStyle: { color: tokens.palette.colors[1] },
         },
         {
           name: "北方基地",

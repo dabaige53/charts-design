@@ -6,12 +6,12 @@ export const plainValueLabel = ({ value }: Config) => String(value);
 
 // CSS pixels. Geometry may grow much faster than type on expanded canvases.
 export const chartTypeSizes = {
-  tick:    { min: 11, base: 13, max: 16, weight: 400 },
-  radar:   { min: 12, base: 13, max: 16, weight: 400 },
-  title:   { min: 12, base: 14, max: 17, weight: 500 },
-  legend:  { min: 12, base: 13, max: 16, weight: 400 },
+  tick:    { min: 11, base: 13, max: 15, weight: 400 },
+  radar:   { min: 12, base: 13, max: 15, weight: 400 },
+  title:   { min: 12, base: 14, max: 16, weight: 500 },
+  legend:  { min: 12, base: 13, max: 15, weight: 400 },
   label:   { min: 10, base: 11, max: 14, weight: 400 },
-  tooltip: { min: 12, base: 13, max: 16, weight: 400 },
+  tooltip: { min: 12, base: 13, max: 15, weight: 400 },
   gauge:   { min: 24, base: 28, max: 36, weight: 600 },
 } as const;
 

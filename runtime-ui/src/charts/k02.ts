@@ -67,7 +67,7 @@ const definition: ChartDefinition = {
           type: "bar",
           stack: "total",
           data: d.appDirect,
-          itemStyle: { ...separator, color: "#0B2A42" },
+          itemStyle: { ...separator },
           label: {
             show: true,
             formatter: (params: any) => `${params.value}${units[0] || ""}`,
@@ -79,7 +79,7 @@ const definition: ChartDefinition = {
           type: "bar",
           stack: "total",
           data: d.corpDirect,
-          itemStyle: { ...separator, color: "#123B5D" },
+          itemStyle: { ...separator },
           label: {
             show: true,
             formatter: (params: any) => `${params.value}${units[1] || ""}`,
@@ -91,7 +91,7 @@ const definition: ChartDefinition = {
           type: "bar",
           stack: "total",
           data: d.ota,
-          itemStyle: { ...separator, color: "#8EA4B8" },
+          itemStyle: { ...separator },
           label: {
             show: true,
             formatter: (params: any) => `${params.value}${units[2] || ""}`,

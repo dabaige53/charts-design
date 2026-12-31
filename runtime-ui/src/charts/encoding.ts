@@ -12,14 +12,7 @@ export function encodingOption(doc: any, id: any, records: any, paletteId?: stri
     b: any = c.binding,
     e: any = c.config.encoding;
   const label: any = (v: any) => (v == null ? "缺失" : String(v)),
-    palette: any = theme?.colors ?? [
-      "#123B5D",
-      "#4A709C",
-      "#7B8FA1",
-      "#A6B4C2",
-      "#638878",
-      "#8D7F9D",
-    ];
+    palette = theme.colors;
   const color: any = (k: any, i: any) =>
     e.colors?.[label(k)] || palette[i % palette.length];
   const metric: any = (k: any) =>
@@ -195,8 +188,8 @@ export function encodingOption(doc: any, id: any, records: any, paletteId?: stri
           v: any = r?.values.value,
           den: any = r?.values.denominator;
         const missing: any = !r || v == null || den === 0;
-        const fill = theme && !missing && Number.isFinite(v)
-          ? ecColor.lerp(Math.max(0, Math.min(1, v)), theme.heat) : undefined;
+        const fill = !missing && Number.isFinite(v)
+          ? ecColor.lerp(Math.max(0, Math.min(1, v)), theme.sequential) : undefined;
         return {
           value: [x, y, missing ? 0 : v],
           record: r,
@@ -327,13 +320,13 @@ export function encodingOption(doc: any, id: any, records: any, paletteId?: stri
         symbol: "roundRect",
         symbolSize: [150, 112],
         itemStyle: {
-          color: theme?.primarySoft ?? "#F5F8FC",
-          borderColor: theme?.secondary ?? "#B8CADD",
+          color: theme.primarySoft,
+          borderColor: theme.secondary,
           borderWidth: 1.5,
         },
         label: {
           show: true,
-          color: theme?.primaryStrong ?? "#123B5D",
+          color: theme.primaryStrong,
           lineHeight: 24,
           formatter:
             category +
@@ -376,7 +369,7 @@ export function encodingOption(doc: any, id: any, records: any, paletteId?: stri
           silent: false,
           edgeSymbol: ["none", "arrow"],
           edgeSymbolSize: 9,
-          lineStyle: { color: theme?.secondary ?? "#8BA2B9", width: 2, opacity: 1 },
+          lineStyle: { color: theme.secondary, width: 2, opacity: 1 },
           data: nodes,
           links: categories.slice(1).map((category: any, i: any) => ({
             source: categories[i],

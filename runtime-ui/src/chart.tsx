@@ -1,4 +1,4 @@
-import { chartPalette, paintPreset } from "./charts/palettes";
+import { chartPalette, defaultPalette as palette, paintPreset } from "./charts/palettes";
 import { useEffect, useRef, useState } from "react";
 import * as echarts from "echarts";
 import DOMPurify from "dompurify";
@@ -15,34 +15,7 @@ import { chartAnnotationRendered } from "./chart-annotation";
 import type { Config, Document } from "./types";
 export type ChartContext = { document: Document; id: string };
 export const chartCodes = Object.keys(definitions);
-export const palette = {
-  primary: "#123B5D",
-  primaryStrong: "#0B2A42",
-  primarySoft: "#DCE8F0",
-  secondary: "#2C6485",
-  tertiary: "#628EA8",
-  slate: "#8C9DAE",
-  ink: "#17212B",
-  inkMuted: "#52606D",
-  inkSubtle: "#52606D",
-  positive: "#A4453C",
-  negative: "#2F6B55",
-  attention: "#9A6A18",
-  canvas: "#FFFFFF",
-  surfaceGround: "#F8FAFC",
-  gridline: "#E6EAED",
-  rule: "#C9D1D8",
-};
-const colors = [
-  palette.primary,
-  palette.secondary,
-  palette.tertiary,
-  palette.slate,
-  palette.attention,
-  "#7867AD",
-  "#634B36",
-  "#BDD0DC",
-];
+export { palette };
 const tokens = {
   palette,
   axisTitleStyleX: { color: palette.inkMuted },
@@ -50,7 +23,7 @@ const tokens = {
   whiteInsideLabel: { color: "#FFF", textBorderWidth: 0 },
   commonOption: {
     animation: false,
-    color: colors,
+    color: palette.colors,
     textStyle: {
       fontFamily: chartFontFamily,
       color: palette.ink,
@@ -181,19 +154,17 @@ export function chartOption(
   const native = config.renderer === "echarts";
   if (!native && !definition) throw Error(`图表 ${config.code} 需要声明 renderer: echarts 或 html`);
   if (!native && !config.data) throw Error(`图表 ${config.code} 缺少数据`);
-  const theme = chartPalette(paletteId(config, context));
-  const scopedTokens = theme ? {
+  const selected = paletteId(config, context);
+  const theme = chartPalette(selected);
+  const scopedTokens = {
     ...tokens,
-    palette: {
-      ...palette, ...theme,
-      ...(config.code === "m03" ? { positive: theme.attention, primary: theme.primaryStrong } : {}),
-    },
+    palette: theme,
     commonOption: { ...tokens.commonOption, color: theme.colors },
-  } : tokens;
-  const preset = native ? (theme ? { color: theme.colors } : {}) : config.encoding
+  };
+  const preset = native ? (selected ? { color: theme.colors } : {}) : config.encoding
     ? encodedOption(config, context)
     : definition.optionBuilder(config.data, grain, scopedTokens, config);
-  if (theme && !native && !config.encoding) paintPreset(preset, config.code, theme);
+  if (!native && !config.encoding) paintPreset(preset, config.code, theme);
   if (!native && !config.encoding) applyAxisUnits(preset, config);
   const option = applyEChartsOptions(preset, config.echarts);
   if (!native) registerBarLayout(option, config);

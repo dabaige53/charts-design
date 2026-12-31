@@ -1,3 +1,4 @@
+import { lineTone } from "./palettes";
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
 import { presentedPreset, presetTooltipStyle } from "./presentation";
 export default presentedPreset({
@@ -48,7 +49,7 @@ export default presentedPreset({
             symbol: "none",
             lineStyle: {
               type: "dashed",
-              color: tokens.palette.positive,
+              color: lineTone(tokens.palette.attention),
               width: 1.5,
             },
             data: [
@@ -60,7 +61,7 @@ export default presentedPreset({
                   color: tokens.palette.positive,
                   padding: [2, 6],
                   backgroundColor: "#FFFFFF",
-                  borderColor: tokens.palette.positive,
+                  borderColor: lineTone(tokens.palette.attention),
                   borderWidth: 1,
                   borderRadius: 4,
                 },
