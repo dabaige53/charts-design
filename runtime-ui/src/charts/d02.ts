@@ -11,7 +11,7 @@ export default presentedPreset({
         ...presetTooltipStyle(tokens.palette.rule),
         formatter: (params: any) => {
           const v = params.value;
-          return `<div class="font-bold text-primary-strong mb-1">${params.name}</div><div class="space-y-0.5 text-xs">${[5, 4, 3, 2, 1].map((valueIndex: any, index: any) => `<div class="flex justify-between gap-4"><span class="text-ink-muted">${tooltipLabels[4 - index]}:</span><span class="font-mono font-bold text-primary">${v[valueIndex]}${units[4 - index] || ""}</span></div>`).join("")}</div>`;
+          return `<div class="font-bold text-primary-strong mb-1">${params.name}</div><div class="space-y-0.5">${[5, 4, 3, 2, 1].map((valueIndex: any, index: any) => `<div class="flex justify-between gap-4"><span class="text-ink-muted">${tooltipLabels[4 - index]}:</span><span class="font-mono font-bold text-primary">${v[valueIndex]}${units[4 - index] || ""}</span></div>`).join("")}</div>`;
         },
       },
       xAxis: {

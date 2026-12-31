@@ -1,3 +1,4 @@
+import { lineTone } from "./palettes";
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
 import { presentedPreset, presetTooltipStyle } from "./presentation";
 export default presentedPreset({
@@ -28,8 +29,6 @@ export default presentedPreset({
         {
           name: "地面费用超支率",
           type: "bar",
-          barMaxWidth: 36,
-          barMinWidth: 6,
           data: d.overage.map((v: any) => ({
             value: v,
             itemStyle: {
@@ -45,14 +44,12 @@ export default presentedPreset({
             distance: 6,
             formatter: "{c}%",
             color: tokens.palette.ink,
-            fontSize: 10,
-            fontWeight: 600,
           },
           markLine: {
             symbol: "none",
             lineStyle: {
               type: "dashed",
-              color: tokens.palette.positive,
+              color: lineTone(tokens.palette.attention),
               width: 1.5,
             },
             data: [
@@ -62,11 +59,9 @@ export default presentedPreset({
                   formatter: "  5% 预警红线",
                   position: "insideStartTop",
                   color: tokens.palette.positive,
-                  fontSize: 10,
-                  fontWeight: 600,
                   padding: [2, 6],
                   backgroundColor: "#FFFFFF",
-                  borderColor: tokens.palette.positive,
+                  borderColor: lineTone(tokens.palette.attention),
                   borderWidth: 1,
                   borderRadius: 4,
                 },

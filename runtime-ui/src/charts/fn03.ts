@@ -8,7 +8,7 @@ const definition: ChartDefinition = {
     const axisLabels = presentation.axisLabels || {};
     const seriesLabels = presentation.seriesLabels || ["负向", "正向"];
     const tooltipLabels = presentation.tooltipValueLabels || seriesLabels;
-    const unit = (presentation.units || [cfg.unit || ""])[0];
+    const detailUnit = (presentation.units || [cfg.unit || ""])[0];
     const xDomain = (presentation.domains || {}).x || {};
     return {
       ...tokens.commonOption,
@@ -19,7 +19,7 @@ const definition: ChartDefinition = {
         formatter: (params: any) => {
           let res = `<div class="font-bold text-primary-strong mb-1">${params[0].name}</div>`;
           params.forEach((p: any, index: any) => {
-            res += `<div class="flex items-center justify-between gap-4 py-0.5"><span class="text-ink-muted">${tooltipLabels[index] || p.seriesName}:</span><span class="font-mono font-bold text-primary">${p.value}${unit ? ` ${unit}` : ""}</span></div>`;
+            res += `<div class="flex items-center justify-between gap-4 py-0.5"><span class="text-ink-muted">${tooltipLabels[index] || p.seriesName}:</span><span class="font-mono font-bold text-primary">${p.value}${detailUnit ? ` ${detailUnit}` : ""}</span></div>`;
           });
           return res;
         },
@@ -33,9 +33,8 @@ const definition: ChartDefinition = {
         itemHeight: 10,
         itemGap: 20,
         data: seriesLabels,
-        textStyle: { fontSize: 10, color: tokens.palette.inkMuted },
+        textStyle: { color: tokens.palette.inkMuted },
       },
-      grid: { top: 38, bottom: 38, left: 10, right: 30, containLabel: true },
       xAxis: {
         type: "value",
         ...xDomain,
@@ -44,53 +43,47 @@ const definition: ChartDefinition = {
         nameGap: 24,
         nameTextStyle: tokens.axisTitleStyleX,
         axisLabel: {
-          formatter: (value: any) => `${value}${unit ? ` ${unit}` : ""}`,
+          formatter: (value: any) => `${value}`,
         },
         splitLine: { lineStyle: { color: tokens.palette.gridline } },
       },
       yAxis: {
         type: "category",
         name: axisLabels.y || "变量",
-        nameLocation: "start",
+        nameLocation: "end",
         nameTextStyle: tokens.axisTitleStyleY,
         data: d.variables,
         axisTick: { show: false },
         axisLine: { lineStyle: { color: "#94A3B8", width: 1.2 } },
-        axisLabel: { color: "#0F172A", fontSize: 11, fontWeight: 700 },
+        axisLabel: { color: "#0F172A" },
       },
       series: [
         {
           name: seriesLabels[0],
           type: "bar",
           stack: "total",
-          barWidth: 16,
           data: d.negative,
           itemStyle: { color: tokens.palette.negative },
           label: {
             show: true,
             position: "insideLeft",
             formatter: (params: any) =>
-              `${params.value}${unit ? ` ${unit}` : ""}`,
-            color: "#FFF",
-            fontSize: 10,
-            fontWeight: 600,
+              `${params.value}`,
+            ...tokens.whiteInsideLabel,
           },
         },
         {
           name: seriesLabels[1],
           type: "bar",
           stack: "total",
-          barWidth: 16,
           data: d.positive,
           itemStyle: { color: tokens.palette.positive },
           label: {
             show: true,
             position: "insideRight",
             formatter: (params: any) =>
-              `+${params.value}${unit ? ` ${unit}` : ""}`,
-            color: "#FFF",
-            fontSize: 10,
-            fontWeight: 600,
+              `+${params.value}`,
+            ...tokens.whiteInsideLabel,
           },
         },
       ],

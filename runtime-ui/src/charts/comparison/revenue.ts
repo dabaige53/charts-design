@@ -44,7 +44,7 @@ export function revenueComparison(chart: RevenueComparison): ChartDefinition {
           itemHeight: 10,
           itemGap: 14,
           data: [...chart.labels],
-          textStyle: { fontSize: 10, color: tokens.palette.inkMuted },
+          textStyle: { color: tokens.palette.inkMuted },
         },
         xAxis: { type: "category", data: data.clusters, axisTick: { show: false } },
         yAxis: {
@@ -52,7 +52,9 @@ export function revenueComparison(chart: RevenueComparison): ChartDefinition {
           max: chart.max,
           name: chart.axisTitle,
           nameLocation: "end",
-          nameTextStyle: tokens.axisTitleStyleY,
+          nameTextStyle: chart.code === "c07"
+            ? { ...tokens.axisTitleStyleY, align: "right" }
+            : tokens.axisTitleStyleY,
           axisLabel: { formatter: "{value} 亿" },
           splitLine: { lineStyle: { color: tokens.palette.gridline } },
         },
@@ -66,7 +68,6 @@ export function revenueComparison(chart: RevenueComparison): ChartDefinition {
           {
             name: currentLabel,
             type: "bar",
-            barWidth: 16,
             data: data[currentField],
             itemStyle: { color: tokens.palette.primary },
             label: {
@@ -75,8 +76,6 @@ export function revenueComparison(chart: RevenueComparison): ChartDefinition {
               distance: 6,
               formatter: "¥{c}亿",
               color: tokens.palette.ink,
-              fontSize: 10,
-              fontWeight: 600,
             },
           },
         ],

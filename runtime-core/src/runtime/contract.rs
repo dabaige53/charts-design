@@ -33,6 +33,16 @@ pub fn read_only(name: &str) -> bool {
 pub fn tool_schema(name: &str) -> Option<&'static Value> {
     data()["tools"].get(name).map(|v| &v["inputSchema"])
 }
+pub fn chart_palette_schema() -> &'static Value {
+    &data()["tools"]["dashboard_init"]["inputSchema"]["properties"]["palette"]
+}
+
+pub fn valid_palette(value: &Value) -> bool {
+    chart_palette_schema()["enum"]
+        .as_array()
+        .is_some_and(|ids| ids.contains(value))
+}
+
 pub fn validate_args(name: &str, args: &Value) -> Result<()> {
     type Validator = OnceLock<std::result::Result<jsonschema::Validator, String>>;
     static VALIDATORS: OnceLock<BTreeMap<&'static str, Validator>> = OnceLock::new();

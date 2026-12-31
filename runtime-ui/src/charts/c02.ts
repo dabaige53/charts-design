@@ -1,6 +1,7 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
 import { presetValueTooltip } from "./presentation";
 import type { ChartDefinition } from "./types";
+import { plainValueLabel } from "./typography";
 const definition: ChartDefinition = {
   code: "c02",
   optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {
@@ -8,69 +9,23 @@ const definition: ChartDefinition = {
     const axisLabels = presentation.axisLabels || {};
     const seriesLabel = (presentation.seriesLabels || ["数值"])[0];
     const tooltipLabel = (presentation.tooltipValueLabels || [seriesLabel])[0];
-    const unit = (presentation.units || [cfg.unit || ""])[0];
-    const scrollable = d.categories.length > 12;
-    const categoryRange = {
-      yAxisIndex: 0,
-      startValue: 0,
-      endValue: Math.min(11, d.categories.length - 1),
-      rangeMode: ["value", "value"],
-      filterMode: "filter",
-    };
+    const detailUnit = (presentation.units || [cfg.unit || ""])[0];
+    const zoom = cfg.echarts?.dataZoom;
     return {
       ...tokens.commonOption,
-      tooltip: presetValueTooltip(tokens.palette.rule, tooltipLabel, unit),
-      grid: {
-        top: 38,
-        bottom: scrollable ? 76 : 38,
-        left: 10,
-        right: scrollable ? 58 : 40,
-        containLabel: true,
-      },
-      toolbox: {
-        show: scrollable,
-        right: 0,
-        top: 0,
-        feature: { restore: { title: "重置缩放" } },
-      },
-      dataZoom: scrollable
-        ? [
-            {
-              ...categoryRange,
-              type: "inside",
-              zoomOnMouseWheel: true,
-              moveOnMouseWheel: false,
-              moveOnMouseMove: true,
-              preventDefaultMouseMove: true,
-            },
-            {
-              ...categoryRange,
-              type: "slider",
-              orient: "vertical",
-              right: 4,
-              top: 38,
-              bottom: 76,
-              width: 14,
-              showDetail: false,
-              brushSelect: false,
-            },
-            {
-              type: "slider",
-              xAxisIndex: 0,
-              start: 0,
-              end: 100,
-              filterMode: "none",
-              bottom: 4,
-              height: 16,
-              showDetail: false,
-              brushSelect: false,
-            },
-          ]
-        : [],
+      // Partial overrides historically address the inside control, then the slider.
+      // Leave the automatic layout and explicit [] untouched.
+      ...(zoom && {
+        dataZoom: [zoom].flat().map((entry, i) => {
+          if (i > 1 || entry?.xAxisIndex != null) return {};
+          return { type: i ? "slider" : "inside", yAxisIndex: 0 };
+        }),
+      }),
+      tooltip: presetValueTooltip(tokens.palette.rule, tooltipLabel, detailUnit),
       xAxis: {
         type: "value",
         splitNumber: 3,
-        name: axisLabels.x || `${seriesLabel}${unit ? ` (${unit})` : ""}`,
+        name: axisLabels.x || seriesLabel,
         nameLocation: "middle",
         nameGap: 24,
         nameTextStyle: tokens.axisTitleStyleX,
@@ -88,9 +43,7 @@ const definition: ChartDefinition = {
         axisLine: { lineStyle: { color: "#94A3B8", width: 1.2 } },
         axisLabel: {
           color: "#0F172A",
-          fontSize: 12,
-          fontWeight: 700,
-          interval: scrollable ? 0 : "auto",
+          interval: "auto",
           width: 160,
           overflow: "truncate",
         },
@@ -99,19 +52,14 @@ const definition: ChartDefinition = {
         {
           name: seriesLabel,
           type: "bar",
-          barWidth: 18,
-          labelLayout: { hideOverlap: true },
           data: d.values,
           itemStyle: { color: tokens.palette.primary },
           label: {
             show: true,
             position: "right",
             distance: 6,
-            formatter: (params: any) =>
-              `${params.value}${unit ? ` ${unit}` : ""}`,
+            formatter: plainValueLabel,
             color: tokens.palette.ink,
-            fontSize: 10,
-            fontWeight: 600,
           },
         },
       ],

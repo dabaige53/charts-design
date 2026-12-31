@@ -497,6 +497,9 @@ pub fn run(args: &[String]) -> Result<()> {
                     id,
                     title,
                     doc["viewMode"].as_str(),
+                    doc.get("dashboardPalette")
+                        .map(|_| string(&doc, "dashboardPalette"))
+                        .transpose()?,
                 )?;
                 let saved = service.store.save_page_document(id, 1, &doc)?;
                 json!({"ok":true,"pageId":id,"document":saved})

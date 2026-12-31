@@ -8,7 +8,7 @@ export default presentedPreset({
       tooltip: {
         ...presetTooltipStyle(tokens.palette.rule),
         formatter: (params: any) =>
-          `<div class="font-bold text-primary-strong mb-1">${params.name}</div><div class="text-xs text-ink-muted">${tooltipLabels[0]}${params.value == null ? "" : `: ${params.value}${units[0] || ""}`}</div>`,
+          `<div class="font-bold text-primary-strong mb-1">${params.name}</div><div class="text-ink-muted">${tooltipLabels[0]}${params.value == null ? "" : `: ${params.value}${units[0] || ""}`}</div>`,
       },
       series: [
         {
@@ -23,8 +23,6 @@ export default presentedPreset({
             position: "right",
             formatter: "{b}",
             color: tokens.palette.ink,
-            fontSize: 10,
-            fontWeight: 600,
           },
           lineStyle: { color: tokens.palette.primary, curveness: 0.2 },
         },

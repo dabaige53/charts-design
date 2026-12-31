@@ -1,3 +1,4 @@
+import { outsidePieLabels } from "./pie";
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
 import { presetTooltipStyle } from "./presentation";
 import type { ChartDefinition } from "./types";
@@ -20,15 +21,7 @@ const definition: ChartDefinition = {
           type: "pie",
           radius: ["45%", "70%"],
           center: ["50%", "52%"],
-          avoidLabelOverlap: false,
-          label: {
-            show: true,
-            position: "outside",
-            formatter: "{b}",
-            fontSize: 10,
-            color: tokens.palette.ink,
-          },
-          labelLine: { length: 10, length2: 10 },
+          ...outsidePieLabels(tokens.palette.ink),
           data: d.demographics,
         },
       ],

@@ -17,6 +17,12 @@
 | **MCP** | 日常创作、编辑、查询、发布和批注（`dashboard_init`/`dashboard_get`/`dashboard_update`、`page_*`、`workspace_*`） | 仅面向新版标准工作树；不暴露 `dashboard_migrate`、`dashboard_migration_rollback`、`backupId` 及旧草稿/文件快照工具。输入旧目录或非标准目录时返回 `INVALID_PROJECT_FORMAT`，原目录保持不变。 |
 | **CLI** | 与 MCP 共用同一 Rust Runtime，提供命令行初始化、查询、校验、导出、项目审计与服务启动 | 统一使用新版标准工作树模型，不维护旧目录或旧发布工作区迁移兼容层。 |
 
+### 图表色盘
+
+在 `dashboard_init` 或 `dashboard_update` 中传入 `"palette":"PuPk"`，设置保存到 `charts-project.json`。可用值为 `RdBu`、`BrBG`、`PuPk`、`BuCo`、`GnYl`，区分大小写。更新时省略该字段保持现状，传 `null` 恢复默认。非法值会被拒绝。
+
+各页读取时从 Dashboard 继承色盘，作者端不把继承值写回各页。单图 `config.palette` 优先，其次是 Dashboard 色盘，均省略时使用项目默认颜色。动态编码显式分类色和 ECharts 显式配置优先。原生 ECharts 使用默认分类序列，HTML 自行控制颜色。
+
 ### 图表悬停字段
 
 在图表的 `config.tooltipFields` 中按显示顺序列出字段。默认在原提示后追加。将 `config.tooltipMode` 设为 `replace` 可只显示类别和所选字段。通过 `chart_declarations` 查看图表配置结构。

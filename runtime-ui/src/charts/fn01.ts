@@ -8,10 +8,10 @@ const definition: ChartDefinition = {
     const axisLabels = presentation.axisLabels || {};
     const seriesLabel = (presentation.seriesLabels || ["变化值"])[0];
     const tooltipLabel = (presentation.tooltipValueLabels || [seriesLabel])[0];
-    const unit = (presentation.units || [cfg.unit || ""])[0];
+    const detailUnit = (presentation.units || [cfg.unit || ""])[0];
     const yDomain = (presentation.domains || {}).y || {};
-    const formatDelta = (value: any) =>
-      `${value > 0 ? "+" : ""}${value}${unit ? ` ${unit}` : ""}`;
+    const formatDelta = (value: any, suffix = "") =>
+      `${value > 0 ? "+" : ""}${value}${suffix ? ` ${suffix}` : ""}`;
     return {
       ...tokens.commonOption,
       tooltip: {
@@ -21,10 +21,10 @@ const definition: ChartDefinition = {
         formatter: (params: any) => {
           const idx = params[0].dataIndex;
           const val = d.deltas[idx];
-          return `<div class="font-bold text-primary-strong mb-1">${params[0].name}</div><div class="flex items-center justify-between gap-4"><span class="text-ink-muted">${tooltipLabel}:</span><span class="font-mono font-bold ${val >= 0 ? "text-positive" : "text-negative"}">${formatDelta(val)}</span></div>`;
+          return `<div class="font-bold text-primary-strong mb-1">${params[0].name}</div><div class="flex items-center justify-between gap-4"><span class="text-ink-muted">${tooltipLabel}:</span><span class="font-mono font-bold ${val >= 0 ? "text-positive" : "text-negative"}">${formatDelta(val, detailUnit)}</span></div>`;
         },
       },
-      ...presetCategoryValueAxes(d, tokens, { axisLabels, yDomain, seriesLabel, unit }),
+      ...presetCategoryValueAxes(d, tokens, { axisLabels, yDomain, seriesLabel }),
       series: [
         {
           type: "bar",
@@ -35,7 +35,6 @@ const definition: ChartDefinition = {
         {
           type: "bar",
           stack: "total",
-          barWidth: 22,
           name: seriesLabel,
           data: d.deltas.map((value: any, index: any) => ({
             value: Math.abs(value),
@@ -55,8 +54,6 @@ const definition: ChartDefinition = {
             position: "top",
             formatter: (params: any) => formatDelta(d.deltas[params.dataIndex]),
             color: tokens.palette.ink,
-            fontSize: 10,
-            fontWeight: 600,
           },
         },
       ],

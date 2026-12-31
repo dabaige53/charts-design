@@ -11,7 +11,7 @@ export default presentedPreset({
         formatter: (params: any) =>
           `<div class="font-bold text-primary-strong mb-1">${params[0].name}</div><div class="flex items-center justify-between gap-4"><span class="text-ink-muted">积分兑换单价:</span><span class="font-mono font-bold text-primary">¥${params[0].value} / 航段</span></div>`,
       },
-      xAxis: { type: "category", data: d.segments, axisTick: { show: false } },
+      xAxis: { type: "category", data: d.segments },
       yAxis: {
         type: "value",
         min: 0.15,

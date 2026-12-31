@@ -1,9 +1,14 @@
+import { legacyIndex, scenarioOverrides } from "./charts/m02";
+import { heatmapLabels, chartPalette, defaultPalette as palette, paintPreset } from "./charts/palettes";
 import { useEffect, useRef, useState } from "react";
 import * as echarts from "echarts";
 import DOMPurify from "dompurify";
 import { definitions } from "./charts";
 import { encodingOption } from "./charts/encoding";
+import { applyAxisUnits } from "./charts/plot-unit";
+import { registerBarLayout } from "./charts/bar-layout";
 import { adaptOption } from "./charts/adaptive";
+import { chartFontFamily } from "./charts/typography";
 import { encodingTable } from "../../runtime-ui/shared/encoding.mjs";
 import { format } from "../../runtime-ui/shared/engine.mjs";
 import { applyEChartsOptions } from "../../runtime-ui/shared/echarts-options.mjs";
@@ -11,46 +16,20 @@ import { chartAnnotationRendered } from "./chart-annotation";
 import type { Config, Document } from "./types";
 export type ChartContext = { document: Document; id: string };
 export const chartCodes = Object.keys(definitions);
-export const palette = {
-  primary: "#123B5D",
-  primaryStrong: "#0B2A42",
-  primarySoft: "#DCE8F0",
-  secondary: "#2C6485",
-  tertiary: "#628EA8",
-  slate: "#8C9DAE",
-  ink: "#17212B",
-  inkMuted: "#52606D",
-  inkSubtle: "#52606D",
-  positive: "#A4453C",
-  negative: "#2F6B55",
-  attention: "#9A6A18",
-  canvas: "#FFFFFF",
-  surfaceGround: "#F8FAFC",
-  gridline: "#E6EAED",
-  rule: "#C9D1D8",
-};
-const colors = [
-  palette.primary,
-  palette.secondary,
-  palette.tertiary,
-  palette.slate,
-  palette.attention,
-  "#7867AD",
-  "#634B36",
-  "#BDD0DC",
-];
+export { palette };
 const tokens = {
   palette,
-  axisTitleStyleX: { fontSize: 11, color: palette.inkMuted },
-  axisTitleStyleY: { fontSize: 11, color: palette.inkMuted },
+  axisTitleStyleX: { color: palette.inkMuted },
+  axisTitleStyleY: { color: palette.inkMuted },
+  whiteInsideLabel: { color: "#FFF", textBorderWidth: 0 },
   commonOption: {
     animation: false,
-    color: colors,
+    color: palette.colors,
     textStyle: {
-      fontFamily: "Arial, PingFang SC, sans-serif",
+      fontFamily: chartFontFamily,
       color: palette.ink,
     },
-    grid: { top: 40, left: 48, right: 24, bottom: 40, containLabel: true },
+    grid: { outerBoundsMode: "same", outerBoundsContain: "all" },
     xAxis: {
       axisLine: { lineStyle: { color: palette.rule } },
       axisLabel: { color: palette.inkMuted },
@@ -124,7 +103,9 @@ function configuredTooltip(
       const category = point.data?.record?.category ?? historicalCategory ?? point.axisValue ??
         tupleCategoryLabel(point.value) ?? point.name;
       const categoryKey = category == null ? "" : String(category);
-      const pointKey = `${point.seriesIndex}:${point.dataIndex}`;
+      const index = config.code === "m02" && config.renderer !== "echarts" && !config.encoding
+        ? legacyIndex(point.seriesIndex) : point.seriesIndex;
+      const pointKey = `${index}:${point.dataIndex}`;
       const row = boundRows.get(categoryKey) ?? (data && (
         Object.hasOwn(data, pointKey) ? data[pointKey]
         : Object.hasOwn(data, categoryKey) ? data[categoryKey] : undefined
@@ -158,11 +139,14 @@ function configuredTooltip(
     },
   };
 }
+function paletteId(config: Config, context?: ChartContext) {
+  return config.palette ?? context?.document.dashboardPalette;
+}
 function encodedOption(config: Config, context?: ChartContext): Config {
   if (!["r02", "c03", "r03", "k01", "f02"].includes(config.code))
     throw Error(`图表 ${config.code} 不支持当前动态编码`);
   if (!context) throw Error("动态编码图表需要绑定指标与字段说明。");
-  return encodingOption(context.document, context.id, config.data.records);
+  return encodingOption(context.document, context.id, config.data.records, paletteId(config, context));
 }
 export function chartOption(
   config: Config,
@@ -173,10 +157,25 @@ export function chartOption(
   const native = config.renderer === "echarts";
   if (!native && !definition) throw Error(`图表 ${config.code} 需要声明 renderer: echarts 或 html`);
   if (!native && !config.data) throw Error(`图表 ${config.code} 缺少数据`);
-  const preset = native ? {} : config.encoding
+  const selected = paletteId(config, context);
+  const theme = chartPalette(selected);
+  const scopedTokens = {
+    ...tokens,
+    palette: theme,
+    commonOption: { ...tokens.commonOption, color: theme.colors },
+  };
+  const preset = native ? (selected ? { color: theme.colors } : {}) : config.encoding
     ? encodedOption(config, context)
-    : definition.optionBuilder(config.data, grain, tokens, config);
-  const option = applyEChartsOptions(preset, config.echarts);
+    : definition.optionBuilder(config.data, grain, scopedTokens, config);
+  const explicit = !native && !config.encoding;
+  if (explicit) {
+    paintPreset(preset, config.code, theme);
+    applyAxisUnits(preset, config);
+  }
+  const overrides = explicit && config.code === "m02" ? scenarioOverrides(config.echarts) : config.echarts;
+  const option = applyEChartsOptions(preset, overrides);
+  if (explicit && preset.visualMap) heatmapLabels(option);
+  if (!native) registerBarLayout(option, config);
   applyChartTooltip(option, config, context);
   option.aria = { enabled: true, decal: { show: !!config.accessibleTexture } };
   return option;
@@ -797,6 +796,27 @@ export function applyChartSelection(
   };
 }
 
+export function updateChart(chart: echarts.ECharts, next: Config, previous?: Config, selectionOnly = false) {
+  const replaceMerge = ["series", "xAxis", "yAxis", "grid", "dataset", "legend", "visualMap", "graphic"];
+  const zoom = next.dataZoom?.[0];
+  const key = zoom?.yAxisIndex != null ? "yAxis" : "xAxis";
+  const categories = toArray(next[key])[0]?.data;
+  const before = toArray(previous?.[key])[0]?.data;
+  // Let ECharts keep the live range. Replaying the initial start/end resets a linked selection.
+  const keepWindow = selectionOnly && zoom?.id === "category-window" && Array.isArray(categories)
+    && categories.length === before?.length && categories.every((value, i) => value === before[i]);
+  const update = keepWindow ? { ...next } : next;
+  if (keepWindow) delete update.dataZoom;
+  else replaceMerge.push("dataZoom");
+  // Top-level color is not a component and cannot be removed via replaceMerge.
+  chart.setOption(update, {
+    notMerge: previous?.color != null && next.color == null,
+    replaceMerge,
+    lazyUpdate: false,
+    silent: true,
+  });
+}
+
 export function EChartSurface({
   option,
   label,
@@ -850,8 +870,9 @@ export function EChartSurface({
       if (!resized && !changed && !selectionChanged && renderedReducedMotion === motion.matches) return;
       try {
         if (resized) chart.resize({ width: nextWidth, height: nextHeight, silent: true });
-        const raw = applyEChartsOptions(currentOption.current, {});
-        const adapted = adaptive ? adaptOption(raw, nextWidth, nextHeight, compact) : raw;
+        const adapted = adaptive
+          ? adaptOption(currentOption.current, nextWidth, nextHeight, compact)
+          : applyEChartsOptions(currentOption.current, {});
         if (adaptive) {
           adapted.animation = !motion.matches;
           adapted.animationDuration = 0;
@@ -873,12 +894,7 @@ export function EChartSurface({
               ? { animation: false }
               : {}),
         }));
-        chart.setOption(next, {
-          notMerge: false,
-          replaceMerge: ["series", "xAxis", "yAxis", "grid", "dataset", "legend", "dataZoom", "visualMap", "graphic"],
-          lazyUpdate: false,
-          silent: true,
-        });
+        updateChart(chart, next, renderedOption, selectionChanged && !resized);
         width = nextWidth;
         height = nextHeight;
         renderedOption = currentOption.current;

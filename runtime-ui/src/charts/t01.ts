@@ -1,5 +1,4 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
-import * as echarts from "echarts";
 import { presentedPreset, presetTooltipStyle } from "./presentation";
 export default presentedPreset({
   code: "t01",
@@ -12,7 +11,7 @@ export default presentedPreset({
         formatter: (params: any) =>
           `<div class="font-bold text-primary-strong mb-1">${params[0].name} 旅客周转量</div><div class="flex items-center justify-between gap-4"><span class="text-ink-muted">有效RPK:</span><span class="font-mono font-bold text-primary">${params[0].value} 亿客公里</span></div>`,
       },
-      xAxis: { type: "category", data: d.months, axisTick: { show: false } },
+      xAxis: { type: "category", data: d.months },
       yAxis: {
         type: "value",
         min: 100,
@@ -27,7 +26,7 @@ export default presentedPreset({
         {
           name: "旅客运输总周转量",
           type: "line",
-          smooth: true,
+          smooth: false,
           data: d.rpk,
           lineStyle: { color: tokens.palette.primary, width: 2.5 },
           itemStyle: {
@@ -35,12 +34,7 @@ export default presentedPreset({
             borderColor: "#FFF",
             borderWidth: 2,
           },
-          areaStyle: {
-            color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-              { offset: 0, color: "rgba(18, 59, 93, 0.25)" },
-              { offset: 1, color: "rgba(18, 59, 93, 0.01)" },
-            ]),
-          },
+          areaStyle: null,
         },
       ],
     };

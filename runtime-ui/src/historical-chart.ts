@@ -51,8 +51,8 @@ export function historicalOption(
     color: [
       palette.primary,
       palette.secondary,
-      palette.tertiary,
-      palette.slate,
+      "#628EA8", // Preserve the original third series in historical charts.
+      palette.muted,
     ],
     grid: { left: 24, right: 24, top: 32, bottom: 32, containLabel: true },
     tooltip: { trigger: "axis", renderMode: "richText", confine: true },

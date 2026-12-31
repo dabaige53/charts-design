@@ -75,6 +75,8 @@ pub struct ProjectManifest {
     #[serde(default = "default_loading")]
     pub loading: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub palette: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publication: Option<ProjectPublicationConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collector: Option<ProjectCollectorConfig>,
@@ -172,6 +174,13 @@ pub fn validate_manifest(manifest: &ProjectManifest) -> Result<()> {
         "INVALID_PROJECT_FORMAT",
     )?;
     validate_id(&manifest.dashboard_id, "dashboardId")?;
+    if let Some(palette) = &manifest.palette {
+        require(
+            super::contract::valid_palette(&json!(palette)),
+            "Unknown palette. See chart_declarations.chartPalettes",
+            "INVALID_PROJECT_FORMAT",
+        )?;
+    }
     require(
         !manifest.title.trim().is_empty(),
         "Dashboard title must not be empty",
@@ -306,6 +315,7 @@ pub fn init_dashboard(
     initial_page_id: &str,
     initial_page_title: &str,
     view_mode: Option<&str>,
+    palette: Option<&str>,
 ) -> Result<(ProjectManifest, Value)> {
     match detect_format(project_root) {
         ProjectFormat::Empty => {}
@@ -350,12 +360,15 @@ pub fn init_dashboard(
             title: page_title.to_owned(),
         }],
         loading: default_loading(),
+        palette: palette.map(str::to_owned),
         publication: None,
         collector: None,
     };
 
+    validate_manifest(&manifest)?;
     write_pretty_json(&page_file(project_root, initial_page_id), &page_doc)?;
     write_manifest(project_root, &manifest)?;
+    apply_dashboard_palette(&mut page_doc, &manifest);
     Ok((manifest, page_doc))
 }
 
@@ -409,6 +422,7 @@ pub fn create_page(
         title: title.to_owned(),
     });
     write_manifest(project_root, &manifest)?;
+    apply_dashboard_palette(&mut doc, &manifest);
     Ok((manifest, doc))
 }
 
@@ -475,6 +489,7 @@ pub fn read_page(project_root: &Path, page_id: &str) -> Result<Value> {
     if let Some(m) = doc["manifest"].as_object_mut() {
         m.remove("annotations");
     }
+    apply_dashboard_palette(&mut doc, &manifest);
     hydrate_page_references(project_root, page_id, &mut doc)?;
     Ok(doc)
 }
@@ -642,7 +657,13 @@ fn externalize_page_to_disk(
         }
     }
 
-    Ok(dehydrate_page_for_disk(clean))
+    // Author pages inherit the Dashboard setting at read time. Published pages
+    // keep the resolved value because readers do not have the author manifest.
+    let mut disk = dehydrate_page_for_disk(clean);
+    if let Some(page) = disk.as_object_mut() {
+        page.remove("dashboardPalette");
+    }
+    Ok(disk)
 }
 
 /// Produce the slim on-disk `page.json` replacing externalized metrics/datasets/SQL with their file pointers.
@@ -720,7 +741,16 @@ pub fn write_page(project_root: &Path, page_id: &str, doc: &Value) -> Result<Val
             write_manifest(project_root, &manifest)?;
         }
     }
+    apply_dashboard_palette(&mut clean, &manifest);
     Ok(clean)
+}
+
+fn apply_dashboard_palette(doc: &mut Value, manifest: &ProjectManifest) {
+    if let Some(palette) = &manifest.palette {
+        doc["dashboardPalette"] = json!(palette);
+    } else if let Some(page) = doc.as_object_mut() {
+        page.remove("dashboardPalette");
+    }
 }
 
 /// Normalize and verify a relative path stays strictly inside `allowed_prefix/` without `..` or `shared/`.

@@ -4,6 +4,7 @@ import type { ChartDefinition } from "./types";
 const definition: ChartDefinition = {
   code: "k02",
   optionBuilder: (d: any, gran: any, tokens: any, cfg: any = {}) => {
+    const separator = { borderColor: tokens.palette.canvas, borderWidth: 0.5 };
     const presentation = cfg.presentation || {};
     const axisLabels = presentation.axisLabels || {};
     const seriesLabels = presentation.seriesLabels || [
@@ -36,16 +37,17 @@ const definition: ChartDefinition = {
         itemHeight: 10,
         itemGap: 12,
         data: seriesLabels,
-        textStyle: { fontSize: 10, color: tokens.palette.inkMuted },
+        textStyle: { color: tokens.palette.inkMuted },
       },
-      grid: { top: 38, bottom: 38, left: 10, right: 25, containLabel: true },
       xAxis: {
         type: "value",
+        min: 0,
+        max: 100,
         name: axisLabels.x || "占比",
         nameLocation: "middle",
         nameGap: 24,
         nameTextStyle: tokens.axisTitleStyleX,
-        axisLabel: { formatter: (value: any) => `${value}${units[0] || ""}` },
+        axisLabel: { showMaxLabel: true, formatter: (value: any) => `${value}${units[0] || ""}` },
         splitLine: { lineStyle: { color: tokens.palette.gridline } },
       },
       yAxis: {
@@ -57,21 +59,19 @@ const definition: ChartDefinition = {
         data: d.hubs,
         axisTick: { show: false },
         axisLine: { lineStyle: { color: "#94A3B8", width: 1.2 } },
-        axisLabel: { color: "#0F172A", fontSize: 12, fontWeight: 700 },
+        axisLabel: { color: "#0F172A" },
       },
       series: [
         {
           name: seriesLabels[0],
           type: "bar",
           stack: "total",
-          barWidth: 18,
           data: d.appDirect,
-          itemStyle: { color: "#0B2A42" },
+          itemStyle: { ...separator },
           label: {
             show: true,
             formatter: (params: any) => `${params.value}${units[0] || ""}`,
-            color: "#FFF",
-            fontSize: 9,
+            ...tokens.whiteInsideLabel,
           },
         },
         {
@@ -79,12 +79,11 @@ const definition: ChartDefinition = {
           type: "bar",
           stack: "total",
           data: d.corpDirect,
-          itemStyle: { color: "#123B5D" },
+          itemStyle: { ...separator },
           label: {
             show: true,
             formatter: (params: any) => `${params.value}${units[1] || ""}`,
-            color: "#FFF",
-            fontSize: 9,
+            ...tokens.whiteInsideLabel,
           },
         },
         {
@@ -92,12 +91,11 @@ const definition: ChartDefinition = {
           type: "bar",
           stack: "total",
           data: d.ota,
-          itemStyle: { color: "#8EA4B8" },
+          itemStyle: { ...separator },
           label: {
             show: true,
             formatter: (params: any) => `${params.value}${units[2] || ""}`,
-            color: "#FFF",
-            fontSize: 9,
+            ...tokens.whiteInsideLabel,
           },
         },
       ],

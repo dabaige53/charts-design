@@ -17,7 +17,7 @@ export default presentedPreset({
         max: 600,
         name: "出票量 (万张)",
         nameLocation: "end",
-        nameTextStyle: tokens.axisTitleStyleY,
+        nameTextStyle: { ...tokens.axisTitleStyleY, align: "right" },
         axisLabel: { formatter: "{value}万" },
         splitLine: { lineStyle: { color: tokens.palette.gridline } },
       },
@@ -25,7 +25,6 @@ export default presentedPreset({
         {
           name: "出票频数",
           type: "bar",
-          barWidth: 26,
           data: d.counts,
           itemStyle: { color: tokens.palette.primary },
           label: {
@@ -34,8 +33,6 @@ export default presentedPreset({
             distance: 6,
             formatter: "{c}万",
             color: tokens.palette.ink,
-            fontSize: 10,
-            fontWeight: 600,
           },
         },
       ],

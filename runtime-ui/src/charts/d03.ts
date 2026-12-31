@@ -12,7 +12,7 @@ export default presentedPreset({
         formatter: (params: any) =>
           `<div class="font-bold text-primary-strong mb-1">客座率水位: ${params[0].name}</div><div class="flex items-center justify-between gap-4"><span class="text-ink-muted">分布密度系数:</span><span class="font-mono font-bold text-primary">${params[0].value}</span></div>`,
       },
-      xAxis: { type: "category", data: d.plfRange, axisTick: { show: false } },
+      xAxis: { type: "category", data: d.plfRange },
       yAxis: {
         type: "value",
         max: 0.8,

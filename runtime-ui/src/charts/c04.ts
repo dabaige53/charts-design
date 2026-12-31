@@ -8,7 +8,7 @@ const definition: ChartDefinition = {
     const axisLabels = presentation.axisLabels || {};
     const seriesLabel = (presentation.seriesLabels || ["偏离值"])[0];
     const tooltipLabel = (presentation.tooltipValueLabels || [seriesLabel])[0];
-    const unit = (presentation.units || [cfg.unit || ""])[0];
+    const detailUnit = (presentation.units || [cfg.unit || ""])[0];
     return {
       ...tokens.commonOption,
       tooltip: {
@@ -16,17 +16,16 @@ const definition: ChartDefinition = {
         ...presetTooltipStyle(tokens.palette.rule),
         formatter: (params: any) => {
           const val = params[0].value;
-          return `<div class="font-bold text-primary-strong mb-1">${params[0].name}</div><div class="flex items-center justify-between gap-4"><span class="text-ink-muted">${tooltipLabel}:</span><span class="font-mono font-bold ${val >= 0 ? "text-positive" : "text-negative"}">${val >= 0 ? "+" : ""}${val}${unit ? ` ${unit}` : ""}</span></div>`;
+          return `<div class="font-bold text-primary-strong mb-1">${params[0].name}</div><div class="flex items-center justify-between gap-4"><span class="text-ink-muted">${tooltipLabel}:</span><span class="font-mono font-bold ${val >= 0 ? "text-positive" : "text-negative"}">${val >= 0 ? "+" : ""}${val}${detailUnit ? ` ${detailUnit}` : ""}</span></div>`;
         },
       },
-      grid: { top: 38, bottom: 38, left: 10, right: 25, containLabel: true },
       xAxis: {
         type: "value",
-        name: axisLabels.x || `${seriesLabel}${unit ? ` (${unit})` : ""}`,
+        name: axisLabels.x || seriesLabel,
         nameLocation: "middle",
         nameGap: 24,
         nameTextStyle: tokens.axisTitleStyleX,
-        axisLabel: { formatter: (value: any) => `${value}${unit || ""}` },
+        axisLabel: { formatter: (value: any) => `${value}` },
         splitLine: { lineStyle: { color: tokens.palette.gridline } },
       },
       yAxis: {
@@ -38,14 +37,12 @@ const definition: ChartDefinition = {
         data: d.fleets,
         axisTick: { show: false },
         axisLine: { lineStyle: { color: "#94A3B8", width: 1.2 } },
-        axisLabel: { color: "#0F172A", fontSize: 11, fontWeight: 700 },
+        axisLabel: { color: "#0F172A" },
       },
       series: [
         {
           name: seriesLabel,
           type: "bar",
-          barMaxWidth: 28,
-          barMinWidth: 4,
           data: d.deviations.map((val: any) => ({
             value: val,
             itemStyle: {
@@ -58,10 +55,8 @@ const definition: ChartDefinition = {
             position: "right",
             distance: 6,
             formatter: (params: any) =>
-              `${params.value >= 0 ? "+" : ""}${params.value}${unit || ""}`,
+              `${params.value >= 0 ? "+" : ""}${params.value}`,
             color: tokens.palette.ink,
-            fontSize: 10,
-            fontWeight: 600,
           },
         },
       ],

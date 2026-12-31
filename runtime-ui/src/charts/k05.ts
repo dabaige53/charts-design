@@ -1,3 +1,4 @@
+import { outsidePieLabels } from "./pie";
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
 import { presentedPreset, presetTooltipStyle } from "./presentation";
 export default presentedPreset({
@@ -15,14 +16,7 @@ export default presentedPreset({
           type: "pie",
           radius: "65%",
           center: ["50%", "52%"],
-          label: {
-            show: true,
-            position: "inside",
-            formatter: "{b}\n{c}%",
-            color: "#FFF",
-            fontSize: 11,
-            fontWeight: 600,
-          },
+          ...outsidePieLabels(tokens.palette.ink, true),
           data: d.shares,
         },
       ],

@@ -764,3 +764,53 @@ fn invalid_maintenance_arguments_fail_before_side_effects() {
     }
     assert!(operations::run(&["dashboard_get".into()]).is_none());
 }
+
+// @wu-test type=integration | scope=CLI JSON 色盘往返 | protects=空项目导入丢色、覆盖已有看板色盘或派生字段写入页面
+#[test]
+fn import_inherits_palette_only_when_initializing() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let file = root.join("page.json");
+    let path = file.to_str().unwrap();
+    let service =
+        |dir: &Path| Service::new(&dir.join("runtime"), Some(&dir.join("project"))).unwrap();
+    let init = |dir: &Path, palette: &str| {
+        service(dir)
+            .call(
+                "dashboard_init",
+                &json!({"dashboardId":"sales","title":"Sales","palette":palette}),
+            )
+            .unwrap();
+    };
+    init(root, "PuPk");
+    invoke(
+        root,
+        &["export", "overview", "--format", "json", "--output", path],
+    )
+    .unwrap();
+    let mut doc: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(doc["dashboardPalette"], "PuPk");
+    for (target, id, expected) in [
+        ("empty", "overview", "PuPk"),
+        ("existing", "detail", "GnYl"),
+    ] {
+        let dir = root.join(target);
+        if target == "existing" {
+            init(&dir, expected);
+        }
+        invoke(&dir, &["import", id, "--file", path]).unwrap();
+        assert_eq!(
+            service(&dir).store.get(id, false).unwrap()["dashboardPalette"],
+            expected
+        );
+        let page = fs::read_to_string(dir.join(format!("project/pages/{id}/page.json"))).unwrap();
+        assert!(!page.contains("dashboardPalette"));
+    }
+    for invalid in [json!("unknown"), json!(42)] {
+        doc["dashboardPalette"] = invalid;
+        fs::write(&file, serde_json::to_vec(&doc).unwrap()).unwrap();
+        let dir = root.join("invalid");
+        assert!(invoke(&dir, &["import", "overview", "--file", path]).is_err());
+        assert!(!dir.join("project/charts-project.json").exists());
+    }
+}

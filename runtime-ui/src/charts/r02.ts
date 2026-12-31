@@ -1,3 +1,4 @@
+import { bubbleSize } from "./bubble";
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
 import { presentedPreset, presetTooltipStyle } from "./presentation";
 export default presentedPreset({
@@ -46,7 +47,7 @@ export default presentedPreset({
         {
           type: "scatter",
           data: d.clusters,
-          symbolSize: (val: any) => Math.sqrt(val[2]) * 4 + 8,
+          symbolSize: bubbleSize([{ data: d.clusters }]),
           itemStyle: {
             color: tokens.palette.primary,
             borderColor: "#FFF",
@@ -58,8 +59,6 @@ export default presentedPreset({
             formatter: (params: any) =>
               (Array.isArray(params.data) ? params.data : params.value)[3],
             color: tokens.palette.ink,
-            fontSize: 10,
-            fontWeight: 600,
           },
         },
       ],

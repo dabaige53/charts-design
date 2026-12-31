@@ -498,6 +498,7 @@ impl Store {
         initial_page_id: &str,
         initial_page_title: &str,
         view_mode: Option<&str>,
+        palette: Option<&str>,
     ) -> Result<(ProjectManifest, Value)> {
         let project = self.require_project_root()?;
         project_store::init_dashboard(
@@ -507,6 +508,7 @@ impl Store {
             initial_page_id,
             initial_page_title,
             view_mode,
+            palette,
         )
     }
 
@@ -515,6 +517,7 @@ impl Store {
         project_store::read_manifest(project)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn update_dashboard(
         &self,
         title: Option<&str>,
@@ -523,6 +526,7 @@ impl Store {
         publication: Option<Option<ProjectPublicationConfig>>,
         collector: Option<Option<ProjectCollectorConfig>>,
         loading: Option<Value>,
+        palette: Option<Option<String>>,
     ) -> Result<ProjectManifest> {
         let project = self.require_project_root()?;
         let mut manifest = project_store::read_manifest(project)?;
@@ -571,6 +575,9 @@ impl Store {
                 project_store::resolve_collector_files(project, cfg)?;
             }
             manifest.collector = col_cfg;
+        }
+        if let Some(value) = palette {
+            manifest.palette = value;
         }
         if let Some(load) = loading {
             require(
@@ -649,7 +656,7 @@ impl Store {
                     .unwrap_or(page_id);
                 let view_mode = document.and_then(|d| d["viewMode"].as_str());
                 let (_, mut doc) =
-                    self.init_dashboard(dashboard_id, title, page_id, title, view_mode)?;
+                    self.init_dashboard(dashboard_id, title, page_id, title, view_mode, None)?;
                 if let Some(supplied) = document {
                     let mut copy = supplied.clone();
                     copy["id"] = json!(page_id);

@@ -59,6 +59,7 @@ export type Document = {
   readerTableSettingsEndpoint?: string;
   readerTableSettings?: Record<string, Pick<TableState, "columns" | "visible">>;
   dashboardId?: string;
+  dashboardPalette?: string;
   dashboardTitle?: string;
   defaultPage?: string;
   publicationVersion?: string;

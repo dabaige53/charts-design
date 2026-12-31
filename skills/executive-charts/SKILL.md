@@ -9,6 +9,7 @@ description: 使用 Charts Design MCP 或 CLI 创建、修改、刷新、迁移�
 
 ## 按任务执行
 
+- **图表配色**：用户指定色盘时，从 `chart_declarations` 的 `chartPalettes.enum` 选择标识，在 `dashboard_init` 或 `dashboard_update` 传入 `palette`，例如 `"PuPk"`。只在需要例外的图表上设置 `config.palette`。更新时省略色盘保留现状，传 `null` 清除全局色盘。
 - **新建**：明确业务问题、数据粒度和指标口径。用 `dashboard_init` 初始化空白 Dashboard（只生成 `charts-project.json` 与首个 `pages/<pageId>/page.json`）；用 `page_create` 新增 Page 并更新页面清单。用 `page_submit` 一次提交操作；项目内已有 JSONL 时用 `put_dataset_file`；需先看数据时导入后用 `dataset_preview` 核对字段与样本。
 - **修改或刷新**：已有当前保存回执时，标题修改可直接传回执修订作为 `expectedRevision`，调用 `page_submit` 提交 `{"op":"set_title","value":"新标题"}`。其他改动先用 `page_get` 读取当前正式声明与受影响部分。只改指定内容，保留页面顺序、Dashboard/Page/组件稳定 ID、统计口径和联动。修订冲突时重新读取再合并。导出网页的改稿应修改来源项目后重新导出。
 - **迁移历史页面**：按[迁移对照与验收](#迁移非-mcp-看板)逐页保留布局、指标与交互。交付每页已核对数、总数和差异。

@@ -18,9 +18,9 @@ export default presentedPreset({
         itemHeight: 10,
         itemGap: 12,
         data: ["华东基地", "华南基地", "北方基地", "西南基地"],
-        textStyle: { fontSize: 10, color: tokens.palette.inkMuted },
+        textStyle: { color: tokens.palette.inkMuted },
       },
-      xAxis: { type: "category", data: d.nodes, axisTick: { show: false } },
+      xAxis: { type: "category", data: d.nodes },
       yAxis: {
         type: "value",
         min: 80,
@@ -43,8 +43,8 @@ export default presentedPreset({
           name: "华南基地",
           type: "line",
           data: d.south,
-          lineStyle: { color: tokens.palette.tertiary, width: 2 },
-          itemStyle: { color: tokens.palette.tertiary },
+          lineStyle: { color: tokens.palette.colors[1], width: 2 },
+          itemStyle: { color: tokens.palette.colors[1] },
         },
         {
           name: "北方基地",

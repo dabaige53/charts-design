@@ -498,12 +498,17 @@ impl Service {
                 let page_id = args["pageId"].as_str().unwrap_or("overview");
                 let page_title = args["pageTitle"].as_str().unwrap_or(title);
                 let view_mode = args["viewMode"].as_str();
+                let palette = args
+                    .get("palette")
+                    .map(|_| string(args, "palette"))
+                    .transpose()?;
                 let (manifest, page_doc) = self.store.init_dashboard(
                     dashboard_id,
                     title,
                     page_id,
                     page_title,
                     view_mode,
+                    palette,
                 )?;
                 Ok(json!({
                     "ok": true,
@@ -554,6 +559,11 @@ impl Service {
                         )?,
                     )),
                 };
+                let palette = match args.get("palette") {
+                    None => None,
+                    Some(Value::Null) => Some(None),
+                    Some(_) => Some(Some(string(args, "palette")?.to_owned())),
+                };
                 let loading = args.get("loading").cloned();
                 let manifest = self.store.update_dashboard(
                     title,
@@ -562,6 +572,7 @@ impl Service {
                     publication,
                     collector,
                     loading,
+                    palette,
                 )?;
                 Ok(json!({"ok": true, "dashboard": manifest}))
             }
