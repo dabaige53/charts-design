@@ -154,18 +154,17 @@ function paintNodes(s: Config, p: Palette) {
 // Apply defaults only to generated presets, before merging user ECharts overrides.
 export function paintPreset(option: Config, code: string, p: Palette) {
   option.color = p.colors;
-  // Combination presets already use the scoped primary and warning tokens.
-  if (code === "k04" || code === "t06") return;
+  // These presets assign colors by scenario or combination role, not series position.
+  if (code === "k04" || code === "t06" || code === "m02") return;
   option.series.forEach((s: Config, i: number) => {
     if (code === "fn01" && !i) return; // Transparent waterfall offset.
     let hue = p.colors[i % p.colors.length];
     switch (code) {
       case "fn03": hue = i ? p.positive : p.negative; break;
-      case "m02": hue = [p.positive, p.primaryStrong, p.negative][i]; break;
       case "c07": hue = i ? p.primary : p.primarySoft; break;
       case "c05": hue = i ? p.primary : lineTone(p.secondary); break;
     }
-    if (s.type === "line" && code !== "m02")
+    if (s.type === "line")
       hue = lineTone(hue);
     if (code === "c07" && !i) style(s, "itemStyle", { borderWidth: 1, borderColor: lineTone(p.secondary) });
     if (s.label && ["k02", "c08", "fn03"].includes(code)) style(s, "label", { color: readable(hue) });

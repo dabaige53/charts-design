@@ -1,5 +1,13 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
 import { presentedPreset, presetTooltipStyle } from "./presentation";
+
+// Match the MCP binding order for series, legend, tooltips and table columns.
+const scenarios = [
+  { field: "baseline", name: "基准预测", role: "primaryStrong" },
+  { field: "optimistic", name: "乐观情景", role: "positive" },
+  { field: "pessimistic", name: "悲观情景", role: "negative" },
+] as const;
+
 export default presentedPreset({
   code: "m02",
   optionBuilder: (d, gran, tokens) => {
@@ -17,7 +25,7 @@ export default presentedPreset({
         itemWidth: 10,
         itemHeight: 10,
         itemGap: 12,
-        data: ["乐观情景", "基准预测", "悲观情景"],
+        data: scenarios.map(s => s.name),
         textStyle: { color: tokens.palette.inkMuted },
       },
       xAxis: { type: "category", data: d.quarters },
@@ -31,56 +39,25 @@ export default presentedPreset({
         axisLabel: { formatter: "{value} 亿" },
         splitLine: { lineStyle: { color: tokens.palette.gridline } },
       },
-      series: [
-        {
-          name: "乐观情景",
+      series: scenarios.map(({ field, name, role }) => {
+        const color = tokens.palette[role];
+        const baseline = field === "baseline";
+        return {
+          name,
           type: "line",
-          data: d.optimistic,
-          lineStyle: {
-            color: tokens.palette.positive,
-            width: 2,
-            type: "dashed",
-          },
-          itemStyle: { color: tokens.palette.positive },
-        },
-        {
-          name: "基准预测",
-          type: "line",
-          data: d.baseline,
-          lineStyle: { color: tokens.palette.primary, width: 2.5 },
-          itemStyle: {
-            color: tokens.palette.primary,
-            borderColor: "#FFF",
-            borderWidth: 2,
-          },
-        },
-        {
-          name: "悲观情景",
-          type: "line",
-          data: d.pessimistic,
-          lineStyle: {
-            color: tokens.palette.negative,
-            width: 2,
-            type: "dashed",
-          },
-          itemStyle: { color: tokens.palette.negative },
-        },
-      ],
+          data: d[field],
+          lineStyle: { color, width: baseline ? 2.5 : 2, type: baseline ? "solid" : "dashed" },
+          itemStyle: baseline ? { color, borderColor: "#FFF", borderWidth: 2 } : { color },
+        };
+      }),
     };
   },
-  tableDataExtractor: (d, gran) => {
+  tableDataExtractor: (d, gran, { axisLabels }) => {
     return {
-      headers: [
-        "预测周期",
-        "悲观情景 (亿元)",
-        "基准预测 (亿元)",
-        "乐观情景 (亿元)",
-      ],
-      rows: d.quarters.map((q: any, i: any) => [
+      headers: [axisLabels.x || "预测周期", ...scenarios.map(s => s.name)],
+      rows: d.quarters.map((q: string, i: number) => [
         q,
-        `¥${d.pessimistic[i]} 亿`,
-        `¥${d.baseline[i]} 亿`,
-        `¥${d.optimistic[i]} 亿`,
+        ...scenarios.map(s => d[s.field][i]),
       ]),
     };
   },

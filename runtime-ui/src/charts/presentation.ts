@@ -162,7 +162,12 @@ function applyPresetPresentation(
       const items = Array.isArray(params) ? params : [params];
       const heading =
         (items[0] && (items[0].axisValueLabel || items[0].name)) || "";
-      return `${heading ? `<div class="font-bold text-primary-strong mb-1">${heading}</div>` : ""}${items.map((item: any, index: any) => `<div class="flex items-center justify-between gap-4 py-0.5"><span class="text-ink-muted">${tooltipLabels[index] || seriesLabels[index] || item.seriesName || "数值"}:</span><span class="font-mono font-bold text-primary">${item.value}${units[index] || units[0] || ""}</span></div>`).join("")}`;
+      const rows = items.map((item: Config, visibleIndex: number) => {
+        // A hidden scenario is absent from the tooltip but retains its original series index.
+        const index = cfg.code === "m02" ? (item.seriesIndex ?? visibleIndex) : visibleIndex;
+        return `<div class="flex items-center justify-between gap-4 py-0.5"><span class="text-ink-muted">${tooltipLabels[index] || seriesLabels[index] || item.seriesName || "数值"}:</span><span class="font-mono font-bold text-primary">${item.value}${units[index] || units[0] || ""}</span></div>`;
+      });
+      return `${heading ? `<div class="font-bold text-primary-strong mb-1">${heading}</div>` : ""}${rows.join("")}`;
     };
   return option;
 }
@@ -170,16 +175,17 @@ function applyPresetPresentation(
 export function presetTable(extract: PresentedPreset["tableDataExtractor"]): ChartDefinition["tableDataExtractor"] {
   return (data, grain, cfg = {}) => {
     const settings = readPresetPresentation(cfg);
-    return applyPresetTablePresentation(extract(data, grain, settings), settings);
+    return applyPresetTablePresentation(extract(data, grain, settings), settings, cfg.code);
   };
 }
 
 function applyPresetTablePresentation(
   table: ReturnType<ChartDefinition["tableDataExtractor"]>,
   { presentation, axisLabels, seriesLabels, tooltipLabels, units }: PresetPresentation,
+  code?: string,
 ) {
   const configuredHeaders = presentation.tableHeaders || [
-    axisLabels.y || axisLabels.x,
+    code === "m02" ? table.headers[0] : axisLabels.y || axisLabels.x,
     ...(tooltipLabels.length ? tooltipLabels : seriesLabels),
   ];
   table.headers = table.headers.map(
@@ -187,6 +193,10 @@ function applyPresetTablePresentation(
   );
   table.rows = table.rows.map((row: any) =>
     row.map((value: any, index: any) => {
+      if (code === "m02" && index > 0 && value != null) {
+        const unit = units[index - 1] ?? units[0];
+        return unit ? `${value} ${unit}` : value;
+      }
       if (!units[index - 1] || index === 0 || typeof value !== "string")
         return value;
       const numeric = value.match(/[+-]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)/);

@@ -1577,3 +1577,39 @@ it("shares category order across series and keeps line contrast correction", () 
       .toEqual([...colors, colors[0]].map(lineTone));
   }
 });
+
+// @wu-test type=regression | scope=M02 情景预测 | protects=图例、明细列与情景或颜色错位，隐藏基准线后提示串用其他系列的名称和单位
+it("keeps M02 scenarios aligned across series, filtered tooltips and table columns", () => {
+  const config = {
+    code: "m02",
+    data: { quarters: ["Q1"], baseline: [12], optimistic: [15], pessimistic: [9] },
+    presentation: {
+      seriesLabels: ["基准", "乐观", "悲观"],
+      tooltipValueLabels: ["中位", "上界", "下界"],
+      tableHeaders: ["季度", "基准值", "乐观值", "悲观值"],
+      units: ["A", "B", "C"],
+    },
+  };
+  for (const palette of [undefined, "RdBu", "BrBG", "PuPk", "BuCo", "GnYl"]) {
+    const theme = chartPalette(palette);
+    const option = chartOption({ ...config, palette });
+    expect(option.legend.data).toEqual(config.presentation.seriesLabels);
+    expect(option.series.map((s: any) => [s.name, s.data[0], s.lineStyle.type, s.lineStyle.color])).toEqual([
+      ["基准", 12, "solid", theme.primaryStrong],
+      ["乐观", 15, "dashed", theme.positive],
+      ["悲观", 9, "dashed", theme.negative],
+    ]);
+    const tooltip = option.tooltip.formatter([{ seriesIndex: 2, value: 9 }]);
+    expect(tooltip).toContain("下界");
+    expect(tooltip).toContain("9C");
+  }
+  expect(chartData(config)).toEqual({
+    headers: config.presentation.tableHeaders,
+    rows: [["Q1", "12 A", "15 B", "9 C"]],
+  });
+  const fallback = chartData({ ...config, presentation: {
+    axisLabels: { x: "期间", y: "预测值" }, seriesLabels: ["中位", "上界", "下界"], units: ["人次"],
+  } });
+  expect(fallback.headers).toEqual(["期间", "中位", "上界", "下界"]);
+  expect(fallback.rows[0]).toEqual(["Q1", "12 人次", "15 人次", "9 人次"]);
+});
