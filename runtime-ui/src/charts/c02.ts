@@ -10,8 +10,17 @@ const definition: ChartDefinition = {
     const seriesLabel = (presentation.seriesLabels || ["数值"])[0];
     const tooltipLabel = (presentation.tooltipValueLabels || [seriesLabel])[0];
     const detailUnit = (presentation.units || [cfg.unit || ""])[0];
+    const zoom = cfg.echarts?.dataZoom;
     return {
       ...tokens.commonOption,
+      // Partial overrides historically address the inside control, then the slider.
+      // Leave the automatic layout and explicit [] untouched.
+      ...(zoom && {
+        dataZoom: [zoom].flat().map((entry, i) => {
+          if (i > 1 || entry?.xAxisIndex != null) return {};
+          return { type: i ? "slider" : "inside", yAxisIndex: 0 };
+        }),
+      }),
       tooltip: presetValueTooltip(tokens.palette.rule, tooltipLabel, detailUnit),
       xAxis: {
         type: "value",

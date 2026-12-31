@@ -56,7 +56,6 @@ export function heatmapOption(
       label: {
         show: true,
         formatter: ({ value }: Config) => format(value[2]) + (units[0] || suffix),
-        color: "#FFFFFF",
       },
       itemStyle: { borderColor: "#FFFFFF", borderWidth: 2 },
     }],

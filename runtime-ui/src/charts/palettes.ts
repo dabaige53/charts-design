@@ -203,12 +203,8 @@ export function paintPreset(option: Config, code: string, p: Palette) {
       const { min, max } = v;
       const stops = min < 0 && max > 0 ? p.diverging : p.sequential;
       v.inRange.color = stops;
-      s.data = s.data.map((value: number[]) => {
-        const t = max === min ? .5 : Math.min(1, Math.max(0, (value[2] - min) / (max - min)));
-        return { value, label: { color: readable(color.lerp(Number.isFinite(t) ? t : 0, stops)!) } };
-      });
     }
-    if (["pie", "funnel", "graph", "sankey", "sunburst", "treemap", "radar"].includes(s.type))
+    if (["funnel", "graph", "sankey", "sunburst", "treemap", "radar"].includes(s.type))
       paintNodes(s, p);
     if (s.type === "gauge") {
       style(s.progress, "itemStyle", { color: p.primary });
@@ -216,4 +212,21 @@ export function paintPreset(option: Config, code: string, p: Palette) {
       style(s, "detail", { color: p.primaryStrong });
     }
   });
+}
+
+// Compute contrast only after the author's domain, stops and series style are final.
+export function heatmapLabels(option: Config) {
+  const v = [option.visualMap].flat()[0];
+  const stops = v?.inRange?.color;
+  if (!Array.isArray(stops) || !stops.length || !stops.every(c => typeof c === "string" && color.parse(c))) return;
+  for (const s of [option.series].flat()) {
+    if (s?.type !== "heatmap" || s.label?.color != null || !Array.isArray(s.data)) continue;
+    s.data = s.data.map((cell: Config | number[]) => {
+      const item = Array.isArray(cell) ? { value: cell } as Config : cell;
+      if (!item?.value || item.label?.color != null) return cell;
+      const t = v.max === v.min ? .5 : (item.value[2] - v.min) / (v.max - v.min);
+      const fill = color.lerp(Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0, stops);
+      return fill ? { ...item, label: { ...item.label, color: readable(fill) } } : cell;
+    });
+  }
 }

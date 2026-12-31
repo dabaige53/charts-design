@@ -7,7 +7,7 @@ import type { Config, Document } from "./types";
 import { chartPalette, lineTone } from "./charts/palettes";
 import definitions from "../fixtures/charts.json";
 import { locateChartPoint, pickChartPoint } from "./chart-annotation";
-import { applyChartSelection, chartOption, chartData, palette } from "./chart";
+import { updateChart, applyChartSelection, chartOption, chartData, palette } from "./chart";
 
 describe("图表组件", () => {
   // @wu-test type=behavior | scope=chartOption | protects=预设返回空配置导致图表空白
@@ -1612,4 +1612,141 @@ it("keeps M02 scenarios aligned across series, filtered tooltips and table colum
   } });
   expect(fallback.headers).toEqual(["期间", "中位", "上界", "下界"]);
   expect(fallback.rows[0]).toEqual(["Q1", "12 人次", "15 人次", "9 人次"]);
+});
+
+function withSvg(check: (chart: echarts.ECharts, data: () => any) => void, width = 640, height = 304) {
+  const canvas = spyOn(window.HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const chart = echarts.init(null, undefined, { renderer: "svg", ssr: true, width, height });
+  try {
+    check(chart, () => (chart as any).getModel().getSeriesByIndex(0).getData());
+  } finally {
+    chart.dispose();
+    canvas.mockRestore();
+  }
+}
+
+// @wu-test type=regression | scope=C02 局部缩放 | protects=局部范围被套在数值轴导致图表变空或显式禁用无效
+test("C02 filters the first six categories after a partial zoom override", () => {
+  withSvg((chart, data) => {
+    const source = rankingOption({ grid: { right: 96, bottom: 48 }, dataZoom: [{ endValue: 5 }, { endValue: 5 }],
+      series: [{ label: { show: false } }] });
+    const option = adaptOption(source, 360, 260, true);
+    chart.setOption(option);
+    expect(data().count()).toBe(6);
+    expect(Array.from({ length: 6 }, (_, i) => data().getName(i))).toEqual(source.yAxis.data.slice(0, 6));
+    expect(option.dataZoom.map((z: Config) => z.type)).toEqual(["inside", "slider"]);
+    chart.setOption(adaptOption(rankingOption({ dataZoom: [] }), 360, 260, true), true);
+    expect(data().count()).toBe(20);
+  }, 360, 260);
+});
+
+// @wu-test type=regression | scope=K01 扇区 | protects=预设写入的分类色遮盖作者指定的分类序列或单项填充
+test("K01 respects authored colors in rendered sectors", () => {
+  withSvg((chart, data) => {
+    const color = ["#e45709", "#169c33"];
+    const demographics = [{ name: "甲", value: 60 }, { name: "乙", value: 40 }];
+    chart.setOption(chartOption({ code: "k01", data: { demographics }, echarts: { color } }));
+    expect([0, 1].map(i => data().getItemVisual(i, "style").fill)).toEqual(color);
+    chart.setOption(chartOption({ code: "k01", data: { demographics: [
+      { ...demographics[0], itemStyle: { color: "#aa0033" } }, demographics[1],
+    ] } }), true);
+    expect(data().getItemVisual(0, "style").fill).toBe("#aa0033");
+  });
+});
+
+// @wu-test type=regression | scope=R03 字色 | protects=浅色格子上的显式黑字被覆盖或自动对比色忽略最终范围
+test("R03 uses authored labels or the effective visual map", () => {
+  withSvg((chart) => {
+    const config = { code: "r03", data: { dimensions: ["甲", "乙"], matrix: [[0,0,1], [1,1,0]] } };
+    for (const [colors, max, explicit, expected] of [
+      [["#fafafa", "#ffffff"], 1, "#000000", "#000000"],
+      [["#fafafa", "#ffffff"], 1, "#333333", "#333333"],
+      [["#fafafa", "#ffffff"], 1, undefined, "#000000"],
+      [["#ffffff", "#000000"], 10, undefined, "#000000"],
+      [["#ffffff", "#000000"], 1, undefined, "#FFFFFF"],
+    ] as const) {
+      const option = chartOption({ ...config, echarts: { visualMap: { min: 0, max, inRange: { color: colors } },
+        series: [{ label: explicit ? { color: explicit } : {} }] } });
+      chart.setOption(adaptOption(option, 640, 304), true);
+      expect(chart.renderToSVGString()).toMatch(new RegExp('<text[^>]*fill="' + expected + '"[^>]*>1.00</text>'));
+    }
+  });
+});
+
+// @wu-test type=regression | scope=C01 分类联动 | protects=选择最后一项时重复提交首屏窗口导致选中项消失
+test("C01 preserves a scrolled window when selecting Cat36", () => {
+  withSvg((chart, data) => {
+    const categories = Array.from({ length: 36 }, (_, i) => "Cat" + (i + 1));
+    const source = () => chartOption({ code: "c01", data: { categories, values: categories.map((_, i) => 36 - i) } });
+    const previous = source();
+    updateChart(chart, applyChartSelection(adaptOption(previous, 320, 180, true)));
+    chart.dispatchAction({ type: "dataZoom", dataZoomIndex: 0, startValue: 24, endValue: 35 });
+    expect(data().getName(0)).toBe("Cat25");
+    updateChart(chart, applyChartSelection(adaptOption(source(), 320, 180, true), "Cat36"), previous, true);
+    expect(data().getName(0)).toBe("Cat25");
+    expect(data().getName(11)).toBe("Cat36");
+    const changed = chartOption({ code: "c01", data: {
+      categories: categories.map(c => "New" + c), values: categories.map((_, i) => 36 - i),
+    } });
+    updateChart(chart, applyChartSelection(adaptOption(changed, 320, 180, true)), previous, true);
+    expect(data().getName(0)).toBe("NewCat1");
+  }, 320, 180);
+});
+
+// @wu-test type=regression | scope=T06 双轴标题 | protects=含税和同比等统计限定词被删除或重复添加单位
+test("T06 preserves qualifiers and appends each unit once", () => {
+  const titles = (leftY: string, rightY: string) => chartOption({ ...definitions.t06, presentation: {
+    axisLabels: { x: "期间", leftY, rightY }, seriesLabels: ["营收", "变化率"], units: ["万元", "%"],
+  } }).yAxis.map((a: Config) => a.name);
+  const expected = ["营收（含税）（万元）", "变化率（同比）（%）"];
+  expect(titles("营收（含税）", "变化率（同比）")).toEqual(expected);
+  expect(titles(expected[0], expected[1])).toEqual(expected);
+});
+
+// @wu-test type=regression | scope=原生图色盘清除 | protects=复用实例时移除色盘仍沿用旧色或覆盖显式颜色
+test("native charts return to the fresh instance color after clearing a palette", () => {
+  withSvg((chart, data) => {
+    let previous: Config | undefined;
+    const draw = (dashboardPalette?: string, color?: string[]) => {
+      const document = { dashboardPalette, manifest: {} } as unknown as Document;
+      const option = chartOption({ renderer: "echarts", echarts: { ...(color ? { color } : {}),
+        xAxis: { type: "category", data: ["A"] }, yAxis: {}, series: [{ type: "bar", data: [1] }] } }, "month", { document, id: "a" });
+      updateChart(chart, option, previous);
+      previous = option;
+      return data().getItemVisual(0, "style").fill;
+    };
+    const fresh = draw();
+    expect(draw("PuPk")).toBe("#8074A8");
+    expect(draw("GnYl")).toBe("#48924A");
+    expect(draw()).toBe(fresh);
+    expect(draw(undefined, ["#aa0033"])).toBe("#aa0033");
+  });
+});
+
+// @wu-test type=regression | scope=动态 K01 占比 | protects=类别名中的折扣百分数遮盖真实占比
+test("K01 displays the actual share next to a discount", () => {
+  const config = { code: "k01", encoding: {}, data: { records: [
+    { category: "折扣20%", values: { value: 75 } }, { category: "原价", values: { value: 25 } },
+  ] } };
+  const document = { manifest: { components: { a: { config, binding: { measures: {} } } }, metrics: {} } } as unknown as Document;
+  withSvg(chart => {
+    chart.setOption(adaptOption(chartOption(config, "month", { document, id: "a" }), 640, 304));
+    expect(chart.renderToSVGString()).toContain("折扣20% 75%");
+  });
+});
+
+// @wu-test type=regression | scope=M02 历史索引 | protects=乐观线的单点说明和线宽被错误应用到基准线
+test("M02 preserves legacy indexed annotations and styles in MCP order", () => {
+  const config = { code: "m02", data: { quarters: ["T1","T2","T3"], baseline: [5,6,7], optimistic: [5,7,9], pessimistic: [5,5,5] },
+    tooltipFields: [{ key: "scenario", label: "假设" }], tooltipData: { "0:2": { scenario: "乐观情景专属说明" } },
+    echarts: { tooltip: { trigger: "item" }, series: [{ lineStyle: { width: 4 } }] } };
+  const option = chartOption(config);
+  expect(option.series.map((s: Config) => s.data[2])).toEqual([7,9,5]);
+  expect(option.series[1].lineStyle.width).toBe(4);
+  const tooltip = (seriesIndex: number) => option.tooltip.formatter({ seriesIndex, dataIndex: 2, value: option.series[seriesIndex].data[2] });
+  expect(tooltip(1)).toContain("乐观情景专属说明");
+  expect(tooltip(0)).not.toContain("乐观情景专属说明");
+  const named = chartOption({ ...config, echarts: { series: [{ id: "baseline", lineStyle: { width: 6 } }] } });
+  expect(named.series[0].lineStyle.width).toBe(6);
+  expect(named.series[1].lineStyle.width).toBe(2);
 });

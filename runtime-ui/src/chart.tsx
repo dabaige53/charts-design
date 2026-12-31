@@ -1,4 +1,5 @@
-import { chartPalette, defaultPalette as palette, paintPreset } from "./charts/palettes";
+import { legacyIndex, scenarioOverrides } from "./charts/m02";
+import { heatmapLabels, chartPalette, defaultPalette as palette, paintPreset } from "./charts/palettes";
 import { useEffect, useRef, useState } from "react";
 import * as echarts from "echarts";
 import DOMPurify from "dompurify";
@@ -102,7 +103,9 @@ function configuredTooltip(
       const category = point.data?.record?.category ?? historicalCategory ?? point.axisValue ??
         tupleCategoryLabel(point.value) ?? point.name;
       const categoryKey = category == null ? "" : String(category);
-      const pointKey = `${point.seriesIndex}:${point.dataIndex}`;
+      const index = config.code === "m02" && config.renderer !== "echarts" && !config.encoding
+        ? legacyIndex(point.seriesIndex) : point.seriesIndex;
+      const pointKey = `${index}:${point.dataIndex}`;
       const row = boundRows.get(categoryKey) ?? (data && (
         Object.hasOwn(data, pointKey) ? data[pointKey]
         : Object.hasOwn(data, categoryKey) ? data[categoryKey] : undefined
@@ -164,9 +167,14 @@ export function chartOption(
   const preset = native ? (selected ? { color: theme.colors } : {}) : config.encoding
     ? encodedOption(config, context)
     : definition.optionBuilder(config.data, grain, scopedTokens, config);
-  if (!native && !config.encoding) paintPreset(preset, config.code, theme);
-  if (!native && !config.encoding) applyAxisUnits(preset, config);
-  const option = applyEChartsOptions(preset, config.echarts);
+  const explicit = !native && !config.encoding;
+  if (explicit) {
+    paintPreset(preset, config.code, theme);
+    applyAxisUnits(preset, config);
+  }
+  const overrides = explicit && config.code === "m02" ? scenarioOverrides(config.echarts) : config.echarts;
+  const option = applyEChartsOptions(preset, overrides);
+  if (explicit && preset.visualMap) heatmapLabels(option);
   if (!native) registerBarLayout(option, config);
   applyChartTooltip(option, config, context);
   option.aria = { enabled: true, decal: { show: !!config.accessibleTexture } };
@@ -788,6 +796,27 @@ export function applyChartSelection(
   };
 }
 
+export function updateChart(chart: echarts.ECharts, next: Config, previous?: Config, selectionOnly = false) {
+  const replaceMerge = ["series", "xAxis", "yAxis", "grid", "dataset", "legend", "visualMap", "graphic"];
+  const zoom = next.dataZoom?.[0];
+  const key = zoom?.yAxisIndex != null ? "yAxis" : "xAxis";
+  const categories = toArray(next[key])[0]?.data;
+  const before = toArray(previous?.[key])[0]?.data;
+  // Let ECharts keep the live range. Replaying the initial start/end resets a linked selection.
+  const keepWindow = selectionOnly && zoom?.id === "category-window" && Array.isArray(categories)
+    && categories.length === before?.length && categories.every((value, i) => value === before[i]);
+  const update = keepWindow ? { ...next } : next;
+  if (keepWindow) delete update.dataZoom;
+  else replaceMerge.push("dataZoom");
+  // Top-level color is not a component and cannot be removed via replaceMerge.
+  chart.setOption(update, {
+    notMerge: previous?.color != null && next.color == null,
+    replaceMerge,
+    lazyUpdate: false,
+    silent: true,
+  });
+}
+
 export function EChartSurface({
   option,
   label,
@@ -865,12 +894,7 @@ export function EChartSurface({
               ? { animation: false }
               : {}),
         }));
-        chart.setOption(next, {
-          notMerge: false,
-          replaceMerge: ["series", "xAxis", "yAxis", "grid", "dataset", "legend", "dataZoom", "visualMap", "graphic"],
-          lazyUpdate: false,
-          silent: true,
-        });
+        updateChart(chart, next, renderedOption, selectionChanged && !resized);
         width = nextWidth;
         height = nextHeight;
         renderedOption = currentOption.current;

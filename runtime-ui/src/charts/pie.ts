@@ -12,8 +12,9 @@ export function outsidePieLabels(color: string, useShareValue = false) {
       position: "outside",
       color,
       formatter: ({ name, value, percent }: Config) => {
-        if (/\d\s*[%％]\s*[)）]?\s*$/.test(name)) return name;
         const share = useShareValue ? value : percent;
+        const suffix = name?.match(/(?:^|[\s(（])(\d+(?:\.\d+)?)\s*[%％]\s*[)）]?\s*$/);
+        if (suffix && Number(suffix[1]) === share) return name;
         return share == null ? name : `${name} ${share}%`.trim();
       },
     },

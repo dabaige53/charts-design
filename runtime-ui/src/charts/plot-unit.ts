@@ -22,7 +22,8 @@ export function applyAxisUnits(option: Config, config: Config) {
       const index = both && key === "y" ? 1 : i;
       const unit = units[index] ?? units[0];
       if (!unit) return;
-      const provided = presentation.axisLabels?.[key];
+      const titleKey = config.code === "t06" && key === "y" ? (i ? "rightY" : "leftY") : key;
+      const provided = presentation.axisLabels?.[titleKey];
       // Some legacy examples include their own example unit in the fallback title.
       const fallback = presentation.seriesLabels?.includes(axis.name)
         ? axis.name : axis.name?.replace(/\s*[（(][^()（）]+[)）]$/, "");

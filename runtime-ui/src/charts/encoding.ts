@@ -12,7 +12,8 @@ export function encodingOption(doc: any, id: any, records: any, paletteId?: stri
     b: any = c.binding,
     e: any = c.config.encoding;
   const label: any = (v: any) => (v == null ? "缺失" : String(v)),
-    palette = theme.colors;
+    palette = c.config.code === "k01" && c.config.echarts?.color?.length
+      ? c.config.echarts.color : theme.colors;
   const color: any = (k: any, i: any) =>
     e.colors?.[label(k)] || palette[i % palette.length];
   const metric: any = (k: any) =>

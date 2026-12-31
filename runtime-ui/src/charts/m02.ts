@@ -1,5 +1,18 @@
 // Migrated from aefb7e857663a42a6bb426f8b5ba3eca48cb950e; business data comes through props.
+import type { Config } from "../types";
 import { presentedPreset, presetTooltipStyle } from "./presentation";
+
+// Public positional overrides predate the MCP order: optimistic, baseline, pessimistic.
+export const legacyIndex = (index: number) => index === 0 ? 1 : index === 1 ? 0 : index;
+
+export function scenarioOverrides(overrides?: Config) {
+  if (!overrides?.series) return overrides;
+  const series: Config[] = [];
+  [overrides.series].flat().forEach((entry, index) => {
+    series[legacyIndex(index)] = entry;
+  });
+  return { ...overrides, series };
+}
 
 // Match the MCP binding order for series, legend, tooltips and table columns.
 const scenarios = [
@@ -43,6 +56,7 @@ export default presentedPreset({
         const color = tokens.palette[role];
         const baseline = field === "baseline";
         return {
+          id: field,
           name,
           type: "line",
           data: d[field],
