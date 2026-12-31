@@ -74,7 +74,7 @@ const palettes = {
     diverging: ["#3896C4", "#A5D0E4", "#F7F7F7", "#E695A7", "#C8133B"],
   }, ["primary", "secondary", "#91B3D7", "muted", "#3896C4", "#9D7660", "#FEB5A2", "#A0D4EE", "#E9B87F", "#C8133B", "#EA8783", "#D1E5F0"]),
   GnYl: definePalette({
-    primaryStrong: "#26897E",
+    primaryStrong: "#116947",
     primary: "#48924A",
     secondary: "#EF8A0C",
     primarySoft: "#E6F2E6",
